@@ -26,7 +26,10 @@ Antes de tocar nada lee [README.md](README.md): es el tablero con las fases, las
 Además:
 
 - No se agrega una dependencia sin decir por qué se necesita, y las versiones se fijan.
-- `src/modules` no importa primitivas de `react-native`: todo sale de `src/ui`.
+- **Estilos con Tailwind CSS**, a través de NativeWind. El tema (colores, espaciados, tipografías) se define una sola vez en `tailwind.config.js`. Las clases de Tailwind se escriben solo dentro de `src/ui`.
+- `src/modules` no importa primitivas de `react-native` ni escribe clases de Tailwind: todo sale de `src/ui`.
+- Los teléfonos y correos de personas no se guardan en el dispositivo: se piden a la API, con conexión y con permiso.
+- El objetivo es la aplicación completa y funcional, no un esqueleto.
 - Nadie escribe a mano un tipo que ya exista en el contrato OpenAPI de companion-api.
 - Las pantallas nunca asumen que hay internet: leen de SQLite local y escriben a la cola de sincronización.
 - La app muestra solo lo activo y nunca ofrece borrar: inactiva.
@@ -36,6 +39,7 @@ Además:
 ## Lo que no se debe hacer
 
 - No poner lógica de negocio en Rust.
+- No subir `google-services.json` ni ningún archivo de credenciales.
 - No agregar facturación electrónica ni CFDI.
 - No crear scripts ni infraestructura de despliegue.
 - No reportar éxito sin haber corrido las pruebas.
