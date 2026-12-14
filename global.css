@@ -1,0 +1,39 @@
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+/*
+ * Lo que sigue solo aplica en web: Android no tiene <html> y NativeWind ignora
+ * estas reglas al compilar para él.
+ */
+@layer base {
+  /* El lienzo toma el color del tema desde antes de que cargue la app. */
+  html {
+    background-color: rgb(var(--color-background));
+    color-scheme: dark;
+  }
+
+  html.light {
+    color-scheme: light;
+  }
+
+  /*
+   * `ThemeProvider` pone esta clase un instante al cambiar de tema para que los
+   * colores se desvanezcan de uno a otro en lugar de saltar.
+   */
+  html.theme-transition,
+  html.theme-transition * {
+    transition:
+      background-color 200ms ease,
+      border-color 200ms ease,
+      color 200ms ease,
+      box-shadow 200ms ease !important;
+  }
+
+  @media (prefers-reduced-motion: reduce) {
+    html.theme-transition,
+    html.theme-transition * {
+      transition: none !important;
+    }
+  }
+}

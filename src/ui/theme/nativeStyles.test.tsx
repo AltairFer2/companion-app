@@ -1,0 +1,176 @@
+/**
+ * Comprueba la mitad nativa de NativeWind: compila el CSS del proyecto como lo
+ * hace Metro para Android y revisa que las clases de los componentes se
+ * conviertan en los estilos del tema. Las demás pruebas no cargan estilos.
+ */
+import { act, fireEvent, render, screen } from '@testing-library/react-native';
+import { execFileSync } from 'node:child_process';
+import path from 'node:path';
+import { StyleSheet } from 'react-native';
+// Utilidades de prueba del motor de estilos de NativeWind (su dependencia directa).
+import {
+  INTERNAL_SET,
+  native,
+  registerCSS,
+  setupAllComponents,
+} from 'react-native-css-interop/test';
+
+import { Button } from '../actions/Button';
+import { Icon } from '../icons/Icon';
+import { Columns } from '../layout/Columns';
+import { NeonDivider } from '../neon/NeonDivider';
+import { tailwindTheme as theme, THEME_NAMES, themeColor } from '../testing/tailwindTheme';
+import { COMPACT_TEST_WIDTH, EXPANDED_TEST_WIDTH } from '../testing/window';
+import { Text } from '../typography/Text';
+import { hexToChannels } from './colorVariables';
+import { ThemeProvider } from './ThemeProvider';
+import { ThemeToggle } from './ThemeToggle';
+
+const PROJECT_ROOT = path.resolve(__dirname, '../../..');
+
+/** CSS que genera Tailwind para Android con la configuración real del proyecto. */
+function compileProjectCssForAndroid(): string {
+  const tailwindCli = require.resolve('tailwindcss/lib/cli.js');
+  return execFileSync(process.execPath, [tailwindCli, '--input', 'global.css'], {
+    cwd: PROJECT_ROOT,
+    env: { ...process.env, NATIVEWIND_OS: 'android' },
+    encoding: 'utf8',
+    stdio: ['ignore', 'pipe', 'ignore'],
+  });
+}
+
+/** NativeWind resuelve las variables de color del tema a `rgba(r, g, b, 1)`. */
+const nativeColor = (hex: string) => `rgba(${hexToChannels(hex).split(' ').join(', ')}, 1)`;
+
+const pixels = (value: string) => Number.parseInt(value, 10);
+
+describe('estilos nativos del tema', () => {
+  let projectCss: string;
+
+  beforeAll(() => {
+    projectCss = compileProjectCssForAndroid();
+
+    // NativeWind 4.2.7 registra `ImageBackground`, que React Native 0.88 marca
+    // como obsoleto (nativewind/nativewind#1881). Es ruido conocido; cualquier
+    // otra advertencia se sigue mostrando.
+    const originalWarn = console.warn;
+    jest.spyOn(console, 'warn').mockImplementation((...args: unknown[]) => {
+      if (!String(args[0]).includes('ImageBackground is deprecated')) {
+        originalWarn(...args);
+      }
+    });
+  });
+
+  afterAll(() => {
+    jest.restoreAllMocks();
+  });
+
+  beforeEach(() => {
+    // Las utilidades de NativeWind limpian los estilos antes de cada prueba.
+    setupAllComponents();
+    registerCSS(projectCss);
+  });
+
+  it('el botón primario toma su color y su alto táctil del tema', async () => {
+    await render(<Button label="Cobrar" onPress={jest.fn()} />);
+
+    expect(screen.getByRole('button', { name: 'Cobrar' })).toHaveStyle({
+      backgroundColor: nativeColor(themeColor('primary')),
+      minHeight: pixels(theme.spacing.touch),
+      flexDirection: 'row',
+    });
+  });
+
+  it('el texto mide en px lo mismo que en web y usa la tipografía de Android', async () => {
+    const [fontSize, { lineHeight }] = theme.fontSize.base;
+    await render(<Text>Total</Text>);
+
+    expect(screen.getByText('Total')).toHaveStyle({
+      fontSize: pixels(fontSize),
+      lineHeight: pixels(lineHeight),
+      color: nativeColor(themeColor('text')),
+      fontFamily: 'sans-serif',
+    });
+  });
+
+  it('el icono toma el color del tema', async () => {
+    await render(<Icon accessibilityLabel="Alerta" name="alert" tone="danger" />);
+
+    expect(screen.getByRole('img', { name: 'Alerta' })).toHaveStyle({
+      color: nativeColor(themeColor('danger')),
+    });
+  });
+
+  it('sin proveedor, los colores son los del tema oscuro', async () => {
+    await render(<Text>Total</Text>);
+
+    expect(screen.getByText('Total')).toHaveStyle({
+      color: nativeColor(themeColor('text', 'dark')),
+    });
+  });
+
+  it.each(THEME_NAMES)('ThemeProvider entrega a Android los colores del tema %s', async (name) => {
+    await render(
+      <ThemeProvider initialTheme={name}>
+        <Button label="Cobrar" onPress={jest.fn()} />
+        <Text>Total</Text>
+      </ThemeProvider>,
+    );
+
+    expect(screen.getByRole('button', { name: 'Cobrar' })).toHaveStyle({
+      backgroundColor: nativeColor(themeColor('primary', name)),
+    });
+    expect(screen.getByText('Total')).toHaveStyle({ color: nativeColor(themeColor('text', name)) });
+  });
+
+  it('al cambiar de tema, lo ya dibujado cambia de color', async () => {
+    await render(
+      <ThemeProvider>
+        <ThemeToggle />
+        <Text>Total</Text>
+      </ThemeProvider>,
+    );
+    expect(screen.getByText('Total')).toHaveStyle({
+      color: nativeColor(themeColor('text', 'dark')),
+    });
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Cambiar al tema claro' }));
+
+    expect(screen.getByText('Total')).toHaveStyle({
+      color: nativeColor(themeColor('text', 'light')),
+    });
+  });
+
+  it('las opacidades sobre un color del tema se conservan', async () => {
+    await render(<NeonDivider animated={false} testID="divider" />);
+
+    const { backgroundColor } = StyleSheet.flatten(screen.getByTestId('divider').props.style);
+    const neonChannels = hexToChannels(themeColor('neon')).split(' ').join(', ');
+
+    expect(backgroundColor).toMatch(new RegExp(`^rgba\\(${neonChannels}, 0\\.6\\d*\\)$`));
+  });
+
+  it('las animaciones de la web no llegan a Android', () => {
+    // nativewind/nativewind#1875: en Android una animación de NativeWind sigue
+    // corriendo después de desmontar. Por eso todas llevan el prefijo `web:`.
+    expect(projectCss).not.toMatch(/animation(-name)?\s*:/);
+    expect(projectCss).not.toContain('@keyframes');
+  });
+
+  it('el punto de quiebre «expanded» cambia el acomodo según el ancho de la ventana', async () => {
+    native.vw[INTERNAL_SET](COMPACT_TEST_WIDTH);
+    await render(
+      <Columns testID="columns">
+        <Text>Nombre</Text>
+        <Text>Precio</Text>
+      </Columns>,
+    );
+    expect(screen.getByTestId('columns')).toHaveStyle({ flexDirection: 'column' });
+
+    await act(async () => {
+      native.vw[INTERNAL_SET](EXPANDED_TEST_WIDTH);
+    });
+
+    expect(screen.getByTestId('columns')).toHaveStyle({ flexDirection: 'row' });
+  });
+});
