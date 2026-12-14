@@ -1,0 +1,286 @@
+/**
+ * Lo que cada quien ajusta: su perfil, el tema ligado a su cuenta y los datos
+ * del negocio, contra una API simulada.
+ */
+import { fireEvent, screen, waitFor } from '@testing-library/react-native';
+import type { ImagePickerResult } from 'expo-image-picker';
+import { launchImageLibraryAsync } from 'expo-image-picker';
+
+import type { SessionSummary } from '@/core/api';
+import type { FakeHandler } from '@/core/testing';
+import { createGrant, createSignedInStore, createSummary, renderWithApp } from '@/core/testing';
+import { ThemeToggle } from '@/ui';
+import { EXPANDED_TEST_WIDTH, setWindowWidth } from '@/ui/testing/window';
+
+import { BusinessScreen } from './BusinessScreen';
+import { ProfileScreen } from './ProfileScreen';
+
+const mockRouter = {
+  push: jest.fn(),
+  replace: jest.fn(),
+  back: jest.fn(),
+  canGoBack: jest.fn(() => false),
+};
+
+jest.mock('expo-router', () => ({
+  useRouter: () => mockRouter,
+  usePathname: () => '/',
+  useLocalSearchParams: () => ({}),
+  Slot: () => null,
+  Redirect: () => null,
+}));
+
+jest.mock('expo-image-picker', () => ({ launchImageLibraryAsync: jest.fn() }));
+
+const mockLaunch = jest.mocked(launchImageLibraryAsync);
+
+const THEME_LIGHT = 2;
+const PHOTO_PATH = '/api/v1/media/business-1/foto.jpg';
+const BUSINESS_PERMISSIONS = ['organizacion.negocio.ver', 'organizacion.negocio.editar'];
+
+/** La API responde un cambio de perfil con el resumen ya actualizado. */
+const saveProfile: FakeHandler = ({ body }) => {
+  const summary = createSummary();
+  return { body: { ...summary, user: { ...summary.user, ...(body as object) } } };
+};
+
+function summaryWith(user: Partial<SessionSummary['user']>): SessionSummary {
+  const summary = createSummary();
+  return { ...summary, user: { ...summary.user, ...user } };
+}
+
+async function renderProfile(routes: Record<string, FakeHandler> = {}) {
+  const { store, api } = await createSignedInStore([], {
+    'PATCH /auth/me/': saveProfile,
+    ...routes,
+  });
+  await renderWithApp(<ProfileScreen />, store);
+  return api;
+}
+
+beforeEach(async () => {
+  jest.clearAllMocks();
+  await setWindowWidth(EXPANDED_TEST_WIDTH);
+});
+
+describe('ProfileScreen', () => {
+  it('presenta a la persona con su rol y su negocio', async () => {
+    await renderProfile();
+
+    expect(screen.getByRole('heading', { name: 'Ana López' })).toBeOnTheScreen();
+    expect(screen.getByText('Administrador en Papelería Luna')).toBeOnTheScreen();
+    expect(screen.getByDisplayValue('ana@example.com')).toBeDisabled();
+  });
+
+  it('guarda el nombre nuevo y lo confirma', async () => {
+    const api = await renderProfile();
+    expect(screen.getByRole('button', { name: 'Guardar nombre' })).toBeDisabled();
+
+    await fireEvent.changeText(screen.getByDisplayValue('Ana López'), '  Ana María López ');
+    await fireEvent.press(screen.getByRole('button', { name: 'Guardar nombre' }));
+
+    await waitFor(() => expect(api.requestsTo('PATCH /auth/me/')).toHaveLength(1));
+    expect(api.requestsTo('PATCH /auth/me/')[0]?.body).toEqual({ name: 'Ana María López' });
+    expect(await screen.findByText('Tu perfil se actualizó.')).toBeOnTheScreen();
+    expect(await screen.findByRole('heading', { name: 'Ana María López' })).toBeOnTheScreen();
+  });
+
+  it('no deja guardar un nombre vacío', async () => {
+    const api = await renderProfile();
+
+    await fireEvent.changeText(screen.getByDisplayValue('Ana López'), '   ');
+
+    expect(screen.getByText('Este campo es obligatorio.')).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Guardar nombre' })).toBeDisabled();
+    expect(api.requestsTo('PATCH /auth/me/')).toHaveLength(0);
+  });
+
+  it('sube la foto elegida y guarda su ruta en el perfil', async () => {
+    mockLaunch.mockResolvedValue({
+      canceled: false,
+      assets: [
+        {
+          uri: 'file:///cache/foto.jpg',
+          fileName: 'foto.jpg',
+          mimeType: 'image/jpeg',
+          fileSize: 2048,
+          width: 10,
+          height: 10,
+        },
+      ],
+    } as ImagePickerResult);
+    const api = await renderProfile({
+      'POST /files/': () => ({ status: 201, body: { id: 'file-1', url: PHOTO_PATH } }),
+    });
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Elegir imagen: Foto de perfil' }));
+
+    await waitFor(() => expect(api.requestsTo('PATCH /auth/me/')).toHaveLength(1));
+    expect(api.requestsTo('POST /files/')[0]?.body).toBeInstanceOf(FormData);
+    expect(api.requestsTo('PATCH /auth/me/')[0]?.body).toEqual({ photo_url: PHOTO_PATH });
+  });
+
+  it('si la imagen no se pudo subir lo dice y no cambia el perfil', async () => {
+    mockLaunch.mockResolvedValue({
+      canceled: false,
+      assets: [{ uri: 'file:///cache/foto.jpg', fileName: 'foto.jpg', mimeType: 'image/jpeg' }],
+    } as ImagePickerResult);
+    const api = await renderProfile({
+      'POST /files/': () => ({
+        status: 422,
+        body: { code: 'imagen_no_admitida', message: 'Ese archivo no es una imagen admitida.' },
+      }),
+    });
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Elegir imagen: Portada' }));
+
+    expect(await screen.findByText('Ese archivo no es una imagen admitida.')).toBeOnTheScreen();
+    expect(api.requestsTo('PATCH /auth/me/')).toHaveLength(0);
+  });
+
+  it('guarda el icono elegido', async () => {
+    const api = await renderProfile();
+
+    await fireEvent.press(screen.getByRole('radio', { name: 'Tienda' }));
+
+    await waitFor(() => expect(api.requestsTo('PATCH /auth/me/')).toHaveLength(1));
+    expect(api.requestsTo('PATCH /auth/me/')[0]?.body).toEqual({ icon: 'storefront' });
+    await waitFor(() => expect(screen.getByRole('radio', { name: 'Tienda' })).toBeChecked());
+  });
+
+  it('si la API rechaza el cambio muestra su mensaje', async () => {
+    await renderProfile({
+      'PATCH /auth/me/': () => ({
+        status: 422,
+        body: { code: 'tema_desconocido', message: 'Ese cambio no se pudo guardar.' },
+      }),
+    });
+
+    await fireEvent.press(screen.getByRole('radio', { name: 'Café' }));
+
+    expect(await screen.findByText('Ese cambio no se pudo guardar.')).toBeOnTheScreen();
+  });
+});
+
+describe('tema ligado a la cuenta', () => {
+  it('al elegir otro tema lo guarda en el perfil', async () => {
+    const api = await renderProfile();
+    expect(screen.getByRole('radio', { name: 'Oscuro' })).toBeChecked();
+
+    await fireEvent.press(screen.getByRole('radio', { name: 'Claro' }));
+
+    await waitFor(() => expect(api.requestsTo('PATCH /auth/me/')).toHaveLength(1));
+    expect(api.requestsTo('PATCH /auth/me/')[0]?.body).toEqual({ theme_id: THEME_LIGHT });
+    expect(screen.getByRole('radio', { name: 'Claro' })).toBeChecked();
+  });
+
+  it('con sesión abierta manda el tema guardado en la cuenta, sin volver a guardarlo', async () => {
+    const { store, api } = await createSignedInStore([], {
+      'POST /auth/refresh/': () => ({
+        body: { ...createGrant(), summary: summaryWith({ theme_id: THEME_LIGHT }) },
+      }),
+    });
+
+    await renderWithApp(<ThemeToggle variant="segmented" />, store);
+
+    expect(screen.getByRole('radio', { name: 'Claro' })).toBeChecked();
+    expect(api.requestsTo('PATCH /auth/me/')).toHaveLength(0);
+  });
+
+  it('si el tema no se pudo guardar lo avisa y lo deja puesto en este equipo', async () => {
+    await renderProfile({
+      'PATCH /auth/me/': () => ({
+        status: 503,
+        body: { code: 'no_disponible', message: 'El servicio no está disponible.' },
+      }),
+    });
+
+    await fireEvent.press(screen.getByRole('radio', { name: 'Claro' }));
+
+    expect(await screen.findByText('El servicio no está disponible.')).toBeOnTheScreen();
+    expect(screen.getByRole('radio', { name: 'Claro' })).toBeChecked();
+  });
+});
+
+describe('BusinessScreen', () => {
+  const BUSINESS = {
+    id: 'business-1',
+    version: 4,
+    is_active: true,
+    name: 'Papelería Luna',
+    business_type_id: 1,
+    currency_id: 1,
+    time_zone_id: 1,
+    logo_url: null,
+    phone: null,
+    address: null,
+  };
+
+  async function renderBusiness(routes: Record<string, FakeHandler> = {}) {
+    const { store, api } = await createSignedInStore(BUSINESS_PERMISSIONS, {
+      'GET /catalogs/': () => ({
+        body: {
+          business_types: [{ id: 1, key: 'papeleria', name: 'Papelería' }],
+          time_zones: [{ id: 1, key: 'America/Mexico_City', name: 'Centro (Ciudad de México)' }],
+        },
+      }),
+      'GET /businesses/business-1/': () => ({ body: BUSINESS }),
+      ...routes,
+    });
+    await renderWithApp(<BusinessScreen basePath="/" />, store);
+    return api;
+  }
+
+  it('guarda los datos con su versión y refresca la sesión, sin salir de la pantalla', async () => {
+    const renamed = { ...createSummary(BUSINESS_PERMISSIONS) };
+    renamed.business = { ...renamed.business, name: 'Papelería Luna Centro' };
+    const api = await renderBusiness({
+      'PATCH /businesses/business-1/': ({ body }) => ({
+        body: { ...BUSINESS, ...(body as object), version: 5 },
+      }),
+      'GET /auth/me/': () => ({ body: renamed }),
+    });
+    await screen.findByDisplayValue('Papelería Luna');
+
+    await fireEvent.changeText(
+      screen.getByLabelText('Nombre (obligatorio)'),
+      'Papelería Luna Centro',
+    );
+    await fireEvent.changeText(screen.getByLabelText('Teléfono'), '5512345678');
+    await fireEvent.changeText(screen.getByLabelText('Dirección'), 'Av. Juárez 10, Centro');
+    await fireEvent.press(screen.getByRole('button', { name: 'Guardar' }));
+
+    await waitFor(() => expect(api.requestsTo('PATCH /businesses/business-1/')).toHaveLength(1));
+    expect(api.requestsTo('PATCH /businesses/business-1/')[0]?.body).toEqual({
+      logo_url: null,
+      name: 'Papelería Luna Centro',
+      business_type_id: 1,
+      time_zone_id: 1,
+      phone: '5512345678',
+      address: 'Av. Juárez 10, Centro',
+      version: 4,
+    });
+    await waitFor(() => expect(api.requestsTo('GET /auth/me/')).toHaveLength(1));
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+    expect(mockRouter.back).not.toHaveBeenCalled();
+  });
+
+  it('pinta junto al campo el error que devuelve la API', async () => {
+    await renderBusiness({
+      'PATCH /businesses/business-1/': () => ({
+        status: 400,
+        body: {
+          code: 'datos_invalidos',
+          message: 'Revisa los datos enviados.',
+          fields: { phone: ['Escribe un teléfono válido.'] },
+        },
+      }),
+    });
+    await screen.findByDisplayValue('Papelería Luna');
+
+    await fireEvent.changeText(screen.getByLabelText('Teléfono'), 'abc');
+    await fireEvent.press(screen.getByRole('button', { name: 'Guardar' }));
+
+    expect(await screen.findByText('Escribe un teléfono válido.')).toBeOnTheScreen();
+  });
+});
