@@ -1,0 +1,31 @@
+import type { TokenStorage } from './tokenStorage.types';
+import { signOutPendingKey } from './tokenStorage.types';
+
+const PENDING = '1';
+
+/**
+ * Navegador: aquí no se guarda ningún token. El de renovación viaja en una
+ * cookie `HttpOnly` que pone la API y que este código no puede leer, así que
+ * un script ajeno en la página tampoco. El de acceso vive solo en memoria.
+ *
+ * Lo único que se guarda es una marca, sin ningún dato de la sesión, para
+ * terminar de cerrar una sesión que no se pudo cerrar por falta de red.
+ */
+export function createTokenStorage(env: string): TokenStorage {
+  const key = signOutPendingKey(env);
+  return {
+    transport: 'cookie',
+    read: () => Promise.resolve(null),
+    write: () => Promise.resolve(),
+    clear: () => Promise.resolve(),
+    isSignOutPending: () => Promise.resolve(globalThis.localStorage.getItem(key) === PENDING),
+    setSignOutPending: (pending) => {
+      if (pending) {
+        globalThis.localStorage.setItem(key, PENDING);
+      } else {
+        globalThis.localStorage.removeItem(key);
+      }
+      return Promise.resolve();
+    },
+  };
+}

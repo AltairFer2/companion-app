@@ -1,0 +1,61 @@
+import { t } from '@/core/i18n';
+import { resourcePath } from '@/modules';
+import { BUSINESS_EDIT_PERMISSION } from '@/core/settings';
+import type { ModuleConfig } from '@/resources';
+import type { AppShellEntry } from '@/ui';
+
+export const HOME_ENTRY_KEY = 'home';
+export const HOME_PATH = '/';
+export const PROFILE_PATH = '/settings/profile';
+export const BUSINESS_PATH = '/settings/business';
+
+/**
+ * Menú de la app: la entrada de inicio, un renglón por cada recurso que la
+ * sesión puede ver y, al final, lo que cada quien ajusta: los datos del negocio
+ * (si puede editarlos) y su perfil. Lo que no se puede ver no aparece.
+ */
+export function buildMenu(
+  modules: readonly ModuleConfig[],
+  can: (permission: string) => boolean,
+): AppShellEntry[] {
+  const entries: AppShellEntry[] = [
+    { key: HOME_ENTRY_KEY, label: t('home.menu'), icon: 'home-outline', href: HOME_PATH },
+  ];
+  for (const module of modules) {
+    for (const resource of module.resources) {
+      if (can(resource.permissions.view)) {
+        entries.push({
+          key: `${module.key}/${resource.key}`,
+          label: resource.title,
+          icon: resource.icon,
+          href: resourcePath(module.key, resource.key),
+        });
+      }
+    }
+  }
+  if (can(BUSINESS_EDIT_PERMISSION)) {
+    entries.push({
+      key: 'settings/business',
+      label: t('business.menu'),
+      icon: 'storefront-outline',
+      href: BUSINESS_PATH,
+    });
+  }
+  entries.push({
+    key: 'settings/profile',
+    label: t('profile.menu'),
+    icon: 'account-circle-outline',
+    href: PROFILE_PATH,
+  });
+  return entries;
+}
+
+/** Entrada del menú que corresponde a la ruta actual, aunque sea una subruta suya. */
+export function activeEntryKey(entries: readonly AppShellEntry[], pathname: string): string {
+  const match = entries.find(
+    (entry) =>
+      entry.href !== HOME_PATH &&
+      (pathname === entry.href || pathname.startsWith(`${entry.href}/`)),
+  );
+  return match?.key ?? HOME_ENTRY_KEY;
+}

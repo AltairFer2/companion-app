@@ -1,0 +1,196 @@
+/**
+ * Apoyos para las pruebas: una API simulada y una sesión ya abierta, para
+ * probar pantallas contra el contrato sin levantar el servidor.
+ */
+import { QueryClient } from '@tanstack/react-query';
+import { render } from '@testing-library/react-native';
+import type { ReactElement } from 'react';
+
+import type { SessionGrant, SessionSummary } from '@/core/api';
+import type { IdentityProvider, SessionTransport, TokenStorage } from '@/core/auth';
+import { SessionStore } from '@/core/auth';
+import { AppProviders } from '@/core/navigation';
+
+export const TEST_API_URL = 'http://api.test';
+
+export interface FakeRequest {
+  method: string;
+  /** Ruta sin el prefijo `/api/v1`: `/products/`. */
+  path: string;
+  query: Record<string, string>;
+  /** El cuerpo ya leído: el JSON, o el formulario tal cual si se envió un archivo. */
+  body: unknown;
+  headers: Record<string, string>;
+  /** `include` solo en las rutas de sesión del navegador; en lo demás, `omit`. */
+  credentials: RequestCredentials | undefined;
+}
+
+export interface FakeResponse {
+  status?: number;
+  body?: unknown;
+}
+
+export type FakeHandler = (request: FakeRequest) => FakeResponse | Promise<FakeResponse>;
+
+export interface FakeApi {
+  fetch: typeof fetch;
+  /** Todas las peticiones recibidas, en orden. */
+  requests: FakeRequest[];
+  /** Peticiones a una ruta: `requestsTo('POST /products/')`. */
+  requestsTo(route: string): FakeRequest[];
+}
+
+function readFakeBody(body: RequestInit['body']): unknown {
+  if (typeof body === 'string') {
+    return JSON.parse(body) as unknown;
+  }
+  return body instanceof FormData ? body : undefined;
+}
+
+/**
+ * API simulada. Cada ruta se declara como `'MÉTODO /ruta/'`; una petición a una
+ * ruta no declarada responde 404, para que la prueba falle con claridad.
+ */
+export function createFakeApi(routes: Record<string, FakeHandler>): FakeApi {
+  const requests: FakeRequest[] = [];
+  const fakeFetch = async (input: RequestInfo | URL, init?: RequestInit): Promise<Response> => {
+    const url = new URL(String(input));
+    const request: FakeRequest = {
+      method: init?.method ?? 'GET',
+      path: url.pathname.replace('/api/v1', ''),
+      query: Object.fromEntries(url.searchParams),
+      body: readFakeBody(init?.body),
+      headers: (init?.headers ?? {}) as Record<string, string>,
+      credentials: init?.credentials,
+    };
+    requests.push(request);
+    const handler = routes[`${request.method} ${request.path}`];
+    const { status = 200, body } = handler
+      ? await handler(request)
+      : { status: 404, body: { code: 'no_encontrado', message: 'Ruta no simulada.' } };
+    return new Response(body === undefined ? null : JSON.stringify(body), { status });
+  };
+  return {
+    fetch: fakeFetch as typeof fetch,
+    requests,
+    requestsTo: (route) =>
+      requests.filter((request) => `${request.method} ${request.path}` === route),
+  };
+}
+
+export function createSummary(permissions: readonly string[] = []): SessionSummary {
+  return {
+    user: {
+      id: 'user-1',
+      name: 'Ana López',
+      email: 'ana@example.com',
+      photo_url: null,
+      cover_url: null,
+      icon: null,
+      theme_id: 1,
+    },
+    business: {
+      id: 'business-1',
+      name: 'Papelería Luna',
+      business_type_id: 1,
+      time_zone_id: 1,
+      logo_url: null,
+    },
+    role: { id: 'role-1', name: 'Administrador' },
+    is_owner: false,
+    permissions: [...permissions],
+    all_branches: true,
+    branches: [],
+    device: null,
+    session_id: 'session-1',
+  };
+}
+
+export function createGrant(permissions: readonly string[] = [], sequence = 1): SessionGrant {
+  return {
+    access_token: `access-${sequence}`,
+    expires_in: 900,
+    refresh_token: `refresh-${sequence}`,
+    summary: createSummary(permissions),
+  };
+}
+
+export interface MemoryStorage extends TokenStorage {
+  /** Lo que hay guardado en este momento. */
+  current(): string | null;
+  /** Si quedó marcado un cierre de sesión por terminar. */
+  signOutPending(): boolean;
+}
+
+/**
+ * Almacén en memoria. Con `cookie` se comporta como el del navegador: nunca
+ * guarda el token, porque viaja en una cookie que la app no ve.
+ */
+export function createMemoryStorage(
+  initial: string | null = null,
+  transport: SessionTransport = 'body',
+): MemoryStorage {
+  let value = initial;
+  let pending = false;
+  const keepsToken = transport === 'body';
+  return {
+    transport,
+    current: () => value,
+    signOutPending: () => pending,
+    read: () => Promise.resolve(value),
+    write: (refreshToken) => {
+      if (keepsToken) {
+        value = refreshToken;
+      }
+      return Promise.resolve();
+    },
+    clear: () => {
+      value = null;
+      return Promise.resolve();
+    },
+    isSignOutPending: () => Promise.resolve(pending),
+    setSignOutPending: (isPending) => {
+      pending = isPending;
+      return Promise.resolve();
+    },
+  };
+}
+
+export function createFakeIdentity(idToken = 'google-token'): jest.Mocked<IdentityProvider> {
+  return {
+    signIn: jest.fn().mockResolvedValue(idToken),
+    signOut: jest.fn().mockResolvedValue(undefined),
+  };
+}
+
+/** Sesión abierta con los permisos indicados, sobre una API simulada. */
+export async function createSignedInStore(
+  permissions: readonly string[],
+  routes: Record<string, FakeHandler> = {},
+): Promise<{ store: SessionStore; api: FakeApi }> {
+  const api = createFakeApi({
+    'POST /auth/refresh/': () => ({ body: createGrant(permissions) }),
+    'GET /catalogs/': () => ({ body: {} }),
+    ...routes,
+  });
+  const store = new SessionStore({
+    baseUrl: TEST_API_URL,
+    identity: createFakeIdentity(),
+    storage: createMemoryStorage('refresh-0'),
+    fetch: api.fetch,
+  });
+  await store.restore();
+  return { store, api };
+}
+
+/** Dibuja una pantalla con los proveedores de la app y una sesión dada. */
+export function renderWithApp(ui: ReactElement, store: SessionStore) {
+  const queryClient = new QueryClient({
+    defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false } },
+  });
+  return render(
+    <AppProviders queryClient={queryClient} store={store}>
+      {ui}
+    </AppProviders>,
+  );
+}

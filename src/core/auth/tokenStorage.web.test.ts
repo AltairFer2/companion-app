@@ -1,0 +1,47 @@
+import { createTokenStorage } from './tokenStorage.web';
+
+/** `localStorage` mínimo: en las pruebas no hay navegador. */
+function installLocalStorage(): Map<string, string> {
+  const items = new Map<string, string>();
+  const fake = {
+    getItem: (key: string) => items.get(key) ?? null,
+    setItem: (key: string, value: string) => {
+      items.set(key, value);
+    },
+    removeItem: (key: string) => {
+      items.delete(key);
+    },
+  };
+  Object.defineProperty(globalThis, 'localStorage', { value: fake, configurable: true });
+  return items;
+}
+
+describe('almacén de la sesión en el navegador', () => {
+  it('nunca guarda el token de renovación', async () => {
+    const items = installLocalStorage();
+    const storage = createTokenStorage('dev');
+
+    await storage.write('refresh-secreto');
+
+    expect(storage.transport).toBe('cookie');
+    await expect(storage.read()).resolves.toBeNull();
+    expect([...items.values()].join('')).not.toContain('refresh-secreto');
+    expect(items.size).toBe(0);
+  });
+
+  it('solo guarda la marca de un cierre de sesión pendiente, por entorno', async () => {
+    const items = installLocalStorage();
+    const storage = createTokenStorage('dev');
+
+    await expect(storage.isSignOutPending()).resolves.toBe(false);
+    await storage.setSignOutPending(true);
+
+    expect([...items.entries()]).toEqual([['companion_dev_sign_out_pending', '1']]);
+    await expect(storage.isSignOutPending()).resolves.toBe(true);
+    await expect(createTokenStorage('test').isSignOutPending()).resolves.toBe(false);
+
+    await storage.setSignOutPending(false);
+
+    expect(items.size).toBe(0);
+  });
+});

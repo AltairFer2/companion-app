@@ -1,0 +1,107 @@
+import { Redirect, useLocalSearchParams } from 'expo-router';
+
+import { useSession } from '@/core/auth';
+import { t } from '@/core/i18n';
+import { usePermissions } from '@/core/permissions';
+import type { ResolvedResource } from '@/modules';
+import { findResource } from '@/modules';
+import { BUSINESS_EDIT_PERMISSION, BusinessScreen, ProfileScreen } from '@/core/settings';
+import { ResourceDetailScreen, ResourceFormScreen, ResourceListScreen } from '@/resources';
+import { EmptyState, Screen } from '@/ui';
+
+import { AccessScreen } from './AccessScreen';
+import { HOME_PATH } from './menu';
+
+type ResourceParams = { module?: string; resource?: string; id?: string };
+
+function NotAvailable() {
+  return (
+    <Screen>
+      <EmptyState
+        description={t('navigation.notAvailableDescription')}
+        icon="lock-outline"
+        title={t('navigation.notAvailableTitle')}
+      />
+    </Screen>
+  );
+}
+
+/**
+ * Resuelve el recurso de la ruta y comprueba el permiso que pide la pantalla.
+ * Una dirección escrita a mano no salta los permisos: la API también los exige.
+ */
+function useRouteResource(
+  permission: 'view' | 'create' | 'update',
+): { resolved: ResolvedResource; id: string | undefined } | null {
+  const params = useLocalSearchParams<ResourceParams>();
+  const can = usePermissions();
+  const resolved = findResource(params.module, params.resource);
+  const required = resolved?.resource.permissions[permission];
+  if (!resolved || required === undefined || !can(required)) {
+    return null;
+  }
+  return { resolved, id: params.id };
+}
+
+/** `/[module]/[resource]`: la lista del recurso. */
+export function ResourceListRoute() {
+  const route = useRouteResource('view');
+  if (!route) {
+    return <NotAvailable />;
+  }
+  const { resource, basePath } = route.resolved;
+  return <ResourceListScreen basePath={basePath} config={resource} key={basePath} />;
+}
+
+/** `/[module]/[resource]/new`: formulario de un registro nuevo. */
+export function ResourceCreateRoute() {
+  const route = useRouteResource('create');
+  if (!route) {
+    return <NotAvailable />;
+  }
+  const { resource, basePath } = route.resolved;
+  return <ResourceFormScreen basePath={basePath} config={resource} />;
+}
+
+/** `/[module]/[resource]/[id]`: detalle de un registro. */
+export function ResourceDetailRoute() {
+  const route = useRouteResource('view');
+  if (!route?.id) {
+    return <NotAvailable />;
+  }
+  const { resource, basePath } = route.resolved;
+  return <ResourceDetailScreen basePath={basePath} config={resource} id={route.id} />;
+}
+
+/** `/[module]/[resource]/[id]/edit`: formulario de un registro existente. */
+export function ResourceEditRoute() {
+  const route = useRouteResource('update');
+  if (!route?.id) {
+    return <NotAvailable />;
+  }
+  const { resource, basePath } = route.resolved;
+  return <ResourceFormScreen basePath={basePath} config={resource} id={route.id} />;
+}
+
+/** `/settings/profile`: el perfil de quien tiene la sesión. No pide permiso: es suyo. */
+export function ProfileRoute() {
+  return <ProfileScreen />;
+}
+
+/** `/settings/business`: los datos del negocio, para quien puede editarlos. */
+export function BusinessRoute() {
+  const can = usePermissions();
+  if (!can(BUSINESS_EDIT_PERMISSION)) {
+    return <NotAvailable />;
+  }
+  return <BusinessScreen basePath={HOME_PATH} />;
+}
+
+/** `/login`: la puerta de entrada. Con sesión abierta manda al inicio. */
+export function AccessRoute() {
+  const session = useSession();
+  if (session.status === 'signedIn') {
+    return <Redirect href={HOME_PATH} />;
+  }
+  return <AccessScreen />;
+}
