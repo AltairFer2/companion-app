@@ -1,0 +1,33 @@
+# Secretos y configuración local: nunca se suben
+.env
+.env.*
+!.env.*.example
+*.pem
+*.key
+*.jks
+*.keystore
+google-services.json
+
+# Node y Expo
+node_modules/
+.expo/
+dist/
+web-build/
+coverage/
+*.tsbuildinfo
+
+# Escritorio (Tauri y Rust)
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+
+# Datos locales
+*.db
+*.db-shm
+*.db-wal
+*.log
+
+# Editores y sistema
+.idea/
+.vscode/
+Thumbs.db
+.DS_Store
