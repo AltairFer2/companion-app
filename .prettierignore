@@ -1,0 +1,14 @@
+# Generados o instalados
+node_modules/
+dist/
+.expo/
+coverage/
+package-lock.json
+desktop/src-tauri/target/
+desktop/src-tauri/gen/
+
+# La documentación se escribe a mano: Prettier no reacomoda sus tablas
+*.md
+
+# Tipos generados desde el OpenAPI de companion-api (npm run api:types)
+src/core/api/schema.ts

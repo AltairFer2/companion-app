@@ -1,0 +1,68 @@
+<!doctype html>
+<html lang="%LANG_ISO_CODE%" class="dark">
+  <head>
+    <meta charset="utf-8" />
+    <meta httpEquiv="X-UA-Compatible" content="IE=edge" />
+    <meta name="viewport" content="width=device-width, initial-scale=1, shrink-to-fit=no" />
+    <title>%WEB_TITLE%</title>
+    <!--
+      Tema antes del primer pintado. La app tarda en cargar; sin esto la página
+      arrancaría en blanco, o en oscuro para quien eligió el tema claro, y
+      parpadearía al corregirse. La clave y las clases son las de
+      src/ui/theme (THEME_STORAGE_KEY y themePlatform.web.ts), y los dos colores
+      de fondo son los de «background» en src/ui/theme/palette.json:
+      src/ui/theme/indexHtml.test.ts comprueba que sigan coincidiendo.
+      Solo se guarda la preferencia de tema; nunca tokens ni datos de la sesión.
+    -->
+    <script>
+      (function () {
+        var theme = 'dark';
+        try {
+          if (window.localStorage.getItem('companion_theme') === 'light') {
+            theme = 'light';
+          }
+        } catch (error) {
+          // El navegador negó el almacenamiento: se queda el tema oscuro de fábrica.
+        }
+        var root = document.documentElement;
+        root.classList.remove('dark', 'light');
+        root.classList.add(theme);
+      })();
+    </script>
+    <style id="theme-first-paint">
+      html {
+        background-color: #050508;
+        color-scheme: dark;
+      }
+      html.light {
+        background-color: #f5f3fb;
+        color-scheme: light;
+      }
+    </style>
+    <!-- The `react-native-web` recommended style reset: https://necolas.github.io/react-native-web/docs/setup/#root-element -->
+    <style id="expo-reset">
+      /* These styles make the body full-height */
+      html,
+      body {
+        height: 100%;
+      }
+      /* These styles disable body scrolling if you are using <ScrollView> */
+      body {
+        overflow: hidden;
+      }
+      /* These styles make the root element full-height */
+      #root {
+        display: flex;
+        height: 100%;
+        flex: 1;
+      }
+    </style>
+  </head>
+
+  <body>
+    <!-- Use static rendering with Expo Router to support running without JavaScript. -->
+    <noscript> You need to enable JavaScript to run this app. </noscript>
+    <!-- The root element for your Expo app. -->
+    <div id="root"></div>
+  </body>
+</html>

@@ -1,0 +1,106 @@
+# Dependencias
+
+Cada dependencia directa de `package.json`, con su versión exacta, para qué está y qué se haría sin ella. Las versiones están fijadas sin `^` ni `~` (`.npmrc` trae `save-exact=true`). Quien agregue una dependencia agrega aquí su fila.
+
+Última revisión: 2026-12-13, con Node 24.11 y npm 11.6.
+
+## Cómo se eligieron las versiones
+
+- **Expo SDK 58** (`expo` 58.1.3) es el SDK estable más reciente a la fecha. Todo lo que Expo fija para ese SDK se instaló con la versión que Expo indica; `npx expo install --check` responde «Dependencies are up to date».
+- Lo que Expo no fija (NativeWind, Tailwind, husky, Prettier, `@types/node`, las utilidades de pruebas) se instaló en su última versión estable compatible, comprobada ejecutando el proyecto.
+
+## De ejecución
+
+| Paquete | Versión | Para qué | Alternativa sin dependencia |
+|---------|---------|----------|-----------------------------|
+| `expo` | 58.1.3 | Plataforma base: CLI, Metro, configuración (`app.config.ts`) y módulos nativos. Decisión fija del repositorio. | React Native sin Expo: habría que mantener a mano el proyecto nativo, el empaquetado web y las actualizaciones. |
+| `expo-router` | 58.1.0 | Rutas por archivos en `app/`, iguales en Android y web. Decisión fija del repositorio. | React Navigation configurado a mano, con enlaces profundos y rutas web por cuenta propia. |
+| `react` | 19.3.0 | Biblioteca de interfaz. La versión la fija Expo SDK 58. | Ninguna: es la base del proyecto. |
+| `react-native` | 0.88.2 | Interfaz nativa en Android. La versión la fija Expo SDK 58. | Ninguna: es la base del proyecto. |
+| `react-dom` | 19.3.0 | Monta la app en el navegador. Lo exige `react-native-web`. | Ninguna si se quiere web. |
+| `react-native-web` | 0.21.4 | Dibuja los mismos componentes de React Native en web (y, más adelante, dentro de Tauri). | Escribir una segunda interfaz en HTML para web y escritorio. |
+| `nativewind` | 4.2.7 | Aplica las clases de Tailwind en Android y en web. Decisión fija del repositorio; ver [NativeWind y Tailwind](#nativewind-y-tailwind). | `StyleSheet` con un objeto de tema propio: se pierde Tailwind y los puntos de quiebre habría que resolverlos a mano. |
+| `react-native-reanimated` | 4.7.1 | Dependencia obligatoria (`peerDependency`) de NativeWind 4. Además mueve las animaciones de `src/ui` en Android (entradas de `Entrance` y la luz de `NeonFrame` y `NeonDivider`), en el hilo de la interfaz; ver [Tema y animaciones](#tema-y-animaciones). En Jest necesita su resolutor (`jest.config.js`). | La API `Animated` de React Native, que anima desde JavaScript salvo que se configure el controlador nativo en cada animación. |
+| `react-native-worklets` | 0.13.0 | Dependencia obligatoria de Reanimated 4. El proyecto no la usa directamente. | Ninguna mientras se use Reanimated 4. |
+| `react-native-safe-area-context` | 5.11.1 | Márgenes seguros (barra de estado, muesca, barra de gestos) en `Screen`, `AppShell` y `Modal`. También la exige Expo Router. | Márgenes fijos por plataforma, que fallan en equipos con muesca o navegación por gestos. |
+| `react-native-screens` | 4.31.0 | Dependencia obligatoria de Expo Router: pantallas nativas para la navegación. | Ninguna mientras se use Expo Router. |
+| `expo-constants` | 58.0.16 | Dependencia obligatoria de Expo Router. | Ninguna mientras se use Expo Router. |
+| `expo-linking` | 58.0.17 | Dependencia obligatoria de Expo Router: enlaces profundos con el esquema `companionmitsu`. | Ninguna mientras se use Expo Router. |
+| `expo-status-bar` | 58.0.6 | Barra de estado con iconos que contrastan con el tema activo (claros sobre el oscuro, oscuros sobre el claro). La dibuja `ThemeProvider`. | `StatusBar` de React Native, con ajustes por plataforma a mano. |
+| `@expo/vector-icons` | 15.1.1 | Iconos (Material Community Icons) detrás del componente `Icon` de `src/ui`. | Dibujar cada icono como SVG propio, lo que además pediría `react-native-svg`. |
+| `expo-font` | 58.0.12 | Carga la fuente de iconos. La exige `@expo/vector-icons`. | Ninguna mientras se usen esos iconos. |
+| `@tanstack/react-query` | 5.108.7 | Caché de lo que se pide a la API: listas, detalle, invalidación al guardar y reintentos. Decisión fija del repositorio. | Guardar a mano en cada pantalla el estado de carga, error y datos, y decidir cuándo volver a pedirlos. |
+| `react-hook-form` | 7.93.0 | Estado de los formularios genéricos de `src/resources`, incluidas las listas de renglones (variantes). Decisión fija del repositorio. | Un `useState` por campo y la validación escrita a mano en cada formulario. |
+| `zod` | 4.6.7 | Valida el formulario con un esquema armado desde la configuración de campos. Decisión fija del repositorio. | Funciones de validación propias por tipo de campo. |
+| `@hookform/resolvers` | 7.0.16 | Conecta el esquema de zod con react-hook-form. | Escribir ese puente a mano. |
+| `firebase` | 13.5.0 | Inicio de sesión con Google en web y escritorio (ventana de Firebase Auth) y conexión al emulador en `dev`. Solo se importa en `src/core/auth/identity.web.ts`. | Implementar a mano el flujo OAuth de Google y la emisión del token de identidad, que es justo lo que Firebase ya resuelve. |
+| `expo-image-picker` | 58.0.10 | Abre el selector de fotos del sistema en Android para `ImageField` (foto de perfil, portada, logotipo, imagen de producto). Versión que fija Expo SDK 58. Solo se usa la galería: el plugin se configura sin permisos de cámara ni de micrófono (`app.config.ts`). Solo se importa en `src/ui/forms/ImageField.tsx`; en web el campo usa un `<input type="file">` y no carga este paquete. **Sin comprobar en un dispositivo.** | Escribir un módulo nativo propio que lance el selector de fotos de Android: React Native no trae ninguno. |
+| `expo-secure-store` | 58.0.4 | Guarda el token de renovación cifrado en el almacén de llaves de Android. Versión que fija Expo SDK 58. **Sin comprobar en un dispositivo.** | Guardarlo en claro en el almacenamiento de la app, lo que no es aceptable para un token de sesión. |
+
+## De desarrollo
+
+| Paquete | Versión | Para qué | Alternativa sin dependencia |
+|---------|---------|----------|-----------------------------|
+| `typescript` | 6.0.3 | TypeScript estricto y `npm run typecheck`. Es la versión que Expo SDK 58 indica. | Ninguna: es decisión fija del repositorio. |
+| `@types/react` | 19.3.3 | Tipos de React. | Ninguna con TypeScript. |
+| `@types/node` | 24.19.5 | Tipos de Node para las pruebas que usan `child_process` y `path`. Sigue la versión mayor de Node del proyecto (24). | Declarar esos tipos a mano. |
+| `@types/jest` | 30.0.0 | Tipos de `describe`, `it` y `expect`. | Importar todo desde `@jest/globals` en cada prueba. |
+| `tailwindcss` | 3.4.19 | Compila las clases del tema definido en `tailwind.config.js`. Es la versión que pide NativeWind 4. | Ninguna mientras se use NativeWind 4. |
+| `eslint` | 9.39.5 | Lint y las reglas de arquitectura (`eslint.config.js`). Versión que indica Expo SDK 58. | Revisar las reglas a mano en cada cambio. |
+| `eslint-config-expo` | 58.0.4 | Reglas base de Expo para React, React Native y TypeScript. | Armar y mantener la configuración regla por regla. |
+| `prettier` | 3.10.3 | Formato único del código (`npm run format`); `npm run lint` comprueba que se respete. | Formato a mano, con diferencias de estilo en cada revisión. |
+| `jest` | 30.5.2 | Motor de pruebas. Versión que indica Expo SDK 58. | El ejecutor de pruebas de Node, sin soporte para React Native. |
+| `jest-expo` | 58.0.16 | Configuración de Jest para Expo; se usa `jest-expo/android`. | Configurar a mano transformaciones y simulaciones de los módulos nativos. |
+| `@react-native/jest-preset` | 0.88.2 | Configuración de Jest de React Native 0.88, que `jest-expo` necesita instalada. | Ninguna mientras se use `jest-expo`. |
+| `@testing-library/react-native` | 14.1.1 | Pruebas de componentes por rol, etiqueta y texto, como los usa una persona. | Recorrer a mano el árbol que devuelve el renderizador de pruebas. |
+| `test-renderer` | 1.3.3 | Renderizador que exige `@testing-library/react-native` 14. | Ninguna mientras se use esa biblioteca. |
+| `husky` | 9.1.7 | Corre lint y tipos antes de cada commit (`.husky/pre-commit`). | Un hook escrito a mano en `.git/hooks`, que no se versiona ni se comparte. |
+
+Herramientas que se corren con `npx` y **no** se instalan en el proyecto:
+
+- `openapi-typescript` 7.13.0 (`npm run api:types`): genera los tipos del contrato. No se instala porque pide TypeScript 5 como dependencia par y el proyecto usa TypeScript 6; con `npx` trae el suyo y no hay conflicto.
+- `firebase-tools` 15.39.0 (`npm run emulator`): levanta el emulador de Firebase Auth. Es una herramienta pesada que solo se usa en `dev`.
+
+## NativeWind y Tailwind
+
+**Decisión:** NativeWind **4.2.7** (estable) con Tailwind CSS **3.4.19**, sobre Expo SDK 58.
+
+**Por qué no la 5:** NativeWind 5 sigue en versión preliminar (5.0.0-rc.2), pide Tailwind 4 y `react-native-css` 4.0.0-rc.1, y su propia documentación dice que no está pensada para producción. Se prefirió la estable.
+
+**El riesgo:** la documentación de NativeWind 4.2.7 anuncia soporte hasta Expo SDK 57 y no menciona el 58. Por eso la compatibilidad se comprobó ejecutando el proyecto:
+
+| Comprobación | Resultado |
+|--------------|-----------|
+| `npx expo export --platform web` | Correcto. La muestra se abrió en Chrome a 1280 px y a 400 px sin errores ni advertencias en consola. |
+| `npx expo export --platform android` (solo el paquete de JavaScript, sin compilar la app nativa) | Correcto: genera el paquete Hermes. |
+| `src/ui/theme/nativeStyles.test.tsx` | Correcto. Compila el CSS del proyecto para Android y comprueba, con el motor de estilos nativo de NativeWind sobre React Native 0.88, que las clases se traducen a los estilos esperados (color, alto mínimo, tipografía, punto de quiebre). |
+| App corriendo en un teléfono o emulador Android | **Pendiente.** Requiere la compilación nativa, que todavía no se hace. |
+
+**Si fallara en el dispositivo:** la alternativa es pasar a NativeWind 5 (rc.2, que sus mantenedores sí probaron con SDK 58) junto con Tailwind 4. El cambio toca `tailwind.config.js`, `global.css`, `babel.config.js` y `metro.config.js`; los componentes de `src/ui` conservan sus clases.
+
+**Cosas a saber de NativeWind 4 en este proyecto:**
+
+- Todas las medidas del tema van en px. NativeWind convierte `rem` a 14 px en Android y el navegador usa 16 px.
+- `darkMode: 'class'` es obligatorio: con el valor por omisión, la web falla al arrancar en modo desarrollo. El proyecto no usa variantes `dark:`; los dos temas se resuelven con variables de color.
+- Las clases `animate-*` solo se usan con el prefijo `web:`. En Android, las animaciones de NativeWind siguen corriendo después de desmontar el componente (incidencia 1875), así que ahí anima Reanimated; ver [Tema y animaciones](#tema-y-animaciones).
+- React Native 0.88 muestra una advertencia de obsolescencia de `ImageBackground` al cargar NativeWind (incidencia 1881). No afecta el funcionamiento.
+
+## Tema y animaciones
+
+**Dos temas, oscuro de fábrica.** Los colores viven en `src/ui/theme/palette.json` (un bloque `dark` y uno `light` con los mismos nombres). `tailwind.config.js` no guarda colores: cada uno es `rgb(var(--color-<nombre>) / <alpha-value>)`, así que una misma clase (`bg-surface`, `text-primary/40`) sirve en los dos temas.
+
+- **Web y escritorio:** las variables salen en la hoja de estilos, con el tema oscuro en `:root` y el claro en `:root.light`. `ThemeProvider` cambia la clase de `<html>` y guarda la elección en `localStorage` con la clave `companion_theme` (solo esa preferencia; nunca datos de sesión). `public/index.html` aplica la clase antes del primer pintado para que no parpadee.
+- **Android:** no hay hoja de estilos. `ThemeProvider` entrega las mismas variables con `vars()` de NativeWind a la vista raíz y todo lo que está debajo las hereda, ventanas modales incluidas. El tema vive en memoria; quien monta el proveedor lo sincroniza con el perfil.
+- **No se usa** `colorScheme.set()` de NativeWind ni las variantes `dark:`: dependen del modo del sistema, y aquí el tema lo elige la persona.
+
+**Animaciones.** Las de web son CSS (`keyframes` de `tailwind.config.js`) y siempre llevan `web:` y `motion-safe:`; `src/ui/theme/nativeStyles.test.tsx` comprueba que ninguna llegue al CSS de Android. Las de Android las mueve Reanimated en el hilo de la interfaz y respetan el ajuste del sistema «reducir movimiento». Los componentes con animación tienen dos archivos (`NeonFrame.tsx` y `NeonFrame.web.tsx`), igual que `identity.ts` y `identity.web.ts`.
+
+**Sin dependencia de SVG.** El logotipo (`BrandLogo`) está hecho con vistas, y la «G» del botón de Google es un PNG (`src/ui/brand/google-g.png`), así que no hizo falta `react-native-svg`.
+
+## Lo que todavía no se instala
+
+PowerSync, el inicio de sesión nativo con Google en Android (`@react-native-google-signin/google-signin`) y Tauri llegan en sus fases.
+
+## Avisos de `npm audit`
+
+Al 2026-12-13, `npm audit` reporta 22 avisos de severidad moderada, todos por `minimatch` como dependencia indirecta de Jest y de las herramientas de Expo (solo desarrollo y compilación; no va en la app). La corrección que propone npm (`npm audit fix --force`) baja `jest-expo` a una versión incompatible con el SDK, así que no se aplica: se resuelve al actualizar Expo.

@@ -31,3 +31,6 @@ desktop/src-tauri/gen/
 .vscode/
 Thumbs.db
 .DS_Store
+
+# Tipos que genera `expo start`
+expo-env.d.ts
