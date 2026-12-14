@@ -25,8 +25,10 @@ Antes de tocar nada lee [README.md](README.md): es el tablero con las fases, las
 
 Además:
 
-- No se agrega una dependencia sin decir por qué se necesita, y las versiones se fijan.
-- **Estilos con Tailwind CSS**, a través de NativeWind. El tema (colores, espaciados, tipografías) se define una sola vez en `tailwind.config.js`. Las clases de Tailwind se escriben solo dentro de `src/ui`.
+- No se agrega una dependencia sin decir por qué se necesita, y las versiones se fijan. Cada una lleva su fila en [docs/dependencias.md](docs/dependencias.md). El gestor de paquetes es npm.
+- **Estilos con Tailwind CSS**, a través de NativeWind. Hay dos temas, oscuro (el de fábrica) y claro; sus colores se definen una sola vez en `src/ui/theme/palette.json` y Tailwind los toma de ahí. No se usan variantes `dark:`: la misma clase sirve en los dos temas. Las clases de Tailwind se escriben solo dentro de `src/ui`.
+- **Ningún token se guarda en `localStorage` ni en `sessionStorage`.** En el navegador la sesión viaja en una cookie `HttpOnly` que pone la API; en Android, el token de renovación va en `expo-secure-store`. Lo único que la web recuerda es la preferencia de tema.
+- La app solo muestra imágenes que entrega la API: se arman con `useMediaUrl()` de `src/core/media`, nunca con una dirección de otro sitio.
 - `src/modules` no importa primitivas de `react-native` ni escribe clases de Tailwind: todo sale de `src/ui`.
 - Los teléfonos y correos de personas no se guardan en el dispositivo: se piden a la API, con conexión y con permiso.
 - El objetivo es la aplicación completa y funcional, no un esqueleto.
@@ -35,7 +37,7 @@ Además:
 - La app muestra solo lo activo y nunca ofrece borrar: inactiva.
 - Las tablas locales conservan los nombres en español de la base. El resto del código va en inglés. README, documentación y comentarios en español.
 - Plataformas: Android, web y Windows (Tauri). iOS queda fuera por ahora.
-
+- El paquete de Android es uno solo para todos los entornos: `com.mitsu.companion`. El entorno lo deciden las variables `EXPO_PUBLIC_*`.
 ## Lo que no se debe hacer
 
 - No poner lógica de negocio en Rust.

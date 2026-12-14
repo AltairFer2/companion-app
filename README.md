@@ -4,7 +4,39 @@ Aplicación de COMPANION Mitsu: sistema de inventarios y punto de venta multi-te
 
 Este README es el **tablero del repositorio**: fases, subfases y su estado. El objetivo es la **aplicación completa y funcional**, no un esqueleto. Se construye por fases: primero los cimientos y un módulo de referencia, después el punto de venta y todos los demás módulos.
 
-> Las instrucciones para levantar el proyecto en menos de cinco comandos se agregan en la subfase 1.4, cuando exista algo que levantar.
+## Cómo levantarlo
+
+Requisitos: Node 24 y npm 11. Para Android, además, un emulador o un teléfono con depuración USB.
+
+```bash
+npm install                       # instala las dependencias y activa el hook de husky
+cp .env.dev.example .env.dev      # en PowerShell: Copy-Item .env.dev.example .env.dev
+npm run web                       # abre la app en el navegador
+```
+
+Al abrir se ve el **inicio de sesión con Google**. Con sesión, la app muestra el menú y las pantallas que permite el rol. La muestra del sistema de diseño sigue en la ruta `/showcase`.
+
+Para iniciar sesión hacen falta companion-api corriendo en `dev` y las variables `EXPO_PUBLIC_FIREBASE_*` de `.env.dev`. En `dev` el inicio de sesión va contra el **emulador de Firebase Auth** (`npm run emulator`); para que la API acepte sus tokens se pone `COMPANION_FIREBASE_EMULADOR=127.0.0.1:9099` en el `.env.dev` de companion-api. El emulador entrega tokens sin firma: solo se acepta en `dev`, y tanto la app como la API se niegan a arrancar con él en `test`. Sus tokens salen a nombre del proyecto con el que arranca (`demo-companion`), así que con el emulador ese es el valor de `EXPO_PUBLIC_FIREBASE_PROJECT_ID` aquí y de `COMPANION_FIREBASE_PROYECTO` en la API.
+
+En el navegador **la sesión viaja en una cookie `HttpOnly`** que pone la API: la app no guarda ningún token en `localStorage` ni en `sessionStorage`. Para que el navegador mande esa cookie, la app y la API deben compartir dominio (en `dev`, `localhost:8081` y `localhost:8000`) y el origen de la app debe estar en `COMPANION_ORIGENES_PERMITIDOS` de la API. El detalle está en el ADR 0003 de companion-api.
+
+| Comando | Qué hace |
+|---------|----------|
+| `npm run web` | Servidor de desarrollo y la app en el navegador, con `.env.dev` |
+| `npm run android` | Lo mismo en un emulador o teléfono Android. **Todavía no se ha comprobado en un dispositivo** (ver subfase 2.1) |
+| `npm start` | Solo el servidor de desarrollo |
+| `npm run web:test`, `npm run android:test`, `npm run start:test` | Lo mismo contra el entorno `test`, con `.env.test` (se copia de `.env.test.example`) |
+| `npm run lint` | ESLint sin advertencias y comprobación de formato con Prettier |
+| `npm run typecheck` | Verificación de tipos (`tsc --noEmit`) |
+| `npm test` | Pruebas con Jest |
+| `npm run format` | Aplica el formato de Prettier |
+| `npm run api:types` | Regenera `src/core/api/schema.ts` desde `../companion-api/docs/openapi.yaml`. Se corre cada vez que cambia el contrato |
+| `npm run emulator` | Levanta el emulador de Firebase Auth en `127.0.0.1:9099` (necesita Java) |
+| `npx expo export --platform web` | Genera la web estática en `dist/` |
+
+- El gestor de paquetes es **npm**. Las versiones están fijadas y cada dependencia se justifica en [docs/dependencias.md](docs/dependencias.md).
+- Si falta `.env.dev` o alguna variable, la app falla al abrir con un mensaje que dice qué variable falta.
+- Con un emulador de Android, `localhost` es el propio emulador: para llegar a la API de la computadora se usa `http://10.0.2.2:8000` en `EXPO_PUBLIC_API_URL`.
 
 ## Para cualquier IA que trabaje aquí: leer primero
 
@@ -48,9 +80,9 @@ Estados: ⬜ Pendiente · 🟡 En curso · ✅ Completada · ⛔ Bloqueada
 | Fase | Nombre | Depende de | Estado |
 |------|--------|------------|--------|
 | 1 | Repositorio y cimientos | — | 🟡 En curso |
-| 2 | Sistema de diseño con Tailwind | 1 | ⬜ Pendiente |
-| 3 | Núcleo, login y navegación | 2 y companion-api Fase 6 | ⬜ Pendiente |
-| 4 | Pantallas genéricas y `catalog` | 3 | ⬜ Pendiente |
+| 2 | Sistema de diseño con Tailwind | 1 | 🟡 En curso |
+| 3 | Núcleo, login y navegación | 2 y companion-api Fase 6 | 🟡 En curso |
+| 4 | Pantallas genéricas y `catalog` | 3 | 🟡 En curso |
 | 5 | Operación sin conexión | 4 y companion-api Fase 8 | ⬜ Pendiente |
 | 6 | Punto de venta y clientes | 5 y companion-api Fase 7 | ⬜ Pendiente |
 | 7 | Tickets y cuenta de WhatsApp | 6 y companion-api Fase 9 | ⬜ Pendiente |
@@ -69,11 +101,13 @@ Estados: ⬜ Pendiente · 🟡 En curso · ✅ Completada · ⛔ Bloqueada
 ## Decisiones fijas de este repositorio
 
 - Expo con Expo Router, TypeScript estricto, react-native-web, TanStack Query, react-hook-form con zod, el SDK de PowerSync para React Native y el cliente tipado generado desde el OpenAPI de companion-api.
-- **Estilos con Tailwind CSS** (decisión del propietario del 2026-12-13). En React Native y RN Web se usa a través de NativeWind, que aplica las mismas clases en Android y en web. La versión se fija en el plan técnico, verificando que sea compatible con la de Expo.
+- **Estilos con Tailwind CSS** (decisión del propietario del 2026-12-13). En React Native y RN Web se usa a través de NativeWind, que aplica las mismas clases en Android y en web. Versiones: NativeWind 4.2.7 con Tailwind CSS 3.4.19, sobre Expo SDK 58; el porqué y las comprobaciones están en [docs/dependencias.md](docs/dependencias.md).
 - **Plataformas:** Android, web y Windows (Tauri). iOS queda fuera por ahora.
-- **Nombre de paquete de Android:** `com.mitsu.companion`. Cada entorno agrega su sufijo para poder tener ambos instalados: `com.mitsu.companion.dev` y `com.mitsu.companion.test`.
+- **Nombre de paquete de Android:** `com.mitsu.companion`, uno solo para todos los entornos. El entorno lo deciden las variables `EXPO_PUBLIC_*`, no el paquete.
 - **Los módulos configuran, no dibujan.** Una lista de productos es `ResourceListScreen` con una configuración de columnas, no una pantalla nueva. Ningún módulo define su propio botón, input, tabla o modal: todo sale de `src/ui`.
-- Un solo tema: los colores, espaciados y tipografías se definen una vez, en la configuración de Tailwind. **Las clases de Tailwind se escriben solo dentro de `src/ui`.** Los módulos no llevan clases ni valores sueltos.
+- Un solo sistema de diseño con dos temas, **oscuro (el de fábrica, negro con morado neón) y claro**: los colores de ambos se definen una vez, en `src/ui/theme/palette.json`, y Tailwind los toma de ahí. El tema elegido se guarda en el perfil de la persona y la sigue a cualquier equipo. **Las clases de Tailwind se escriben solo dentro de `src/ui`.** Los módulos no llevan clases ni valores sueltos.
+- **Sesión en el navegador por cookie `HttpOnly`** (decisión del propietario del 2026-12-14): ningún token se guarda en `localStorage`. En Android el token de renovación va en el almacén seguro del sistema (`expo-secure-store`). Lo único que la web recuerda en `localStorage` es la preferencia de tema (`companion_theme`), que no es un dato de sesión.
+- **Las imágenes se suben a la API** (`POST /files/`) y los recursos guardan su ruta. La app solo muestra imágenes que entrega la API (`src/core/media`), nunca direcciones de otro sitio.
 - Los mismos componentes sirven para teléfono y escritorio, con dos puntos de quiebre: compacto y expandido. La única pantalla grande a medida es la del punto de venta, y se arma solo con componentes de `src/ui`.
 - El menú se genera de las configuraciones de módulo y se filtra por permisos. Un botón sin permiso no se muestra.
 - **La app muestra solo lo activo.** Nada se borra: "eliminar" en la interfaz inactiva el registro.
@@ -96,7 +130,7 @@ companion-app/
 ├── src/
 │   ├── ui/                  # sistema de diseño único, con Tailwind: Button, TextField, Select, DataTable, Modal...
 │   ├── resources/           # ResourceListScreen, ResourceFormScreen, ResourceDetailScreen
-│   ├── core/                # api, auth, permissions (useCan, <Can>), sync (PowerSync), i18n, theme
+│   ├── core/                # api, auth, permissions (useCan, <Can>), media, settings (perfil, tema, negocio), sync (PowerSync), i18n
 │   └── modules/<modulo>/    # configuración del recurso: campos, columnas, filtros, permisos
 ├── desktop/
 │   ├── src-tauri/
@@ -114,9 +148,9 @@ companion-app/
 | API | companion-api en `dev`, local | companion-api en `test`, cuando exista su base en la nube |
 | Firebase Auth | Emulador local | El proyecto de Firebase que el propietario ya usa en otro de sus proyectos (companero-rol) |
 | SQLite local | `companion_dev.db` | `companion_test.db` |
-| Paquete de Android | `com.mitsu.companion.dev` | `com.mitsu.companion.test` |
 
-- El entorno y la URL de la API se toman de variables `EXPO_PUBLIC_*`.
+- El entorno y la URL de la API se toman de variables `EXPO_PUBLIC_*`: `EXPO_PUBLIC_COMPANION_ENV` (`dev` o `test`) y `EXPO_PUBLIC_API_URL`. `src/core/config` las valida y falla con un mensaje claro si falta alguna o no es válida.
+- El paquete de Android es el mismo en los dos entornos, `com.mitsu.companion`: en un mismo equipo Android hay una sola instalación, que apunta al entorno con el que se compiló.
 - En escritorio, cada entorno usa un identificador de aplicación y un archivo SQLite distintos, para tener ambos instalados sin mezclar datos.
 
 ## Fases y subfases
@@ -129,62 +163,66 @@ companion-app/
 
 - [x] **1.1 Repositorio local.** `git init` con la rama `main` y primer commit con el propietario como único autor (2026-12-13).
 - [x] **1.2 Publicarlo en GitHub.** Repositorio **público**, sin licencia (2026-12-13).
-- [ ] **1.3 Proyecto Expo.** Expo con Expo Router, TypeScript estricto y react-native-web, con versiones fijadas y el gestor de paquetes aprobado en el plan técnico de companion-api.
-- [ ] **1.4 Archivos base.** Hecho: `CLAUDE.md` con las reglas de código y de commits, `.gitignore` y `.editorconfig`. Falta: `.env.dev.example` y `.env.test.example` sin secretos reales, y la sección de cómo levantarlo en este README.
-- [ ] **1.5 Calidad.** ESLint, Prettier, verificación de tipos y una prueba de humo.
-- [ ] **1.6 Hooks con husky.** Lint y tipos antes de cada commit.
-- [ ] **1.7 CI.** Workflow de GitHub Actions que corre lint, tipos y pruebas.
+- [x] **1.3 Proyecto Expo.** Expo con Expo Router, TypeScript estricto y react-native-web, con versiones fijadas y el gestor de paquetes aprobado en el plan técnico de companion-api. Hecho con Expo SDK 58 y npm; las versiones y su porqué están en [docs/dependencias.md](docs/dependencias.md) (2026-12-13).
+- [x] **1.4 Archivos base.** `CLAUDE.md` con las reglas de código y de commits, `.gitignore`, `.editorconfig`, `.env.dev.example` y `.env.test.example` sin secretos reales, y la sección [Cómo levantarlo](#cómo-levantarlo) de este README (2026-12-13).
+- [x] **1.5 Calidad.** ESLint, Prettier, verificación de tipos y una prueba de humo (`tests/app.test.tsx` abre la ruta inicial con Expo Router) (2026-12-13).
+- [x] **1.6 Hooks con husky.** Lint y tipos antes de cada commit, en `.husky/pre-commit`. El hook se activa en cada copia del repositorio al correr `npm install` (2026-12-13).
+- [x] **1.7 CI.** Workflow de GitHub Actions que corre lint, tipos y pruebas, en `.github/workflows/ci.yml`. Los tres comandos pasan en local; **el workflow todavía no ha corrido en GitHub**, corre por primera vez cuando el propietario suba estos cambios (2026-12-13).
 - [ ] **1.8 Proteger la rama `main`.**
 
 **Criterio de cierre:** el repositorio existe en GitHub, todos sus commits tienen como único autor al propietario y el CI corre en verde.
 
 ### Fase 2: Sistema de diseño con Tailwind
 
-**Estado:** ⬜ Pendiente
+**Estado:** 🟡 En curso (solo falta comprobar la app en un dispositivo Android, subfase 2.1)
 
 **Objetivo:** un solo sistema de componentes y un solo tema, del que saldrá toda la interfaz.
 
-- [ ] **2.1 Tailwind.** Instalar y configurar Tailwind con NativeWind, con la versión del plan técnico. Comprobar que la misma clase se ve igual en Android y en web.
-- [ ] **2.2 Tema.** Colores, espaciados y tipografías definidos una sola vez en `tailwind.config.js`.
-- [ ] **2.3 Diseño adaptable.** Dos puntos de quiebre, compacto y expandido.
-- [ ] **2.4 Componentes de `src/ui`.** `Button`, `TextField`, `Select`, `DataTable`, `Modal`, el diálogo genérico de confirmación y los demás que pidan las pantallas genéricas.
-- [ ] **2.5 Textos.** `src/core/i18n` con todos los textos en español en un solo archivo.
-- [ ] **2.6 Reglas de importaciones y de estilos.** Reglas de ESLint que impiden que `src/modules` importe primitivas de `react-native` o escriba clases de Tailwind.
-- [ ] **2.7 Variables de entorno.** Entorno y URL de la API por `EXPO_PUBLIC_*`.
-- [ ] **2.8 Rutas delgadas.** `app/` solo reexporta pantallas.
-- [ ] **2.9 Pruebas** de cada componente de `src/ui`.
+- [ ] **2.1 Tailwind.** Instalar y configurar Tailwind con NativeWind, con la versión del plan técnico. Comprobar que la misma clase se ve igual en Android y en web. Hecho: NativeWind 4.2.7 con Tailwind CSS 3.4.19 instalados y configurados; comprobado en web, y en Android solo hasta donde se puede sin compilar la app (el paquete de JavaScript se genera y una prueba traduce las clases con el motor de estilos nativo). Falta: abrir la app en un emulador o teléfono Android y compararla con la web; requiere la compilación nativa.
+- [x] **2.2 Tema.** Colores, espaciados y tipografías definidos una sola vez, con el contraste comprobado por pruebas (2026-12-13). Desde la subfase 2.10 son dos temas y los colores viven en `src/ui/theme/palette.json`.
+- [x] **2.3 Diseño adaptable.** Dos puntos de quiebre, compacto y expandido (desde 768 px), con el prefijo `expanded:` y el hook `useBreakpoint()` (2026-12-13).
+- [x] **2.4 Componentes de `src/ui`.** `Button`, `TextField`, `Select`, `DataTable`, `Modal`, el diálogo genérico de confirmación y los demás que pidan las pantallas genéricas. Todos se exportan desde `src/ui/index.ts` y se ven en la muestra que abre la app (2026-12-13).
+- [x] **2.5 Textos.** `src/core/i18n` con todos los textos en español en un solo archivo, `es.ts`, y la función tipada `t('clave')` (2026-12-13).
+- [x] **2.6 Reglas de importaciones y de estilos.** Reglas de ESLint que impiden que `src/modules` importe primitivas de `react-native` o escriba clases de Tailwind. Están en `eslint.config.js` y las comprueba `tests/lint-rules.test.ts` (2026-12-13).
+- [x] **2.7 Variables de entorno.** Entorno y URL de la API por `EXPO_PUBLIC_*`, validados en `src/core/config` (2026-12-13).
+- [x] **2.8 Rutas delgadas.** `app/` solo reexporta pantallas; una regla de ESLint lo exige (2026-12-13).
+- [x] **2.9 Pruebas** de cada componente de `src/ui` (2026-12-13).
+- [ ] **2.10 Rediseño: tema oscuro y claro, neón y animaciones.** *(Hecho y comprobado en web; falta verlo en un dispositivo Android, igual que 2.1.)* Tema oscuro de fábrica en negro con morado neón y tema claro, elegibles con `ThemeToggle`; marco, divisor y texto de neón con un destello que recorre el tubo; entradas animadas; logotipo propio; inicio de sesión rediseñado (`AuthLayout`, `GoogleButton`); marco de la app con logotipo del negocio y foto o icono de la persona; `Avatar`, `Cover`, `Thumbnail`, `ImageField`, `IconPicker`, `SegmentedControl`, `Tabs` y `ActionCard`. Las animaciones se apagan con «reducir movimiento» (2026-12-14).
 
 **Criterio de cierre:** la app abre en web y en Android mostrando los componentes base; lint, tipos y pruebas en verde; la regla de ESLint falla ante una importación prohibida de prueba.
 
 ### Fase 3: Núcleo, login y navegación
 
-**Estado:** ⬜ Pendiente
+**Estado:** 🟡 En curso
 
 **Objetivo:** iniciar sesión con Google y navegar según los permisos que entrega Mitsu.
 
-- [ ] **3.1 Tipos del contrato.** Generados desde el OpenAPI de companion-api con openapi-typescript, con un comando documentado.
-- [ ] **3.2 Cliente de la API.** `src/core/api`, tipado y con TanStack Query.
-- [ ] **3.3 Login con Google.** `src/core/auth`: inicio de sesión contra el emulador de Firebase, intercambio en `/auth/exchange` y manejo del token de Mitsu, según el ADR de login por plataforma de companion-api. En Android requiere una build de desarrollo: no funciona en Expo Go.
-- [ ] **3.4 Permisos.** `useCan` y `<Can>` en `src/core/permissions`.
-- [ ] **3.5 Navegación protegida y menú.** El menú se genera de las configuraciones de módulo y se filtra con `useCan`.
+- [x] **3.1 Tipos del contrato.** Generados desde el OpenAPI de companion-api con openapi-typescript, con un comando documentado.
+- [x] **3.2 Cliente de la API.** `src/core/api`, tipado y con TanStack Query.
+- [ ] **3.3 Login con Google.** *(Parcial: en web corre de punta a punta contra el emulador de Firebase y la API real de `dev` —entrada, registro del negocio, recarga y salida—, comprobado en un navegador el 2026-12-14. Falta Android, que hoy responde con un aviso claro de que aún no está disponible.)* `src/core/auth`: inicio de sesión contra el emulador de Firebase, intercambio en `/auth/exchange` y manejo del token de Mitsu, según el ADR de login por plataforma de companion-api. En Android requiere una build de desarrollo: no funciona en Expo Go.
+- [x] **3.4 Permisos.** `useCan` y `<Can>` en `src/core/permissions`.
+- [x] **3.5 Navegación protegida y menú.** El menú se genera de las configuraciones de módulo y se filtra con `useCan`.
 - [ ] **3.6 Huella de la app de Android.** Obtener la huella SHA-1 de la build y entregársela al propietario para que la agregue en Firebase (pregunta 1).
-- [ ] **3.7 Pruebas** de autenticación y permisos.
+- [x] **3.7 Pruebas** de autenticación y permisos.
+- [x] **3.8 Sesión por cookie en el navegador.** La web pide a la API que entregue el token de renovación en una cookie `HttpOnly` (`X-Session-Transport: cookie`) y no guarda ningún token; Firebase tampoco deja su sesión en el navegador. En Android el token sigue en el almacén seguro (2026-12-14).
+- [x] **3.9 Perfil y tema de la persona.** `/settings/profile`: foto o icono de perfil, portada, nombre y tema oscuro o claro, guardados en su cuenta (`PATCH /auth/me/`). El tema de la cuenta manda al iniciar sesión en cualquier equipo (2026-12-14).
 
-**Criterio de cierre:** login con Google contra el emulador y menú filtrado por permisos, contra companion-api en `dev`.
+**Criterio de cierre:** login con Google contra el emulador y menú filtrado por permisos, contra companion-api en `dev`. *(Pendiente: el menú por permisos está probado; el login contra el emulador no se ha corrido.)*
 
 ### Fase 4: Pantallas genéricas y `catalog`
 
-**Estado:** ⬜ Pendiente
+**Estado:** 🟡 En curso
 
 **Objetivo:** administrar productos solo con piezas genéricas. Es la plantilla que copiarán los demás módulos.
 
-- [ ] **4.1 `ResourceListScreen`.** Lista con columnas, filtros, búsqueda y acciones por permiso, a partir de una configuración. Muestra solo lo activo.
-- [ ] **4.2 `ResourceFormScreen`.** Formulario a partir de una configuración de campos, con react-hook-form y zod.
-- [ ] **4.3 `ResourceDetailScreen`.**
-- [ ] **4.4 Módulo `catalog`.** `src/modules/catalog` solo con configuración de campos, columnas, filtros y permisos. Categorías, impuestos, productos y variantes, sin componentes propios.
-- [ ] **4.5 Pruebas** de las pantallas genéricas y de permisos.
+- [x] **4.1 `ResourceListScreen`.** Lista con columnas, filtros, búsqueda y acciones por permiso, a partir de una configuración. Muestra solo lo activo.
+- [x] **4.2 `ResourceFormScreen`.** Formulario a partir de una configuración de campos, con react-hook-form y zod.
+- [x] **4.3 `ResourceDetailScreen`.**
+- [x] **4.4 Módulo `catalog`.** `src/modules/catalog` solo con configuración de campos, columnas, filtros y permisos. Categorías, impuestos, productos y variantes, sin componentes propios.
+- [x] **4.5 Pruebas** de las pantallas genéricas y de permisos.
+- [x] **4.6 Campo de imagen y alta rápida.** Las pantallas genéricas aceptan campos `image` (suben a `POST /files/` y guardan la ruta), columnas con miniatura y `quickCreate` en un campo de selección: desde el formulario del producto se crea una categoría sin salir de él (2026-12-14).
 
-**Criterio de cierre:** lista y formulario de productos funcionando contra la API en `dev`, hechos solo con `src/ui` y `src/resources`.
+**Criterio de cierre:** lista y formulario de productos funcionando contra la API en `dev`, hechos solo con `src/ui` y `src/resources`. *(Pendiente: funcionan contra una API simulada con el contrato real; falta correrlos contra la API en `dev`, que depende del login de la Fase 3.)*
 
 ### Fase 5: Operación sin conexión
 
@@ -263,7 +301,7 @@ companion-app/
 
 **Objetivo:** que el propietario del negocio administre a su gente y sus equipos desde la app.
 
-- [ ] **9.1 Negocio y sucursales.** Datos del negocio, sucursales y propiedades configurables.
+- [ ] **9.1 Negocio y sucursales.** *(Parcial: los datos del negocio —logotipo, nombre, giro, zona horaria, teléfono y dirección— ya se editan en `/settings/business`, 2026-12-14. Faltan sucursales y propiedades.)* Datos del negocio, sucursales y propiedades configurables.
 - [ ] **9.2 Usuarios e invitaciones.** Invitar por correo y elegir el rol al dar de alta; revocar el acceso.
 - [ ] **9.3 Roles y permisos.** Ver los seis roles iniciales y crear roles propios.
 - [ ] **9.4 Dispositivos.** Enrolar un dispositivo en una sucursal y revocarlo.
@@ -284,7 +322,7 @@ companion-app/
 - [ ] **10.3 Recetas y paquetes.**
 - [ ] **10.4 Listas de precios.** El punto de venta toma el precio que corresponde.
 - [ ] **10.5 Carga masiva** desde un archivo, con el resultado fila por fila.
-- [ ] **10.6 Imagen del producto.**
+- [x] **10.6 Imagen del producto.** Se elige en el formulario, se sube a la API y se ve como miniatura en la lista (2026-12-14).
 - [ ] **10.7 Pruebas.**
 
 **Criterio de cierre:** se captura un producto con variantes y código de barras, y se vende leyéndolo en el punto de venta.
@@ -407,10 +445,9 @@ companion-app/
 
 ## Preguntas abiertas
 
-1. **Registro de la app de Android en Firebase (Fase 3).** El propietario la registra en el proyecto de Firebase de companero-rol con el paquete `com.mitsu.companion.test`. La huella SHA-1 se agrega después, cuando exista la build (subfase 3.6). `dev` usa el emulador y no depende de esto.
-2. **Compatibilidad de Tailwind (subfase 2.1).** Hay que confirmar en el plan técnico qué versión de NativeWind funciona con la versión de Expo elegida, antes de instalarla.
+1. **Registro de la app de Android en Firebase (Fase 3).** El propietario la registra en el proyecto de Firebase de companero-rol con el paquete `com.mitsu.companion`. La huella SHA-1 se agrega después, cuando exista la build (subfase 3.6). `dev` usa el emulador y no depende de esto.
 
-Resueltas el 2026-12-13: solo Android por ahora; Firebase compartido con companero-rol; repositorio público y sin licencia; **la app se construye completa**, con punto de venta y todos los módulos; estilos con Tailwind.
+Resueltas el 2026-12-13: solo Android por ahora; Firebase compartido con companero-rol; repositorio público y sin licencia; **la app se construye completa**, con punto de venta y todos los módulos; estilos con Tailwind; un solo paquete de Android para todos los entornos, `com.mitsu.companion`; **compatibilidad de Tailwind (subfase 2.1):** NativeWind 4.2.7 con Tailwind CSS 3.4.19 sobre Expo SDK 58, comprobado en web y pendiente de comprobar en un dispositivo Android (detalle y plan alterno en [docs/dependencias.md](docs/dependencias.md)).
 
 ## Lo que no se debe hacer
 
@@ -434,3 +471,6 @@ Una línea por sesión de trabajo: fecha, fase y qué cambió.
 - 2026-12-13 · Preparación · Se creó este tablero con 7 fases y sus subfases.
 - 2026-12-13 · Fase 1 · Decisiones del propietario: solo Android, Firebase compartido con companero-rol, sin licencia, commits con el formato `ADD:`, `MOD:`, `FIX:`, `UPD:`, `DOC:`, y la cuenta de WhatsApp se configura desde la app. Se inició el repositorio local con su primer commit.
 - 2026-12-13 · Fase 1 · El propietario decidió que la app se construye **completa y funcional**, no como esqueleto, y que los estilos van con Tailwind. El tablero pasó a 18 fases: se agregaron el punto de venta, la administración del negocio y las pantallas de todos los módulos. Se fijó el nombre de paquete de Android, `com.mitsu.companion`. Se publicó el repositorio en GitHub.
+- 2026-12-13 · Fases 1 y 2 · Proyecto Expo SDK 58 con Expo Router, TypeScript estricto y web; ESLint, Prettier, Jest, husky y CI (subfases 1.3 a 1.7; falta 1.8). Sistema de diseño: tema en Tailwind con NativeWind 4.2.7, componentes de `src/ui` con sus pruebas, `t()` de i18n, configuración por `EXPO_PUBLIC_*`, reglas de ESLint de arquitectura y la muestra de componentes como pantalla inicial (subfases 2.2 a 2.9). Lint, tipos y 232 pruebas en verde; la web exporta y abre sin errores. Pendiente: comprobar en un dispositivo Android (2.1). El paquete de Android queda en uno solo, `com.mitsu.companion`, sin sufijos por entorno.
+- 2026-12-13 · Fases 3 y 4 · Tipos generados del OpenAPI (`npm run api:types`), cliente de la API con renovación de sesión, sesión con Google (`core/auth`: intercambio, registro del negocio, elección de negocio, cierre), permisos (`useCan`, `<Can>`), menú y rutas protegidas. Pantallas genéricas en `src/resources` (lista, formulario con react-hook-form y zod, detalle) y los módulos `catalog`, `customers` y `sales` solo con configuración: productos con variantes e impuestos, lista de precios, categorías, impuestos, clientes y formas de pago. 304 pruebas en verde, lint y tipos limpios. **No se ha corrido contra la API real:** el login con el emulador de Firebase quedó sin probar y el de Android no está hecho; las capturas de pantalla se tomaron con respuestas simuladas de la API.
+- 2026-12-14 · Fases 2, 3, 4, 9 y 10 · Por decisión del propietario: la sesión del navegador pasa a una cookie `HttpOnly` (nada de tokens en `localStorage`); rediseño completo con tema oscuro de fábrica (negro y morado neón) y tema claro, animaciones y logotipo; perfil con foto o icono, portada y tema guardados en la cuenta; datos del negocio con logotipo; imagen en los productos y alta de categorías desde el formulario del producto. Dependencia nueva: `expo-image-picker` (selector de fotos de Android). Lint y tipos limpios, 530 pruebas en verde, y exportan web y Android. **Comprobado en un navegador real** contra el emulador de Firebase y la API de `dev` (entrada, registro, negocio, categoría, producto con imagen, perfil, cambio de tema, teléfono y salida). **Sin comprobar:** nada de esto se ha visto en un dispositivo Android.
