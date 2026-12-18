@@ -2,13 +2,19 @@ import type { ModuleConfig, ResourceConfig } from '@/resources';
 
 import { catalogModule } from './catalog';
 import { customersModule } from './customers';
+import { financeModule } from './finance';
 import { salesModule } from './sales';
 
 /**
  * Registro de módulos, en el orden en que aparecen en el menú. Agregar un
  * módulo es escribir su configuración y sumarlo aquí: no lleva pantallas propias.
  */
-export const modules: readonly ModuleConfig[] = [catalogModule, customersModule, salesModule];
+export const modules: readonly ModuleConfig[] = [
+  catalogModule,
+  customersModule,
+  financeModule,
+  salesModule,
+];
 
 export interface ResolvedResource {
   module: ModuleConfig;

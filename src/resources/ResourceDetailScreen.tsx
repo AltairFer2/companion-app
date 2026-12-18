@@ -1,14 +1,18 @@
 import { useRouter } from 'expo-router';
+import type { ReactNode } from 'react';
 import { useState } from 'react';
 
 import { errorMessage } from '@/core/api';
+import { formatDecimal } from '@/core/format';
 import { t } from '@/core/i18n';
 import { useMediaUrl } from '@/core/media';
 import { usePermissions } from '@/core/permissions';
+import type { IconName } from '@/ui';
 import {
   Button,
   Card,
   ConfirmDialog,
+  DataTable,
   Divider,
   ErrorState,
   LoadingState,
@@ -20,17 +24,37 @@ import {
   useToast,
 } from '@/ui';
 
-import { useDeactivateResource, useFieldOptions, useResourceRow } from './data';
+import { useColumnRenderer, useTableColumns } from './columns';
+import {
+  useDeactivateResource,
+  useFieldOptions,
+  useRelatedList,
+  useResourceRow,
+  useResourceSummary,
+} from './data';
+import { apiDateToTyped, isVisible } from './formModel';
+import { ResourceActionDialog } from './ResourceActionDialog';
+import { ResourceDocumentDialog } from './ResourceDocumentDialog';
 import type {
+  ColumnConfig,
+  DetailSectionConfig,
+  DetailSummaryConfig,
   FieldConfig,
   ImageFieldConfig,
   MultiSelectFieldConfig,
+  RelatedListConfig,
+  ResourceActionConfig,
   ResourceConfig,
+  ResourceDocumentConfig,
   ResourceRow,
   RowsFieldConfig,
   SelectFieldConfig,
   SimpleFieldConfig,
 } from './types';
+
+const MONEY_DECIMALS = 2;
+/** Decimales de un campo `decimal` que no los declara, como en el formulario. */
+const DEFAULT_DECIMALS = 2;
 
 function plainValue(field: SimpleFieldConfig, value: unknown): string {
   if (field.type === 'switch') {
@@ -40,7 +64,14 @@ function plainValue(field: SimpleFieldConfig, value: unknown): string {
     return t('common.emptyValue');
   }
   if (field.type === 'integer' || field.type === 'decimal') {
-    return `${field.prefix ?? ''}${String(value)}${field.suffix ? ` ${field.suffix}` : ''}`;
+    // Un prefijo es el de la moneda: el dinero siempre lleva sus dos decimales.
+    const minDecimals = field.prefix ? MONEY_DECIMALS : 0;
+    const maxDecimals = field.decimals ?? (field.type === 'decimal' ? DEFAULT_DECIMALS : 0);
+    const number = formatDecimal(value as string | number, maxDecimals, minDecimals);
+    return `${field.prefix ?? ''}${number}${field.suffix ? ` ${field.suffix}` : ''}`;
+  }
+  if (field.type === 'date') {
+    return apiDateToTyped(String(value));
   }
   return String(value);
 }
@@ -117,12 +148,158 @@ function RowsValue({ field, value }: ValueProps<RowsFieldConfig>) {
         <Card gap="sm" key={typeof row.id === 'string' ? row.id : index} padding="md">
           <Row gap="lg" wrap>
             {field.fields.map((child) => (
-              <SimpleValue field={child} key={child.name} value={row[child.name]} />
+              <SimpleValue
+                field={child}
+                key={child.name}
+                value={
+                  (child.type === 'integer' || child.type === 'decimal') && child.virtual
+                    ? child.virtual.initial(row)
+                    : row[child.name]
+                }
+              />
             ))}
           </Row>
         </Card>
       ))}
     </Stack>
+  );
+}
+
+/** Datos de solo lectura: etiqueta arriba, valor (o etiqueta de color) abajo. */
+function DetailValues<Item>({
+  columns,
+  row,
+  icon,
+}: {
+  columns: ColumnConfig<Item>[];
+  row: Item;
+  icon: IconName;
+}) {
+  const render = useColumnRenderer();
+  return (
+    <Row gap="lg" wrap>
+      {columns.map((column) => (
+        <Stack gap="xs" key={column.key}>
+          <Text size="sm" tone="muted">
+            {column.title}
+          </Text>
+          {wrapText(render(column, row, icon))}
+        </Stack>
+      ))}
+    </Row>
+  );
+}
+
+function DetailSummary<Row>({
+  summary,
+  row,
+  icon,
+}: {
+  summary: DetailSummaryConfig<Row>;
+  row: Row;
+  icon: IconName;
+}) {
+  const can = usePermissions();
+  const allowed = can(summary.permission);
+  const result = useResourceSummary(summary.path, summary.query(row), allowed);
+  if (!allowed) {
+    return null;
+  }
+  return (
+    <Card gap="md" padding="lg" title={summary.title}>
+      {result.isPending ? <LoadingState /> : null}
+      {result.isError ? (
+        <ErrorState message={errorMessage(result.error)} onRetry={() => void result.refetch()} />
+      ) : null}
+      {result.data ? <DetailValues columns={summary.items} icon={icon} row={result.data} /> : null}
+    </Card>
+  );
+}
+
+/** Un valor de texto se envuelve en `Text`; una etiqueta o miniatura va tal cual. */
+function wrapText(content: ReactNode): ReactNode {
+  return typeof content === 'string' ? <Text>{content}</Text> : content;
+}
+
+function FieldValues({
+  fields,
+  values,
+}: {
+  fields: FieldConfig[];
+  values: Record<string, unknown>;
+}) {
+  const visible = fields.filter((field) => isVisible(field, values));
+  return visible.map((field, index) => (
+    <Stack gap="md" key={field.name}>
+      {index > 0 ? <Divider /> : null}
+      <FieldValue field={field} value={values[field.name]} />
+    </Stack>
+  ));
+}
+
+function DetailSection<Row>({
+  section,
+  row,
+  icon,
+}: {
+  section: DetailSectionConfig<Row>;
+  row: Row;
+  icon: IconName;
+}) {
+  const columns = useTableColumns(section.columns, icon);
+  const items = section.items(row);
+  return (
+    <Card gap="md" padding="lg" title={section.title}>
+      {items.length === 0 ? (
+        <Text tone="muted">{section.emptyText}</Text>
+      ) : (
+        <DataTable
+          accessibilityLabel={section.title}
+          columns={columns}
+          getRowKey={section.itemKey}
+          rows={items}
+        />
+      )}
+    </Card>
+  );
+}
+
+/** Registros de otro recurso ligados a este, en una tabla que abre cada uno. */
+function RelatedList<Row>({
+  related,
+  row,
+  icon,
+}: {
+  related: RelatedListConfig<Row>;
+  row: Row;
+  icon: IconName;
+}) {
+  const router = useRouter();
+  const can = usePermissions();
+  const allowed = can(related.permission);
+  const list = useRelatedList(related, related.query(row), allowed);
+  const columns = useTableColumns(related.columns, icon);
+  if (!allowed) {
+    return null;
+  }
+  const href = related.href;
+  return (
+    <Card gap="md" padding="lg" title={related.title}>
+      {list.isError ? (
+        <ErrorState message={errorMessage(list.error)} onRetry={() => void list.refetch()} />
+      ) : (
+        <DataTable
+          accessibilityLabel={related.title}
+          columns={columns}
+          emptyDescription={related.emptyText}
+          emptyTitle={related.title}
+          getRowKey={related.itemKey}
+          loading={list.isPending}
+          onRowPress={href ? (item) => router.push(href(item)) : undefined}
+          rows={list.data?.results ?? []}
+        />
+      )}
+    </Card>
   );
 }
 
@@ -133,7 +310,10 @@ export interface ResourceDetailScreenProps<Row extends ResourceRow> {
   id: string;
 }
 
-/** Detalle de solo lectura de cualquier recurso, con sus acciones según permisos. */
+/**
+ * Detalle de solo lectura de cualquier recurso: sus datos, sus secciones y sus
+ * acciones (editar, inactivar, operaciones y documentos), según permisos.
+ */
 export function ResourceDetailScreen<Row extends ResourceRow>({
   config,
   basePath,
@@ -145,6 +325,8 @@ export function ResourceDetailScreen<Row extends ResourceRow>({
   const row = useResourceRow(config, id);
   const deactivate = useDeactivateResource(config);
   const [confirming, setConfirming] = useState(false);
+  const [openAction, setOpenAction] = useState<ResourceActionConfig<Row> | null>(null);
+  const [openDocument, setOpenDocument] = useState<ResourceDocumentConfig | null>(null);
 
   if (row.isPending) {
     return (
@@ -167,6 +349,12 @@ export function ResourceDetailScreen<Row extends ResourceRow>({
   const { update, deactivate: deactivatePermission } = config.permissions;
   const canUpdate = update !== undefined && can(update);
   const canDeactivate = deactivatePermission !== undefined && can(deactivatePermission);
+  const actions = (config.actions ?? []).filter(
+    (action) => can(action.permission) && (action.available?.(data) ?? true),
+  );
+  const links = (config.links ?? []).filter(
+    (link) => can(link.permission) && (link.available?.(data) ?? true),
+  );
 
   function confirmDeactivation() {
     deactivate.mutate(id, {
@@ -182,7 +370,34 @@ export function ResourceDetailScreen<Row extends ResourceRow>({
   return (
     <Screen
       actions={
-        <Row gap="sm">
+        <Row gap="sm" wrap>
+          {(config.documents ?? []).map((document) => (
+            <Button
+              icon={document.icon}
+              key={document.key}
+              label={document.label}
+              onPress={() => setOpenDocument(document)}
+              variant="secondary"
+            />
+          ))}
+          {links.map((link) => (
+            <Button
+              icon={link.icon}
+              key={link.key}
+              label={link.label}
+              onPress={() => router.push(link.href(data))}
+              variant="secondary"
+            />
+          ))}
+          {actions.map((action) => (
+            <Button
+              icon={action.icon}
+              key={action.key}
+              label={action.label}
+              onPress={() => setOpenAction(action)}
+              variant={action.variant ?? 'primary'}
+            />
+          ))}
           {canDeactivate ? (
             <Button
               icon="archive-arrow-down-outline"
@@ -204,13 +419,21 @@ export function ResourceDetailScreen<Row extends ResourceRow>({
       title={name}
     >
       <Card gap="md" padding="lg">
-        {config.fields.map((field, index) => (
-          <Stack gap="md" key={field.name}>
-            {index > 0 ? <Divider /> : null}
-            <FieldValue field={field} value={values[field.name]} />
-          </Stack>
-        ))}
+        {config.details ? (
+          <DetailValues columns={config.details} icon={config.icon} row={data} />
+        ) : (
+          <FieldValues fields={config.fields} values={values} />
+        )}
       </Card>
+      {(config.summaries ?? []).map((summary) => (
+        <DetailSummary icon={config.icon} key={summary.key} row={data} summary={summary} />
+      ))}
+      {(config.related ?? []).map((related) => (
+        <RelatedList icon={config.icon} key={related.key} related={related} row={data} />
+      ))}
+      {(config.sections ?? []).map((section) => (
+        <DetailSection icon={config.icon} key={section.key} row={data} section={section} />
+      ))}
       <Row>
         <Button
           icon="arrow-left"
@@ -229,6 +452,22 @@ export function ResourceDetailScreen<Row extends ResourceRow>({
         tone="danger"
         visible={confirming}
       />
+      {openAction ? (
+        <ResourceActionDialog
+          action={openAction}
+          config={config}
+          id={id}
+          onClose={() => setOpenAction(null)}
+        />
+      ) : null}
+      {openDocument ? (
+        <ResourceDocumentDialog
+          config={config}
+          document={openDocument}
+          id={id}
+          onClose={() => setOpenDocument(null)}
+        />
+      ) : null}
     </Screen>
   );
 }

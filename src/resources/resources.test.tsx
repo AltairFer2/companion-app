@@ -80,7 +80,7 @@ const SHARED_ROUTES: Record<string, FakeHandler> = {
   'GET /categories/': () => ({
     body: { count: 1, results: [{ id: 'category-1', name: 'Papelería' }] },
   }),
-  'GET /taxes/': () => ({ body: { count: 1, results: [{ id: 'tax-1', name: 'IVA 16 %' }] } }),
+  'GET /brands/': () => ({ body: { count: 1, results: [{ id: 'brand-1', name: 'Scribe' }] } }),
   'GET /products/': () => ({ body: { count: 2, results: [NOTEBOOK, PEN] } }),
   'GET /products/product-1/': () => ({ body: NOTEBOOK }),
 };
@@ -93,10 +93,16 @@ function productsResource() {
   return resolved;
 }
 
-async function renderList(permissions: string[], routes: Record<string, FakeHandler> = {}) {
+async function renderList(
+  permissions: string[],
+  routes: Record<string, FakeHandler> = {},
+  { asTiles = false }: { asTiles?: boolean } = {},
+) {
   const { store, api } = await createSignedInStore(permissions, { ...SHARED_ROUTES, ...routes });
   const { resource, basePath } = productsResource();
-  await renderWithApp(<ResourceListScreen basePath={basePath} config={resource} />, store);
+  // La tabla se prueba con los productos sin mosaicos: es la vista de cualquier otro recurso.
+  const config = asTiles ? resource : { ...resource, tiles: undefined, filter: undefined };
+  await renderWithApp(<ResourceListScreen basePath={basePath} config={config} />, store);
   return api;
 }
 
@@ -128,8 +134,7 @@ describe('ResourceListScreen', () => {
     expect(screen.getByText('2 en total')).toBeOnTheScreen();
     expect(screen.getByText('$116.00')).toBeOnTheScreen();
     expect(screen.getByText('$8.50 a $9.00')).toBeOnTheScreen();
-    expect(screen.getByText('PLU-A, PLU-R')).toBeOnTheScreen();
-    expect(await screen.findAllByText('Pieza')).toHaveLength(2);
+    expect(screen.getAllByText('Papelería')).toHaveLength(2);
     expect(api.requestsTo('GET /products/')[0]?.query).toEqual({ page: '1', page_size: '25' });
   });
 
@@ -191,7 +196,7 @@ describe('ResourceListScreen', () => {
     await screen.findByText('Cuaderno');
 
     await fireEvent.changeText(
-      screen.getByLabelText('Buscar producto por nombre o SKU'),
+      screen.getByLabelText('Buscar producto por nombre, marca o SKU'),
       ' pluma ',
     );
 
@@ -221,6 +226,25 @@ describe('ResourceListScreen', () => {
   });
 });
 
+describe('importar desde la lista', () => {
+  const EMPTY_LIST = { 'GET /products/': () => ({ body: { count: 0, results: [] } }) };
+
+  it('quien puede crear ve el botón y lleva a la importación', async () => {
+    await renderList(ALL_PERMISSIONS, EMPTY_LIST);
+
+    fireEvent.press(await screen.findByRole('button', { name: 'Importar' }));
+
+    expect(mockRouter.push).toHaveBeenCalledWith('/catalog/products/import');
+  });
+
+  it('quien solo consulta no ve el botón', async () => {
+    await renderList(['catalogo.producto.ver'], EMPTY_LIST);
+
+    await screen.findByText('No hay productos');
+    expect(screen.queryByRole('button', { name: 'Importar' })).toBeNull();
+  });
+});
+
 describe('ResourceFormScreen', () => {
   it('no envía nada mientras falten campos obligatorios', async () => {
     const api = await renderForm();
@@ -231,7 +255,7 @@ describe('ResourceFormScreen', () => {
     expect(api.requestsTo('POST /products/')).toHaveLength(0);
   });
 
-  it('crea un producto con el cuerpo que espera la API', async () => {
+  it('crea un producto con solo su nombre y su precio', async () => {
     const api = await renderForm({
       'POST /products/': ({ body }) => ({
         status: 201,
@@ -241,22 +265,19 @@ describe('ResourceFormScreen', () => {
     await screen.findByRole('heading', { name: 'Nuevo producto' });
 
     await fireEvent.changeText(screen.getByLabelText('Nombre (obligatorio)'), 'Libreta');
-    await fireEvent.press(screen.getByRole('combobox', { name: 'Unidad de medida (obligatorio)' }));
-    await fireEvent.press(await screen.findByRole('radio', { name: 'Pieza' }));
-    await fireEvent.press(await screen.findByRole('checkbox', { name: 'IVA 16 %' }));
-    await fireEvent.changeText(screen.getByLabelText('SKU (obligatorio)'), 'LIB');
-    await fireEvent.changeText(screen.getByLabelText('Precio (obligatorio)'), '45.5');
+    await fireEvent.changeText(screen.getByLabelText('Precio de venta (obligatorio)'), '45.5');
     await fireEvent.press(screen.getByRole('button', { name: 'Guardar' }));
 
     await waitFor(() => expect(api.requestsTo('POST /products/')).toHaveLength(1));
+    // Sin SKU la API asigna el siguiente; la unidad ya venía en «Pieza». La ganancia no viaja.
     expect(api.requestsTo('POST /products/')[0]?.body).toEqual({
       name: 'Libreta',
       image_url: null,
       description: null,
       category: null,
+      brand: null,
       unit_id: 1,
-      tax_ids: ['tax-1'],
-      variants: [{ sku: 'LIB', name: null, price: '45.50' }],
+      variants: [{ sku: null, name: null, price: '45.50' }],
     });
     await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith('/catalog/products'));
     expect(await screen.findByText('Se guardó Libreta.')).toBeOnTheScreen();
@@ -416,13 +437,63 @@ describe('ResourceFormScreen', () => {
   it('permite agregar y quitar variantes, sin bajar del mínimo', async () => {
     await renderForm();
     await screen.findByRole('heading', { name: 'Nuevo producto' });
-    expect(screen.queryByRole('button', { name: 'Quitar Variante 1' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Quitar Presentación 1' })).toBeNull();
 
-    await fireEvent.press(screen.getByRole('button', { name: 'Agregar variante' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Agregar presentación' }));
 
-    expect(screen.getByText('Variante 2')).toBeOnTheScreen();
-    await fireEvent.press(screen.getByRole('button', { name: 'Quitar Variante 2' }));
-    expect(screen.queryByText('Variante 2')).toBeNull();
+    expect(screen.getByText('Presentación 2')).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole('button', { name: 'Quitar Presentación 2' }));
+    expect(screen.queryByText('Presentación 2')).toBeNull();
+  });
+
+  describe('un campo con permiso propio', () => {
+    const CREATE_CUSTOMER = 'clientes.cliente.crear';
+    const CONFIGURE_CREDIT = 'clientes.credito.configurar';
+
+    async function renderCustomerForm(permissions: string[]) {
+      const { store, api } = await createSignedInStore(permissions, {
+        'POST /customers/': ({ body }) => ({
+          status: 201,
+          body: { ...(body as object), id: 'customer-1', version: 1 },
+        }),
+      });
+      const found = findResource('customers', 'customers');
+      if (!found) {
+        throw new Error('El recurso de clientes no está registrado.');
+      }
+      await renderWithApp(
+        <ResourceFormScreen basePath={found.basePath} config={found.resource} />,
+        store,
+      );
+      await screen.findByRole('heading', { name: 'Nuevo cliente' });
+      return api;
+    }
+
+    it('sin el permiso ni se muestra ni se envía', async () => {
+      const api = await renderCustomerForm([CREATE_CUSTOMER]);
+
+      expect(screen.queryByText('Puede comprar a crédito')).toBeNull();
+      await fireEvent.changeText(screen.getByLabelText('Nombre (obligatorio)'), 'Rosa');
+      await fireEvent.press(screen.getByRole('button', { name: 'Guardar' }));
+
+      await waitFor(() => expect(api.requestsTo('POST /customers/')).toHaveLength(1));
+      expect(api.requestsTo('POST /customers/')[0]?.body).not.toHaveProperty('credit_enabled');
+    });
+
+    it('con el permiso se captura como cualquier otro', async () => {
+      const api = await renderCustomerForm([CREATE_CUSTOMER, CONFIGURE_CREDIT]);
+
+      await fireEvent.changeText(screen.getByLabelText('Nombre (obligatorio)'), 'Rosa');
+      await fireEvent.press(screen.getByRole('switch', { name: 'Puede comprar a crédito' }));
+      await fireEvent.changeText(screen.getByLabelText('Límite de crédito'), '1500');
+      await fireEvent.press(screen.getByRole('button', { name: 'Guardar' }));
+
+      await waitFor(() => expect(api.requestsTo('POST /customers/')).toHaveLength(1));
+      expect(api.requestsTo('POST /customers/')[0]?.body).toMatchObject({
+        credit_enabled: true,
+        credit_limit: '1500.00',
+      });
+    });
   });
 });
 
@@ -445,8 +516,12 @@ describe('ResourceDetailScreen', () => {
 
     expect(await screen.findByRole('heading', { name: 'Cuaderno' })).toBeOnTheScreen();
     expect(await screen.findByText('Papelería')).toBeOnTheScreen();
-    expect(await screen.findByText('IVA 16 %')).toBeOnTheScreen();
+    expect(await screen.findByText('Pieza')).toBeOnTheScreen();
     expect(screen.getByText('CUA')).toBeOnTheScreen();
+    // El dinero con sus dos decimales y la ganancia sin ceros de relleno.
+    expect(screen.getByText('$80.00')).toBeOnTheScreen();
+    expect(screen.getByText('$116.00')).toBeOnTheScreen();
+    expect(screen.getByText('45 %')).toBeOnTheScreen();
     expect(screen.queryByRole('button', { name: 'Editar' })).toBeNull();
     expect(screen.queryByRole('button', { name: 'Inactivar' })).toBeNull();
     expect(screen.getByRole('img', { name: 'Imagen del producto' })).toBeOnTheScreen();
@@ -465,5 +540,135 @@ describe('ResourceDetailScreen', () => {
 
     await waitFor(() => expect(api.requestsTo('DELETE /products/product-1/')).toHaveLength(1));
     await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith('/catalog/products'));
+  });
+});
+
+describe('productos en mosaicos', () => {
+  it('cada producto es un mosaico con su nombre y su precio que abre su detalle', async () => {
+    await renderList(ALL_PERMISSIONS, {}, { asTiles: true });
+
+    const notebook = await screen.findByRole('button', { name: 'Cuaderno, $116.00' });
+    // Las presentaciones se ven en el mosaico, bajo el nombre.
+    expect(
+      screen.getByRole('button', { name: 'Pluma, Azul · Roja, $8.50 a $9.00' }),
+    ).toBeOnTheScreen();
+    expect(screen.getByText('Azul · Roja')).toBeOnTheScreen();
+    await fireEvent.press(notebook);
+
+    expect(mockRouter.push).toHaveBeenCalledWith('/catalog/products/product-1');
+  });
+
+  it('el mosaico con foto la pide a la API; el que no tiene, dibuja su arte', async () => {
+    await renderList(
+      ALL_PERMISSIONS,
+      {
+        'GET /products/': () => ({
+          body: { count: 2, results: [{ ...NOTEBOOK, image_url: IMAGE_PATH }, PEN] },
+        }),
+      },
+      { asTiles: true },
+    );
+    await screen.findByRole('button', { name: 'Cuaderno, $116.00' });
+
+    const drawn = JSON.stringify(screen.toJSON());
+    expect(drawn.split(`${TEST_API_URL}${IMAGE_PATH}`)).toHaveLength(2);
+  });
+
+  it('filtra por categoría con sus fichas', async () => {
+    const api = await renderList(ALL_PERMISSIONS, {}, { asTiles: true });
+    await screen.findByRole('button', { name: 'Cuaderno, $116.00' });
+
+    await fireEvent.press(await screen.findByRole('checkbox', { name: 'Papelería' }));
+
+    await waitFor(() =>
+      expect(api.requestsTo('GET /products/').at(-1)?.query).toMatchObject({
+        category: 'category-1',
+        page: '1',
+      }),
+    );
+    // Tocarla otra vez quita el filtro.
+    await fireEvent.press(screen.getByRole('checkbox', { name: 'Papelería' }));
+    await waitFor(() =>
+      expect(api.requestsTo('GET /products/').at(-1)?.query).not.toHaveProperty('category'),
+    );
+  });
+});
+
+describe('captura de un producto', () => {
+  it('con el costo y la ganancia calcula el precio, y con el precio la ganancia', async () => {
+    const api = await renderForm({
+      'POST /products/': ({ body }) => ({
+        status: 201,
+        body: { ...(body as object), id: 'product-9', version: 1 },
+      }),
+    });
+    await screen.findByRole('heading', { name: 'Nuevo producto' });
+
+    await fireEvent.changeText(screen.getByLabelText('Nombre (obligatorio)'), 'Libreta');
+    await fireEvent.changeText(screen.getByLabelText('Costo'), '10');
+    await fireEvent.changeText(screen.getByLabelText('Ganancia'), '30');
+    expect(await screen.findByDisplayValue('13')).toBeOnTheScreen();
+
+    await fireEvent.changeText(screen.getByLabelText('Precio de venta (obligatorio)'), '15');
+    expect(await screen.findByDisplayValue('50')).toBeOnTheScreen();
+    await fireEvent.press(screen.getByRole('button', { name: 'Guardar' }));
+
+    await waitFor(() => expect(api.requestsTo('POST /products/')).toHaveLength(1));
+    expect(api.requestsTo('POST /products/')[0]?.body).toMatchObject({
+      variants: [{ cost: '10.0000', price: '15.00', sku: null, name: null }],
+    });
+    expect(api.requestsTo('POST /products/')[0]?.body).not.toHaveProperty('variants.0.margin');
+  });
+
+  it('al editar muestra la ganancia que deja el precio', async () => {
+    await renderForm({}, 'product-1');
+
+    // Cuaderno: cuesta $80 y se vende en $116.
+    expect(await screen.findByDisplayValue('45')).toBeOnTheScreen();
+  });
+
+  it('sugiere la categoría, la marca y las palabras de la presentación por el nombre', async () => {
+    const api = await renderForm({
+      'GET /products/suggest/': () => ({
+        body: { category: 'category-1', brand: 'brand-1', presentations: ['Profesional', 'Raya'] },
+      }),
+    });
+    await screen.findByRole('heading', { name: 'Nuevo producto' });
+
+    await fireEvent.changeText(screen.getByLabelText('Nombre (obligatorio)'), 'Cuaderno Scribe');
+
+    const useCategory = await screen.findByRole('button', {
+      name: 'Usar la sugerida: Papelería',
+    });
+    expect(api.requestsTo('GET /products/suggest/').at(-1)?.query).toEqual({
+      name: 'Cuaderno Scribe',
+    });
+    await fireEvent.press(useCategory);
+    await fireEvent.press(screen.getByRole('button', { name: 'Usar la sugerida: Scribe' }));
+    await fireEvent.press(screen.getByRole('checkbox', { name: 'Profesional' }));
+    await fireEvent.press(screen.getByRole('checkbox', { name: 'Raya' }));
+
+    expect(screen.getByDisplayValue('Profesional Raya')).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Usar la sugerida: Papelería' })).toBeNull();
+    // Con la categoría elegida, las sugerencias se piden para ella.
+    await waitFor(() =>
+      expect(api.requestsTo('GET /products/suggest/').at(-1)?.query).toEqual({
+        name: 'Cuaderno Scribe',
+        category: 'category-1',
+      }),
+    );
+    // Tocar una palabra elegida la quita.
+    await fireEvent.press(screen.getByRole('checkbox', { name: 'Profesional' }));
+    expect(screen.getByDisplayValue('Raya')).toBeOnTheScreen();
+  });
+
+  it('con un nombre muy corto no pide sugerencias', async () => {
+    const api = await renderForm();
+    await screen.findByRole('heading', { name: 'Nuevo producto' });
+
+    await fireEvent.changeText(screen.getByLabelText('Nombre (obligatorio)'), 'Cu');
+
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(api.requestsTo('GET /products/suggest/')).toHaveLength(0);
   });
 });

@@ -284,3 +284,64 @@ describe('BusinessScreen', () => {
     expect(await screen.findByText('Escribe un teléfono válido.')).toBeOnTheScreen();
   });
 });
+
+describe('Tus negocios', () => {
+  const OTHER_BUSINESS = createGrant([], 2);
+  OTHER_BUSINESS.summary.business = {
+    ...OTHER_BUSINESS.summary.business,
+    id: 'business-2',
+    name: 'Papelería Sol',
+  };
+  const CATALOGS: FakeHandler = () => ({
+    body: {
+      business_types: [
+        { id: 1, key: 'papeleria', name: 'Papelería' },
+        { id: 2, key: 'ferreteria', name: 'Ferretería' },
+      ],
+      time_zones: [{ id: 1, key: 'america/mexico_city', name: 'Centro' }],
+    },
+  });
+
+  async function renderBusinesses() {
+    return renderProfile({
+      'POST /auth/switch/': () => ({ body: OTHER_BUSINESS }),
+      'GET /catalogs/': CATALOGS,
+    });
+  }
+
+  it('muestra en cuál está y ofrece entrar a los demás', async () => {
+    await renderBusinesses();
+
+    expect(screen.getByText('Estás aquí')).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Entrar a Papelería Sol' })).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Entrar a Papelería Luna' })).toBeNull();
+  });
+
+  it('entra a otro negocio sin volver a iniciar sesión y empieza en su inicio', async () => {
+    const api = await renderBusinesses();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Entrar a Papelería Sol' }));
+
+    await waitFor(() => expect(api.requestsTo('POST /auth/switch/')).toHaveLength(1));
+    expect(api.requestsTo('POST /auth/switch/')[0]?.body).toEqual({ tenant_id: 'business-2' });
+    await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith('/'));
+  });
+
+  it('registra un negocio nuevo con su giro y entra a él', async () => {
+    const api = await renderBusinesses();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Agregar negocio' }));
+    await fireEvent.changeText(
+      await screen.findByLabelText('Nombre del negocio (obligatorio)'),
+      'Ferretería El Clavo',
+    );
+    await fireEvent.press(screen.getByRole('combobox', { name: 'Giro del negocio (obligatorio)' }));
+    await fireEvent.press(await screen.findByRole('radio', { name: 'Ferretería' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Crear y entrar' }));
+
+    await waitFor(() => expect(api.requestsTo('POST /auth/switch/')).toHaveLength(1));
+    expect(api.requestsTo('POST /auth/switch/')[0]?.body).toEqual({
+      business: { name: 'Ferretería El Clavo', business_type_id: 2, time_zone_id: 1 },
+    });
+  });
+});

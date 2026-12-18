@@ -1,10 +1,10 @@
 import { useState } from 'react';
 
-import type { BusinessRegistration, NamedReference } from '@/core/api';
-import { errorMessage, fieldMessages } from '@/core/api';
+import type { NamedReference } from '@/core/api';
+import { errorMessage } from '@/core/api';
 import { SignInUnavailableError, useSession, useSessionStore } from '@/core/auth';
-import { catalogOptions, useCatalogs } from '@/core/catalogs';
 import { t } from '@/core/i18n';
+import { BusinessRegistrationForm } from '@/core/settings';
 import type { AuthHighlight } from '@/ui';
 import {
   AuthLayout,
@@ -13,16 +13,10 @@ import {
   GoogleButton,
   Heading,
   LoadingState,
-  Select,
   Stack,
   Text,
-  TextField,
   ThemeToggle,
 } from '@/ui';
-
-const BUSINESS_NAME_MAX_LENGTH = 120;
-/** Zona del centro del país, la misma que la API aplica si no se indica otra. */
-const DEFAULT_TIME_ZONE_ID = 1;
 
 /** Lo que la app ofrece, en el panel de marca del inicio de sesión. */
 const HIGHLIGHTS: readonly AuthHighlight[] = [
@@ -80,32 +74,6 @@ function SignInCard({ notice }: { notice?: string }) {
 function RegisterBusinessCard() {
   const store = useSessionStore();
   const { busy, error, run } = useSessionAction();
-  const catalogs = useCatalogs();
-  const [name, setName] = useState('');
-  const [businessTypeId, setBusinessTypeId] = useState<number | null>(null);
-  const [timeZoneId, setTimeZoneId] = useState<number | null>(DEFAULT_TIME_ZONE_ID);
-  const [submitted, setSubmitted] = useState(false);
-
-  if (catalogs.isPending) {
-    return <LoadingState />;
-  }
-
-  const serverErrors = fieldMessages(error);
-  const required = t('form.required');
-  const trimmedName = name.trim();
-
-  function submit() {
-    setSubmitted(true);
-    if (!trimmedName || businessTypeId === null || timeZoneId === null) {
-      return;
-    }
-    const business: BusinessRegistration = {
-      name: trimmedName,
-      business_type_id: businessTypeId,
-      time_zone_id: timeZoneId,
-    };
-    void run(() => store.registerBusiness(business));
-  }
 
   return (
     <Stack gap="lg">
@@ -113,47 +81,20 @@ function RegisterBusinessCard() {
         <Heading level={2}>{t('auth.register.title')}</Heading>
         <Text tone="muted">{t('auth.register.subtitle')}</Text>
       </Stack>
-      {catalogs.isError ? <Banner message={errorMessage(catalogs.error)} tone="danger" /> : null}
-      {error ? <Banner message={errorMessage(error)} tone="danger" /> : null}
-      <TextField
-        error={serverErrors.name ?? (submitted && !trimmedName ? required : undefined)}
-        label={t('auth.register.name')}
-        maxLength={BUSINESS_NAME_MAX_LENGTH}
-        onChangeText={setName}
-        required
-        value={name}
-      />
-      <Select
-        error={
-          serverErrors.business_type_id ??
-          (submitted && businessTypeId === null ? required : undefined)
+      <BusinessRegistrationForm
+        busy={busy}
+        error={error}
+        onSubmit={(business) => void run(() => store.registerBusiness(business))}
+        secondaryAction={
+          <Button
+            disabled={busy}
+            label={t('auth.useAnotherAccount')}
+            onPress={() => void store.cancelPendingSignIn()}
+            variant="ghost"
+          />
         }
-        label={t('auth.register.businessType')}
-        onChange={setBusinessTypeId}
-        options={catalogOptions(catalogs.data, 'business_types')}
-        required
-        value={businessTypeId}
+        submitLabel={t('auth.register.submit')}
       />
-      <Select
-        error={
-          serverErrors.time_zone_id ?? (submitted && timeZoneId === null ? required : undefined)
-        }
-        helpText={t('auth.register.timeZoneHelp')}
-        label={t('auth.register.timeZone')}
-        onChange={setTimeZoneId}
-        options={catalogOptions(catalogs.data, 'time_zones')}
-        required
-        value={timeZoneId}
-      />
-      <Stack gap="sm">
-        <Button label={t('auth.register.submit')} loading={busy} onPress={submit} size="lg" />
-        <Button
-          disabled={busy}
-          label={t('auth.useAnotherAccount')}
-          onPress={() => void store.cancelPendingSignIn()}
-          variant="ghost"
-        />
-      </Stack>
     </Stack>
   );
 }

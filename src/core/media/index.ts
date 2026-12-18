@@ -1,4 +1,4 @@
 export { ImageUploadField } from './ImageUploadField';
 export type { ImageUploadFieldProps } from './ImageUploadField';
-export { imageForm, mediaUrl, useMediaUrl, useUploadImage } from './media';
-export type { LocalImage } from './media';
+export { fileForm, mediaUrl, useMediaUrl, useUploadImage } from './media';
+export type { LocalFile } from './media';

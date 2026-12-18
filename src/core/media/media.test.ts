@@ -1,4 +1,4 @@
-import { imageForm, mediaUrl } from './media';
+import { fileForm, mediaUrl } from './media';
 
 const API_URL = 'http://api.test';
 
@@ -23,12 +23,12 @@ describe('mediaUrl', () => {
   });
 });
 
-describe('imageForm', () => {
+describe('fileForm', () => {
   it('en el navegador envía el archivo que entregó el selector', () => {
     const file = new Blob(['contenido'], { type: 'image/png' });
     const append = jest.spyOn(FormData.prototype, 'append');
 
-    imageForm({ uri: 'blob:local', name: 'foto.png', mimeType: 'image/png', file });
+    fileForm({ uri: 'blob:local', name: 'foto.png', mimeType: 'image/png', file });
 
     expect(append).toHaveBeenCalledWith('file', file, 'foto.png');
     append.mockRestore();
@@ -37,13 +37,25 @@ describe('imageForm', () => {
   it('en Android envía la ubicación del archivo con su nombre y su tipo', () => {
     const append = jest.spyOn(FormData.prototype, 'append');
 
-    imageForm({ uri: 'file:///fotos/foto.jpg', name: 'foto.jpg', mimeType: 'image/jpeg' });
+    fileForm({ uri: 'file:///fotos/foto.jpg', name: 'foto.jpg', mimeType: 'image/jpeg' });
 
     expect(append).toHaveBeenCalledWith('file', {
       uri: 'file:///fotos/foto.jpg',
       name: 'foto.jpg',
       type: 'image/jpeg',
     });
+    append.mockRestore();
+  });
+
+  it('agrega los datos extra después del archivo', () => {
+    const append = jest.spyOn(FormData.prototype, 'append');
+
+    fileForm(
+      { uri: 'file:///datos.csv', name: 'datos.csv', mimeType: 'text/csv' },
+      { confirm: 'true' },
+    );
+
+    expect(append).toHaveBeenLastCalledWith('confirm', 'true');
     append.mockRestore();
   });
 });

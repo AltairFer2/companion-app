@@ -24,7 +24,9 @@ describe('registro de módulos', () => {
       expect(resource.title).not.toBe('');
       expect(resource.singular).not.toBe('');
       expect(resource.columns.length).toBeGreaterThan(0);
-      expect(resource.fields.length).toBeGreaterThan(0);
+      // Solo un recurso que se captura necesita formulario; la cartera de crédito solo se consulta.
+      const editable = resource.permissions.create ?? resource.permissions.update;
+      expect(resource.fields.length > 0).toBe(editable !== undefined);
       for (const permission of Object.values(resource.permissions)) {
         expect(permission).toMatch(PERMISSION_PATTERN);
       }

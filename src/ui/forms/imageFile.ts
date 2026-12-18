@@ -1,10 +1,10 @@
 import { t } from '@/core/i18n';
 
 /**
- * Imagen que la persona eligió en su equipo. El campo no sube nada: entrega
+ * Archivo que la persona eligió en su equipo. El campo no sube nada: entrega
  * esto y quien lo usa decide qué hacer.
  */
-export interface PickedImage {
+export interface PickedFile {
   /**
    * Dirección local para mostrarla: en Android, la ruta del archivo; en web,
    * una URL de objeto que el campo libera al elegir otra imagen o al desmontarse.
@@ -17,6 +17,9 @@ export interface PickedImage {
   /** El archivo, listo para enviarse. Solo en web. */
   file?: Blob;
 }
+
+/** Una imagen es un archivo elegido más: se valida su tipo y su peso. */
+export type PickedImage = PickedFile;
 
 export const DEFAULT_IMAGE_ACCEPT: readonly string[] = ['image/png', 'image/jpeg', 'image/webp'];
 

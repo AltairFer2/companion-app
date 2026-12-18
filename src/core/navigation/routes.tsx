@@ -6,7 +6,12 @@ import { usePermissions } from '@/core/permissions';
 import type { ResolvedResource } from '@/modules';
 import { findResource } from '@/modules';
 import { BUSINESS_EDIT_PERMISSION, BusinessScreen, ProfileScreen } from '@/core/settings';
-import { ResourceDetailScreen, ResourceFormScreen, ResourceListScreen } from '@/resources';
+import {
+  ResourceDetailScreen,
+  ResourceFormScreen,
+  ResourceImportScreen,
+  ResourceListScreen,
+} from '@/resources';
 import { EmptyState, Screen } from '@/ui';
 
 import { AccessScreen } from './AccessScreen';
@@ -30,17 +35,21 @@ function NotAvailable() {
  * Resuelve el recurso de la ruta y comprueba el permiso que pide la pantalla.
  * Una dirección escrita a mano no salta los permisos: la API también los exige.
  */
-function useRouteResource(
-  permission: 'view' | 'create' | 'update',
-): { resolved: ResolvedResource; id: string | undefined } | null {
-  const params = useLocalSearchParams<ResourceParams>();
+function useRouteResource(permission: 'view' | 'create' | 'update'): {
+  resolved: ResolvedResource;
+  id: string | undefined;
+  /** El resto de la dirección: `?customer_id=…` llena ese campo al crear. */
+  params: Record<string, string>;
+} | null {
+  const params = useLocalSearchParams<ResourceParams & Record<string, string>>();
   const can = usePermissions();
   const resolved = findResource(params.module, params.resource);
   const required = resolved?.resource.permissions[permission];
   if (!resolved || required === undefined || !can(required)) {
     return null;
   }
-  return { resolved, id: params.id };
+  const { module: _module, resource: _resource, id, ...rest } = params;
+  return { resolved, id, params: rest };
 }
 
 /** `/[module]/[resource]`: la lista del recurso. */
@@ -60,7 +69,17 @@ export function ResourceCreateRoute() {
     return <NotAvailable />;
   }
   const { resource, basePath } = route.resolved;
-  return <ResourceFormScreen basePath={basePath} config={resource} />;
+  return <ResourceFormScreen basePath={basePath} config={resource} initialValues={route.params} />;
+}
+
+/** `/[module]/[resource]/import`: traer registros de un archivo, si el recurso lo permite. */
+export function ResourceImportRoute() {
+  const route = useRouteResource('create');
+  if (!route?.resolved.resource.importable) {
+    return <NotAvailable />;
+  }
+  const { resource, basePath } = route.resolved;
+  return <ResourceImportScreen basePath={basePath} config={resource} />;
 }
 
 /** `/[module]/[resource]/[id]`: detalle de un registro. */

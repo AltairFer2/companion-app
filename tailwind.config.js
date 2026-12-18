@@ -2,6 +2,7 @@ const { platformSelect } = require('nativewind/theme');
 const plugin = require('tailwindcss/plugin');
 
 const breakpoints = require('./src/ui/theme/breakpoints.json');
+const tiles = require('./src/ui/theme/tiles.json');
 const { colorVariables } = require('./src/ui/theme/colorVariables');
 
 /**
@@ -75,6 +76,9 @@ module.exports = {
       // Colores de la marca. No cambian con el tema: el isotipo y las portadas
       // se ven igual en los dos.
       brand: { DEFAULT: '#8B3DFF', deep: '#2E1065' },
+      // Fondos de los mosaicos sin foto (productos). Fijos en los dos temas y
+      // oscuros para que el texto blanco se lea; se comprueba en `Tile.test.tsx`.
+      tile: tiles,
       primary: {
         DEFAULT: themed('primary'),
         strong: themed('primary-strong'),

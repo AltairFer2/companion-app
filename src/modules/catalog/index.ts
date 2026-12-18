@@ -1,19 +1,22 @@
 import type { Schemas } from '@/core/api';
-import { catalogRow } from '@/core/catalogs';
-import { formatMoney, formatRate } from '@/core/format';
+import { formatMoney } from '@/core/format';
 import { t } from '@/core/i18n';
 import type { ModuleConfig } from '@/resources';
+import type { IconName } from '@/ui';
 import { defineResource } from '@/resources';
 
 /** Límites que ya valida la API; repetirlos aquí avisa antes de enviar. */
 const CATEGORY_NAME_MAX = 100;
-const TAX_NAME_MAX = 60;
 const PRODUCT_NAME_MAX = 150;
 const VARIANT_NAME_MAX = 100;
 const SKU_MAX = 40;
-const MAX_RATE = 100;
+const BRAND_NAME_MAX = 80;
+/** Ganancia máxima que se acepta: diez veces el costo. */
+const MAX_MARGIN = 1000;
 /** El costo promedio guarda más decimales que el precio. */
 const COST_DECIMALS = 4;
+/** «Pieza», del catálogo de unidades: la de casi todo lo que se vende. */
+const UNIT_PIECE = 1;
 
 const categories = defineResource<Schemas['Category']>({
   key: 'categories',
@@ -48,68 +51,7 @@ const categories = defineResource<Schemas['Category']>({
   ],
 });
 
-const taxes = defineResource<Schemas['Tax']>({
-  key: 'taxes',
-  path: '/taxes/',
-  icon: 'percent-outline',
-  title: t('catalog.taxes.title'),
-  singular: t('catalog.taxes.singular'),
-  permissions: {
-    view: 'catalogo.impuesto.ver',
-    create: 'catalogo.impuesto.crear',
-    update: 'catalogo.impuesto.editar',
-    deactivate: 'catalogo.impuesto.inactivar',
-  },
-  describe: (tax) => tax.name,
-  searchPlaceholder: t('catalog.taxes.search'),
-  columns: [
-    { key: 'name', title: t('field.name'), value: (tax) => tax.name },
-    {
-      key: 'type',
-      title: t('catalog.taxes.type'),
-      value: (tax, { catalogs }) => catalogRow(catalogs, 'tax_types', tax.tax_type_id)?.name ?? '',
-      hideOnCompact: true,
-    },
-    {
-      key: 'rate',
-      title: t('catalog.taxes.rate'),
-      value: (tax) => formatRate(tax.rate),
-      align: 'right',
-    },
-    {
-      key: 'default',
-      title: t('catalog.taxes.default'),
-      value: (tax) => (tax.is_default ? t('common.yes') : ''),
-      hideOnCompact: true,
-    },
-  ],
-  fields: [
-    { name: 'name', label: t('field.name'), type: 'text', required: true, maxLength: TAX_NAME_MAX },
-    {
-      name: 'tax_type_id',
-      label: t('catalog.taxes.type'),
-      type: 'select',
-      required: true,
-      options: { kind: 'catalog', name: 'tax_types' },
-    },
-    {
-      name: 'rate',
-      label: t('catalog.taxes.rate'),
-      type: 'decimal',
-      required: true,
-      decimals: 4,
-      min: 0,
-      max: MAX_RATE,
-      suffix: '%',
-    },
-    {
-      name: 'is_default',
-      label: t('catalog.taxes.default'),
-      type: 'switch',
-      helpText: t('catalog.taxes.defaultHelp'),
-    },
-  ],
-});
+const PRESENTATION_SEPARATOR = ' · ';
 
 function priceRange(product: Schemas['Product']): string {
   const prices = (product.variants ?? []).map((variant) => Number(variant.price));
@@ -123,9 +65,153 @@ function priceRange(product: Schemas['Product']): string {
     : t('catalog.products.priceRange', { from: formatMoney(lowest), to: formatMoney(highest) });
 }
 
+/** Las presentaciones del producto en una línea: «Profesional · Francés». */
+function presentationNames(product: Schemas['Product']): string | undefined {
+  const names = (product.variants ?? [])
+    .map((variant) => variant.name?.trim())
+    .filter((name): name is string => Boolean(name));
+  return names.length > 0 ? names.join(PRESENTATION_SEPARATOR) : undefined;
+}
+
+// --- Costo, ganancia y precio ----------------------------------------------------
+
+const CENTS = 100;
+
+function numberOf(value: unknown): number | null {
+  if (value === null || value === undefined || value === '') {
+    return null;
+  }
+  const parsed = Number(value);
+  return Number.isFinite(parsed) ? parsed : null;
+}
+
+function round(value: number): number {
+  return Math.round(value * CENTS) / CENTS;
+}
+
+/** Precio que deja la ganancia pedida sobre el costo. */
+function priceFromMargin(group: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const cost = numberOf(group.cost);
+  const margin = numberOf(group.margin);
+  return cost !== null && margin !== null ? { price: round(cost * (1 + margin / CENTS)) } : {};
+}
+
+/** Ganancia que deja el precio sobre el costo. Sin costo no hay ganancia que calcular. */
+function marginFromPrice(group: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  const cost = numberOf(group.cost);
+  const price = numberOf(group.price);
+  return cost !== null && cost > 0 && price !== null
+    ? { margin: round((price / cost - 1) * CENTS) }
+    : {};
+}
+
+/** Al cambiar el costo se mantiene la ganancia, si ya la hay; si no, se calcula del precio. */
+function afterCostChange(group: Readonly<Record<string, unknown>>): Record<string, unknown> {
+  return numberOf(group.margin) !== null ? priceFromMargin(group) : marginFromPrice(group);
+}
+
+// --- Arte generado de un producto sin foto ----------------------------------------
+
+/** Icono por la primera palabra del nombre o de la categoría que coincida. */
+const PRODUCT_ICONS: readonly (readonly [IconName, readonly string[]])[] = [
+  ['notebook', ['cuaderno', 'libreta', 'agenda', 'block', 'bitacora', 'cuadernillo']],
+  ['pencil', ['lapiz', 'lapicero', 'portamina', 'puntilla']],
+  ['pen', ['pluma', 'boligrafo']],
+  ['marker', ['marcador', 'plumon', 'resaltador', 'catrina']],
+  ['eraser', ['borrador', 'goma', 'corrector']],
+  ['content-cut', ['tijera']],
+  ['ruler', ['regla', 'escuadra', 'transportador']],
+  ['calculator', ['calculadora']],
+  ['paperclip', ['clip', 'grapa', 'engrapadora', 'broche', 'agarrapapel']],
+  ['folder', ['folder', 'carpeta', 'archivador']],
+  ['palette', ['acuarela', 'pintura', 'color', 'crayon', 'crayola', 'plastilina', 'gis']],
+  ['brush', ['pincel', 'brocha']],
+  ['tape-measure', ['cinta', 'diurex', 'masking']],
+  ['bag-personal', ['mochila', 'lonchera', 'estuche', 'lapicera', 'cosmetiquera']],
+  ['printer', ['copia', 'impresion', 'engargolado', 'enmicado', 'escaneo']],
+  ['file-document-outline', ['acta', 'curp', 'tramite', 'hoja', 'papel', 'cartulina', 'sobre']],
+  ['usb-flash-drive', ['usb', 'memoria']],
+  ['headphones', ['audifono']],
+  ['battery', ['pila', 'bateria']],
+  ['gift', ['regalo', 'envoltura', 'globo', 'mono']],
+  ['puzzle', ['rompecabezas', 'memorama', 'loteria', 'domino', 'didactico', 'abaco']],
+  ['book-open-variant', ['libro', 'diccionario', 'cuento']],
+  ['microsoft-office', ['office']],
+  ['hammer', ['martillo']],
+  ['screwdriver', ['desarmador']],
+  ['wrench', ['llave', 'pinza']],
+  ['hammer-wrench', ['taladro', 'rotomartillo']],
+  ['lightbulb', ['foco']],
+  ['power-plug', ['contacto', 'clavija', 'extension', 'cable']],
+  ['format-paint', ['rodillo', 'esmalte', 'thinner']],
+  ['lock', ['candado', 'chapa', 'cerradura']],
+  ['bottle-soda', ['refresco', 'agua', 'jugo']],
+  ['coffee', ['cafe']],
+  ['bread-slice', ['pan', 'bolillo', 'galleta']],
+  ['cheese', ['queso', 'leche', 'yogurt', 'crema']],
+  ['egg', ['huevo']],
+  ['candy', ['dulce', 'chocolate', 'chicle', 'paleta']],
+  ['spray-bottle', ['jabon', 'cloro', 'detergente', 'suavizante']],
+  ['broom', ['escoba', 'trapeador', 'jerga']],
+  ['silverware-fork-knife', ['desayuno', 'comida', 'platillo', 'orden']],
+];
+const FALLBACK_PRODUCT_ICON: IconName = 'package-variant-closed';
+
+/** Palabras sin acentos, en minúsculas y en singular aproximado. */
+function words(text: string): string[] {
+  return text
+    .toLowerCase()
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .split(/[^a-z0-9]+/)
+    .filter(Boolean)
+    .map((word) => (word.length > 3 && word.endsWith('s') ? word.slice(0, -1) : word))
+    .map((word) => (word.endsWith('ce') ? `${word.slice(0, -2)}z` : word));
+}
+
+function productIcon(product: Schemas['Product']): IconName {
+  const named = [...words(product.name), ...words(product.category_name ?? '')];
+  const match = PRODUCT_ICONS.find(([, keywords]) =>
+    named.some((word) => keywords.some((keyword) => word === keyword || word.startsWith(keyword))),
+  );
+  return match ? match[0] : FALLBACK_PRODUCT_ICON;
+}
+
+// --- Productos --------------------------------------------------------------------
+
+/** Con menos letras todavía no se sabe qué es el producto. */
+const SUGGEST_FROM_LENGTH = 3;
+
+const brands = defineResource<Schemas['Brand']>({
+  key: 'brands',
+  path: '/brands/',
+  icon: 'tag-heart-outline',
+  title: t('catalog.brands.title'),
+  singular: t('catalog.brands.singular'),
+  permissions: {
+    view: 'catalogo.marca.ver',
+    create: 'catalogo.marca.crear',
+    update: 'catalogo.marca.editar',
+    deactivate: 'catalogo.marca.inactivar',
+  },
+  describe: (brand) => brand.name,
+  searchPlaceholder: t('catalog.brands.search'),
+  columns: [{ key: 'name', title: t('field.name'), value: (brand) => brand.name }],
+  fields: [
+    {
+      name: 'name',
+      label: t('field.name'),
+      type: 'text',
+      required: true,
+      maxLength: BRAND_NAME_MAX,
+    },
+  ],
+});
+
 const products = defineResource<Schemas['Product']>({
   key: 'products',
   path: '/products/',
+  importable: true,
   icon: 'package-variant-closed',
   title: t('catalog.products.title'),
   singular: t('catalog.products.singular'),
@@ -137,6 +223,38 @@ const products = defineResource<Schemas['Product']>({
   },
   describe: (product) => product.name,
   searchPlaceholder: t('catalog.products.search'),
+  // Como en la caja: un mosaico por producto, con su nombre y su precio.
+  tiles: {
+    subtitle: priceRange,
+    detail: presentationNames,
+    image: (product) => product.image_url,
+    icon: productIcon,
+    colorSeed: (product) => product.category_name ?? product.name,
+  },
+  filter: {
+    param: 'category',
+    label: t('catalog.products.category'),
+    options: { kind: 'resource', path: '/categories/' },
+  },
+  suggest: {
+    path: '/products/suggest/',
+    query: (values) => {
+      const name = typeof values.name === 'string' ? values.name.trim() : '';
+      if (name.length < SUGGEST_FROM_LENGTH) {
+        return null;
+      }
+      const query: Record<string, string> = { name };
+      if (typeof values.category === 'string') {
+        query.category = values.category;
+      }
+      return query;
+    },
+    fields: (suggestion: Schemas['ProductSuggestion']) => ({
+      category: suggestion.category,
+      brand: suggestion.brand,
+      'variants.name': suggestion.presentations,
+    }),
+  },
   columns: [
     {
       key: 'image',
@@ -146,25 +264,14 @@ const products = defineResource<Schemas['Product']>({
     },
     { key: 'name', title: t('field.name'), value: (product) => product.name },
     {
-      key: 'sku',
-      title: t('catalog.variants.sku'),
-      value: (product) => (product.variants ?? []).map((variant) => variant.sku).join(', '),
-      hideOnCompact: true,
-    },
-    {
       key: 'category',
       title: t('catalog.products.category'),
       value: (product) => product.category_name ?? '',
       hideOnCompact: true,
     },
-    {
-      key: 'unit',
-      title: t('catalog.products.unit'),
-      value: (product, { catalogs }) => catalogRow(catalogs, 'units', product.unit_id)?.name ?? '',
-      hideOnCompact: true,
-    },
     { key: 'price', title: t('catalog.variants.price'), value: priceRange, align: 'right' },
   ],
+  // En el orden en que se piensa un producto: qué es, de qué grupo y marca, y cuánto deja.
   fields: [
     {
       name: 'name',
@@ -174,16 +281,10 @@ const products = defineResource<Schemas['Product']>({
       maxLength: PRODUCT_NAME_MAX,
     },
     {
-      name: 'image_url',
-      label: t('catalog.products.image'),
-      type: 'image',
-      helpText: t('catalog.products.imageHelp'),
-    },
-    { name: 'description', label: t('field.description'), type: 'multiline' },
-    {
       name: 'category',
       label: t('catalog.products.category'),
       type: 'select',
+      helpText: t('catalog.products.categoryHelp'),
       options: { kind: 'resource', path: '/categories/' },
       quickCreate: {
         label: t('catalog.categories.new'),
@@ -192,18 +293,16 @@ const products = defineResource<Schemas['Product']>({
       },
     },
     {
-      name: 'unit_id',
-      label: t('catalog.products.unit'),
+      name: 'brand',
+      label: t('catalog.products.brand'),
       type: 'select',
-      required: true,
-      options: { kind: 'catalog', name: 'units' },
-    },
-    {
-      name: 'tax_ids',
-      label: t('catalog.products.taxes'),
-      type: 'multiselect',
-      options: { kind: 'resource', path: '/taxes/' },
-      helpText: t('catalog.products.taxesHelp'),
+      helpText: t('catalog.products.brandHelp'),
+      options: { kind: 'resource', path: '/brands/' },
+      quickCreate: {
+        label: t('catalog.brands.new'),
+        permission: 'catalogo.marca.crear',
+        maxLength: BRAND_NAME_MAX,
+      },
     },
     {
       name: 'variants',
@@ -216,17 +315,24 @@ const products = defineResource<Schemas['Product']>({
       helpText: t('catalog.products.variantsHelp'),
       fields: [
         {
-          name: 'sku',
-          label: t('catalog.variants.sku'),
-          type: 'text',
-          required: true,
-          maxLength: SKU_MAX,
+          name: 'cost',
+          label: t('catalog.variants.cost'),
+          type: 'decimal',
+          decimals: COST_DECIMALS,
+          min: 0,
+          prefix: '$',
+          helpText: t('catalog.variants.costHelp'),
+          recalculate: afterCostChange,
         },
         {
-          name: 'name',
-          label: t('catalog.variants.name'),
-          type: 'text',
-          maxLength: VARIANT_NAME_MAX,
+          name: 'margin',
+          label: t('catalog.variants.margin'),
+          type: 'decimal',
+          suffix: '%',
+          max: MAX_MARGIN,
+          helpText: t('catalog.variants.marginHelp'),
+          virtual: { initial: (variant) => numberOf(marginFromPrice(variant).margin) },
+          recalculate: priceFromMargin,
         },
         {
           name: 'price',
@@ -235,17 +341,39 @@ const products = defineResource<Schemas['Product']>({
           required: true,
           min: 0,
           prefix: '$',
+          recalculate: marginFromPrice,
         },
         {
-          name: 'cost',
-          label: t('catalog.variants.cost'),
-          type: 'decimal',
-          decimals: COST_DECIMALS,
-          min: 0,
-          prefix: '$',
+          name: 'name',
+          label: t('catalog.variants.name'),
+          type: 'text',
+          maxLength: VARIANT_NAME_MAX,
+          helpText: t('catalog.variants.nameHelp'),
+        },
+        {
+          name: 'sku',
+          label: t('catalog.variants.sku'),
+          type: 'text',
+          maxLength: SKU_MAX,
+          helpText: t('catalog.variants.skuHelp'),
         },
       ],
     },
+    {
+      name: 'image_url',
+      label: t('catalog.products.image'),
+      type: 'image',
+      helpText: t('catalog.products.imageHelp'),
+    },
+    {
+      name: 'unit_id',
+      label: t('catalog.products.unit'),
+      type: 'select',
+      required: true,
+      defaultValue: UNIT_PIECE,
+      options: { kind: 'catalog', name: 'units' },
+    },
+    { name: 'description', label: t('field.description'), type: 'multiline' },
   ],
 });
 
@@ -319,5 +447,6 @@ const variants = defineResource<Schemas['Variant']>({
 export const catalogModule: ModuleConfig = {
   key: 'catalog',
   label: t('catalog.title'),
-  resources: [products, variants, categories, taxes],
+  // Los impuestos no se capturan: vienen incluidos en el precio y el negocio nace con el IVA.
+  resources: [products, variants, categories, brands],
 };

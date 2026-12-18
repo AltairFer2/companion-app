@@ -8,9 +8,51 @@ import type { FieldConfig, NumberFieldConfig, RowsFieldConfig } from './types';
 export type FormValues = Record<string, unknown>;
 
 const DEFAULT_DECIMALS = 2;
+/** Una fecha como se escribe en México: 31/12/2026. */
+const TYPED_DATE = /^(\d{1,2})\/(\d{1,2})\/(\d{4})$/;
+/** Una fecha como la entrega y la recibe la API: 2026-12-31. */
+const API_DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 
 function decimalsOf(field: NumberFieldConfig): number {
   return field.type === 'integer' ? 0 : (field.decimals ?? DEFAULT_DECIMALS);
+}
+
+/** «31/12/2026» como «2026-12-31», o `null` si no es una fecha que exista. */
+export function typedDateToApi(text: string): string | null {
+  const match = TYPED_DATE.exec(text.trim());
+  if (!match) {
+    return null;
+  }
+  const [day, month, year] = [Number(match[1]), Number(match[2]), Number(match[3])];
+  const date = new Date(Date.UTC(year, month - 1, day));
+  const exists =
+    date.getUTCFullYear() === year && date.getUTCMonth() === month - 1 && date.getUTCDate() === day;
+  if (!exists) {
+    return null;
+  }
+  return `${year}-${String(month).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+}
+
+/** «2026-12-31» de la API como «31/12/2026». Lo que no sea una fecha queda igual. */
+export function apiDateToTyped(value: string): string {
+  const match = API_DATE.exec(value);
+  return match ? `${match[3]}/${match[2]}/${match[1]}` : value;
+}
+
+/** Si el campo se ve con los valores actuales del formulario. */
+export function isVisible(field: FieldConfig, values: FormValues): boolean {
+  return (
+    field.visibleWhen === undefined || values[field.visibleWhen.field] === field.visibleWhen.equals
+  );
+}
+
+function isBlank(value: unknown): boolean {
+  return (
+    value === null ||
+    value === undefined ||
+    (typeof value === 'string' && value.trim() === '') ||
+    (Array.isArray(value) && value.length === 0)
+  );
 }
 
 function emptyValue(field: FieldConfig): unknown {
@@ -21,9 +63,10 @@ function emptyValue(field: FieldConfig): unknown {
       return [];
     case 'rows':
       return Array.from({ length: field.minRows ?? 0 }, () => emptyValues(field.fields));
+    case 'select':
+      return field.defaultValue ?? null;
     case 'integer':
     case 'decimal':
-    case 'select':
     case 'image':
       return null;
     default:
@@ -42,7 +85,8 @@ function isRecord(value: unknown): value is Record<string, unknown> {
 
 function toFormValue(field: FieldConfig, value: unknown): unknown {
   if (value === undefined || value === null) {
-    return emptyValue(field);
+    // Un registro guardado sin opción sigue sin ella: la de omisión es solo para los nuevos.
+    return field.type === 'select' ? null : emptyValue(field);
   }
   switch (field.type) {
     case 'integer':
@@ -51,6 +95,8 @@ function toFormValue(field: FieldConfig, value: unknown): unknown {
       const parsed = Number(value);
       return Number.isFinite(parsed) ? parsed : null;
     }
+    case 'date':
+      return typeof value === 'string' ? apiDateToTyped(value) : '';
     case 'rows':
       return Array.isArray(value)
         ? value.map((row) => ({
@@ -64,13 +110,23 @@ function toFormValue(field: FieldConfig, value: unknown): unknown {
   }
 }
 
+/** Un campo de ayuda: se calcula y no viaja a la API. */
+function isVirtual(field: FieldConfig): boolean {
+  return (field.type === 'integer' || field.type === 'decimal') && field.virtual !== undefined;
+}
+
 /** Convierte un registro de la API en los valores que edita el formulario. */
 export function toFormValues(
   fields: readonly FieldConfig[],
   row: Record<string, unknown>,
 ): FormValues {
   return Object.fromEntries(
-    fields.map((field) => [field.name, toFormValue(field, row[field.name])]),
+    fields.map((field) => [
+      field.name,
+      (field.type === 'integer' || field.type === 'decimal') && field.virtual
+        ? field.virtual.initial(row)
+        : toFormValue(field, row[field.name]),
+    ]),
   );
 }
 
@@ -91,6 +147,8 @@ function toRequestValue(field: FieldConfig, value: unknown): unknown {
     case 'image':
       // Sin imagen viaja `null`, que también es como se quita la que había.
       return typeof value === 'string' && value !== '' ? value : null;
+    case 'date':
+      return typeof value === 'string' ? typedDateToApi(value) : null;
     case 'rows':
       return Array.isArray(value)
         ? value.map((row: Record<string, unknown>) => ({
@@ -110,6 +168,9 @@ export function toRequestBody(
 ): Record<string, unknown> {
   const body: Record<string, unknown> = {};
   for (const field of fields) {
+    if (!isVisible(field, values) || isVirtual(field)) {
+      continue;
+    }
     const value = toRequestValue(field, values[field.name]);
     // Un número opcional sin capturar no se envía: la API aplica su valor por omisión.
     if (value === null && (field.type === 'integer' || field.type === 'decimal')) {
@@ -145,8 +206,11 @@ function fieldSchema(field: FieldConfig): z.ZodType {
     case 'decimal':
       return numberSchema(field);
     case 'select': {
-      const value = z.union([z.string(), z.number()], { error: t('form.required') });
-      return field.required ? value : value.nullable();
+      const option = z.union([z.string(), z.number()]);
+      // Con `z.union` sola, el mensaje de un valor vacío salía en inglés, del miembro que falló.
+      return field.required
+        ? z.unknown().refine((input) => option.safeParse(input).success, t('form.required'))
+        : option.nullable();
     }
     case 'multiselect': {
       const values = z.array(z.union([z.string(), z.number()]));
@@ -157,6 +221,13 @@ function fieldSchema(field: FieldConfig): z.ZodType {
     case 'image': {
       const path = z.string({ error: t('form.required') });
       return field.required ? path.min(1, t('form.required')) : path.nullable();
+    }
+    case 'date': {
+      const date = z
+        .string()
+        .trim()
+        .refine((text) => typedDateToApi(text) !== null, t('form.invalidDate'));
+      return field.required ? date : z.union([z.literal(''), date]);
     }
     default: {
       let text = z.string().trim();
@@ -176,12 +247,31 @@ function fieldSchema(field: FieldConfig): z.ZodType {
 }
 
 function schemaShape(fields: readonly FieldConfig[]): Record<string, z.ZodType> {
-  return Object.fromEntries(fields.map((field) => [field.name, fieldSchema(field)]));
+  return Object.fromEntries(
+    fields.map((field) => [
+      field.name,
+      // Un campo que puede ocultarse se valida suelto; si es obligatorio, se revisa en `buildSchema`.
+      field.visibleWhen
+        ? fieldSchema({ ...field, required: false }).optional()
+        : fieldSchema(field),
+    ]),
+  );
 }
 
 /** Validación del formulario, armada a partir de la configuración de campos. */
 export function buildSchema(fields: readonly FieldConfig[]): z.ZodType<FormValues, FormValues> {
-  return z.object(schemaShape(fields)) as unknown as z.ZodType<FormValues, FormValues>;
+  const conditional = fields.filter((field) => field.visibleWhen && field.required);
+  return z.object(schemaShape(fields)).superRefine(
+    (values, context) => {
+      for (const field of conditional) {
+        if (isVisible(field, values) && isBlank(values[field.name])) {
+          context.addIssue({ code: 'custom', path: [field.name], message: t('form.required') });
+        }
+      }
+    },
+    // Se revisa aunque otros campos ya tengan errores: así se marcan todos de una vez.
+    { when: () => true },
+  ) as unknown as z.ZodType<FormValues, FormValues>;
 }
 
 /**

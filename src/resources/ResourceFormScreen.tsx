@@ -1,10 +1,11 @@
 import { zodResolver } from '@hookform/resolvers/zod';
 import { useRouter } from 'expo-router';
 import { useMemo } from 'react';
-import { useForm } from 'react-hook-form';
+import { FormProvider, useForm } from 'react-hook-form';
 
 import { ApiError, errorMessage } from '@/core/api';
 import { t } from '@/core/i18n';
+import { usePermissions } from '@/core/permissions';
 import { Banner, Button, Card, ErrorState, LoadingState, Row, Screen, useToast } from '@/ui';
 
 import { useResourceRow, useSaveResource } from './data';
@@ -17,32 +18,60 @@ import {
   toRequestBody,
 } from './formModel';
 import { ResourceFields } from './ResourceFields';
-import type { ResourceConfig, ResourceRow } from './types';
+import type { FieldConfig, ResourceConfig, ResourceRow } from './types';
 
 interface FormProps<Row extends ResourceRow> {
   config: ResourceConfig<Row>;
   basePath: string;
   /** Registro que se edita. Sin él, el formulario crea uno nuevo. */
   row?: Row;
+  /** Valores ya puestos en un registro nuevo, como el cliente al dar un crédito desde él. */
+  initialValues?: Readonly<Record<string, string>>;
   onSaved?: (saved: Row) => void;
 }
 
-function Form<Row extends ResourceRow>({ config, basePath, row, onSaved }: FormProps<Row>) {
+/** Un registro nuevo con los valores que llegaron en la dirección, si el campo existe. */
+function newRecordValues(
+  fields: readonly FieldConfig[],
+  initialValues: Readonly<Record<string, string>> = {},
+): FormValues {
+  const values = emptyValues(fields);
+  for (const field of fields) {
+    const given = initialValues[field.name];
+    if (given !== undefined && (field.type === 'select' || field.type === 'text')) {
+      values[field.name] = given;
+    }
+  }
+  return values;
+}
+
+function Form<Row extends ResourceRow>({
+  config,
+  basePath,
+  row,
+  initialValues,
+  onSaved,
+}: FormProps<Row>) {
   const router = useRouter();
   const { showToast } = useToast();
   const save = useSaveResource(config);
-  const schema = useMemo(() => buildSchema(config.fields), [config.fields]);
+  const can = usePermissions();
+  const fields = useMemo(
+    () => config.fields.filter((field) => field.permission === undefined || can(field.permission)),
+    [config.fields, can],
+  );
+  const schema = useMemo(() => buildSchema(fields), [fields]);
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
     defaultValues: row
-      ? toFormValues(config.fields, row as Record<string, unknown>)
-      : emptyValues(config.fields),
+      ? toFormValues(fields, row as Record<string, unknown>)
+      : newRecordValues(fields, initialValues),
   });
 
   const leave = () => (router.canGoBack() ? router.back() : router.replace(basePath));
 
   const submit = form.handleSubmit((values) => {
-    const body = toRequestBody(config.fields, values);
+    const body = toRequestBody(fields, values);
     if (row?.version !== undefined) {
       // La versión viaja de vuelta: si alguien más cambió el registro, la API lo avisa.
       body.version = row.version;
@@ -76,12 +105,15 @@ function Form<Row extends ResourceRow>({ config, basePath, row, onSaved }: FormP
   return (
     <Card gap="lg" padding="lg">
       {save.isError ? <Banner message={errorMessage(save.error)} tone="danger" /> : null}
-      <ResourceFields
-        control={form.control}
-        disabled={save.isPending}
-        errors={form.formState.errors}
-        fields={config.fields}
-      />
+      <FormProvider {...form}>
+        <ResourceFields
+          control={form.control}
+          disabled={save.isPending}
+          errors={form.formState.errors}
+          fields={fields}
+          suggest={config.suggest}
+        />
+      </FormProvider>
       <Row gap="sm" justify="end">
         <Button
           disabled={save.isPending}
@@ -106,6 +138,8 @@ export interface ResourceFormScreenProps<Row extends ResourceRow> {
    * queda en el formulario: es el caso de un registro único, como el negocio.
    */
   onSaved?: (saved: Row) => void;
+  /** Valores ya puestos en un registro nuevo. */
+  initialValues?: Readonly<Record<string, string>>;
 }
 
 /** Formulario de cualquier recurso, armado con su configuración de campos. */
@@ -114,6 +148,7 @@ export function ResourceFormScreen<Row extends ResourceRow>({
   basePath,
   id,
   onSaved,
+  initialValues,
 }: ResourceFormScreenProps<Row>) {
   const row = useResourceRow(config, id);
   const title =
@@ -142,6 +177,7 @@ export function ResourceFormScreen<Row extends ResourceRow>({
       <Form
         basePath={basePath}
         config={config}
+        initialValues={initialValues}
         key={row.data?.version ?? 'new'}
         onSaved={onSaved}
         row={row.data}

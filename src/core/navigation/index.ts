@@ -16,6 +16,7 @@ export {
   BusinessRoute,
   ProfileRoute,
   ResourceCreateRoute,
+  ResourceImportRoute,
   ResourceDetailRoute,
   ResourceEditRoute,
   ResourceListRoute,

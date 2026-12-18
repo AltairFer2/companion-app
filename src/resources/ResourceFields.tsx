@@ -1,5 +1,6 @@
+import { createContext, useContext } from 'react';
 import type { Control, FieldErrors } from 'react-hook-form';
-import { Controller, useFieldArray } from 'react-hook-form';
+import { Controller, useFieldArray, useFormContext, useWatch } from 'react-hook-form';
 
 import { t } from '@/core/i18n';
 import { ImageUploadField } from '@/core/media';
@@ -7,6 +8,7 @@ import {
   Button,
   Card,
   Checkbox,
+  ChipGroup,
   Columns,
   FormField,
   IconButton,
@@ -19,13 +21,15 @@ import {
   TextField,
 } from '@/ui';
 
-import { useFieldOptions } from './data';
+import { useFieldOptions, useFormSuggestions } from './data';
 import type { FormValues } from './formModel';
-import { emptyValues } from './formModel';
+import { emptyValues, isVisible } from './formModel';
 import { QuickCreate } from './QuickCreate';
 import type {
   FieldConfig,
+  FormSuggestConfig,
   ImageFieldConfig,
+  NumberFieldConfig,
   MultiSelectFieldConfig,
   OptionValue,
   RowsFieldConfig,
@@ -44,9 +48,58 @@ interface FieldProps<Config extends FieldConfig = FieldConfig> {
 const TEXT_TYPE = { text: 'text', multiline: 'text', email: 'email', phone: 'phone' } as const;
 /** A partir de cuántas opciones conviene buscar en vez de recorrer la lista. */
 const SEARCHABLE_FROM = 8;
+/** Largo de «31/12/2026». */
+const DATE_LENGTH = 10;
+
+/** Lo que la API sugiere para cada campo, por su nombre: `category` o `variants.name`. */
+const SuggestionsContext = createContext<Readonly<Record<string, unknown>>>({});
+
+/** `variants.0.name` se sugiere como `variants.name`: igual para todos los renglones. */
+function suggestionKey(path: string): string {
+  return path.replace(/\.\d+(?=\.)/g, '');
+}
+
+function useSuggestion(path: string): unknown {
+  return useContext(SuggestionsContext)[suggestionKey(path)];
+}
+
+/** Pone o quita una palabra del texto, respetando las demás. */
+function toggleWord(text: string, word: string): string {
+  const words = text.split(/\s+/).filter(Boolean);
+  const present = words.some((item) => item.toLowerCase() === word.toLowerCase());
+  return present
+    ? words.filter((item) => item.toLowerCase() !== word.toLowerCase()).join(' ')
+    : [...words, word].join(' ');
+}
+
+function hasWord(text: string, word: string): boolean {
+  return text.split(/\s+/).some((item) => item.toLowerCase() === word.toLowerCase());
+}
+
+/**
+ * Al cambiar un número, recalcula los campos que dependen de él en su grupo:
+ * el renglón si está dentro de una lista, o el formulario.
+ */
+function useRecalculate(field: NumberFieldConfig, path: string) {
+  const form = useFormContext<FormValues>();
+  if (!field.recalculate) {
+    return () => undefined;
+  }
+  const recalculate = field.recalculate;
+  const prefix = path.includes('.') ? path.slice(0, path.lastIndexOf('.') + 1) : '';
+  return (value: number | null) => {
+    const group = prefix ? (form.getValues(prefix.slice(0, -1)) as FormValues) : form.getValues();
+    const changes = recalculate({ ...group, [field.name]: value });
+    for (const [name, changed] of Object.entries(changes)) {
+      form.setValue(`${prefix}${name}`, changed, { shouldDirty: true, shouldValidate: true });
+    }
+  };
+}
 
 function SelectInput({ field, path, control, disabled }: FieldProps<SelectFieldConfig>) {
   const { options } = useFieldOptions(field.options);
+  const suggested = useSuggestion(path);
+  const suggestedOption = options.find((option) => option.value === suggested);
   return (
     <Controller
       control={control}
@@ -65,6 +118,18 @@ function SelectInput({ field, path, control, disabled }: FieldProps<SelectFieldC
             searchable={options.length > SEARCHABLE_FROM}
             value={(input.value as OptionValue | null) ?? null}
           />
+          {suggestedOption && (input.value === null || input.value === undefined) ? (
+            <Row>
+              <Button
+                disabled={disabled}
+                icon="lightbulb-on-outline"
+                label={t('form.useSuggestion', { label: suggestedOption.label })}
+                onPress={() => input.onChange(suggestedOption.value)}
+                size="sm"
+                variant="secondary"
+              />
+            </Row>
+          ) : null}
           {field.quickCreate && field.options.kind === 'resource' ? (
             <QuickCreate
               config={field.quickCreate}
@@ -142,10 +207,88 @@ function MultiSelectInput({ field, path, control, disabled }: FieldProps<MultiSe
   );
 }
 
+function NumberInput({ field, path, control, disabled }: FieldProps<NumberFieldConfig>) {
+  const recalculate = useRecalculate(field, path);
+  return (
+    <Controller
+      control={control}
+      name={path}
+      render={({ field: input, fieldState }) => (
+        <NumberField
+          decimals={field.type === 'integer' ? 0 : (field.decimals ?? 2)}
+          disabled={disabled}
+          error={fieldState.error?.message}
+          helpText={field.helpText}
+          label={field.label}
+          max={field.max}
+          min={field.min}
+          onBlur={input.onBlur}
+          onChangeValue={(value) => {
+            input.onChange(value);
+            recalculate(value);
+          }}
+          prefix={field.prefix}
+          required={field.required}
+          suffix={field.suffix}
+          value={typeof input.value === 'number' ? input.value : null}
+        />
+      )}
+    />
+  );
+}
+
+/** Palabras sugeridas bajo un texto: cada ficha pone o quita su palabra. */
+function WordSuggestions({
+  label,
+  words,
+  text,
+  disabled,
+  onChange,
+}: {
+  label: string;
+  words: readonly string[];
+  text: string;
+  disabled: boolean;
+  onChange: (text: string) => void;
+}) {
+  return (
+    <ChipGroup
+      disabled={disabled}
+      label={t('form.suggestedWords', { label })}
+      onToggle={(word) => onChange(toggleWord(text, word))}
+      options={words.map((word) => ({ value: word, label: word }))}
+      selected={words.filter((word) => hasWord(text, word))}
+    />
+  );
+}
+
 function SimpleInput({ field, path, control, disabled }: FieldProps<SimpleFieldConfig>) {
-  if (field.type === 'select') {
-    return <SelectInput control={control} disabled={disabled} field={field} path={path} />;
+  const suggested = useSuggestion(path);
+  const words = Array.isArray(suggested)
+    ? suggested.filter((item): item is string => typeof item === 'string')
+    : [];
+  switch (field.type) {
+    case 'select':
+      return <SelectInput control={control} disabled={disabled} field={field} path={path} />;
+    case 'integer':
+    case 'decimal':
+      return <NumberInput control={control} disabled={disabled} field={field} path={path} />;
+    default:
+      return (
+        <PlainInput control={control} disabled={disabled} field={field} path={path} words={words} />
+      );
   }
+}
+
+type PlainFieldConfig = Exclude<SimpleFieldConfig, SelectFieldConfig | NumberFieldConfig>;
+
+function PlainInput({
+  field,
+  path,
+  control,
+  disabled,
+  words,
+}: FieldProps<PlainFieldConfig> & { words: readonly string[] }) {
   return (
     <Controller
       control={control}
@@ -161,37 +304,46 @@ function SimpleInput({ field, path, control, disabled }: FieldProps<SimpleFieldC
             return (
               <Switch {...common} onValueChange={input.onChange} value={input.value === true} />
             );
-          case 'integer':
-          case 'decimal':
-            return (
-              <NumberField
-                {...common}
-                decimals={field.type === 'integer' ? 0 : (field.decimals ?? 2)}
-                error={fieldState.error?.message}
-                max={field.max}
-                min={field.min}
-                onBlur={input.onBlur}
-                onChangeValue={input.onChange}
-                prefix={field.prefix}
-                required={field.required}
-                suffix={field.suffix}
-                value={typeof input.value === 'number' ? input.value : null}
-              />
-            );
-          default:
+          case 'date':
             return (
               <TextField
                 {...common}
                 error={fieldState.error?.message}
-                maxLength={field.maxLength}
-                multiline={field.type === 'multiline'}
+                maxLength={DATE_LENGTH}
                 onBlur={input.onBlur}
                 onChangeText={input.onChange}
+                placeholder={t('form.datePlaceholder')}
                 required={field.required}
-                type={TEXT_TYPE[field.type]}
                 value={typeof input.value === 'string' ? input.value : ''}
               />
             );
+          default: {
+            const text = typeof input.value === 'string' ? input.value : '';
+            return (
+              <Stack gap="xs">
+                <TextField
+                  {...common}
+                  error={fieldState.error?.message}
+                  maxLength={field.maxLength}
+                  multiline={field.type === 'multiline'}
+                  onBlur={input.onBlur}
+                  onChangeText={input.onChange}
+                  required={field.required}
+                  type={TEXT_TYPE[field.type]}
+                  value={text}
+                />
+                {words.length > 0 ? (
+                  <WordSuggestions
+                    disabled={disabled}
+                    label={field.label}
+                    onChange={input.onChange}
+                    text={text}
+                    words={words}
+                  />
+                ) : null}
+              </Stack>
+            );
+          }
         }
       }}
     />
@@ -279,57 +431,75 @@ export interface ResourceFieldsProps {
   control: Control<FormValues>;
   errors: FieldErrors<FormValues>;
   disabled?: boolean;
+  /** Sugerencias que la API calcula con lo capturado. */
+  suggest?: FormSuggestConfig;
 }
 
-/** Dibuja los campos de un formulario a partir de su configuración. */
-export function ResourceFields({ fields, control, errors, disabled = false }: ResourceFieldsProps) {
+/**
+ * Dibuja los campos de un formulario a partir de su configuración. Debe ir
+ * dentro de un `FormProvider`: un campo puede recalcular a otros.
+ */
+export function ResourceFields({
+  fields,
+  control,
+  errors,
+  disabled = false,
+  suggest,
+}: ResourceFieldsProps) {
+  // Se vigila todo el formulario solo si algún campo depende de otro o hay sugerencias.
+  const conditional = fields.some((field) => field.visibleWhen !== undefined);
+  const values = useWatch({ control, disabled: !conditional && !suggest }) as FormValues;
+  const suggestions = useFormSuggestions(suggest, values);
+  const visible = conditional ? fields.filter((field) => isVisible(field, values)) : fields;
   return (
-    <Stack gap="md">
-      {fields.map((field) => {
-        if (field.type === 'rows') {
+    <SuggestionsContext.Provider value={suggestions}>
+      <Stack gap="md">
+        {visible.map((field) => {
+          if (field.type === 'rows') {
+            return (
+              <RowsInput
+                control={control}
+                disabled={disabled}
+                errors={errors}
+                field={field}
+                key={field.name}
+                path={field.name}
+              />
+            );
+          }
+          if (field.type === 'multiselect') {
+            return (
+              <MultiSelectInput
+                control={control}
+                disabled={disabled}
+                field={field}
+                key={field.name}
+                path={field.name}
+              />
+            );
+          }
+          if (field.type === 'image') {
+            return (
+              <ImageInput
+                control={control}
+                disabled={disabled}
+                field={field}
+                key={field.name}
+                path={field.name}
+              />
+            );
+          }
           return (
-            <RowsInput
+            <SimpleInput
               control={control}
               disabled={disabled}
-              errors={errors}
               field={field}
               key={field.name}
               path={field.name}
             />
           );
-        }
-        if (field.type === 'multiselect') {
-          return (
-            <MultiSelectInput
-              control={control}
-              disabled={disabled}
-              field={field}
-              key={field.name}
-              path={field.name}
-            />
-          );
-        }
-        if (field.type === 'image') {
-          return (
-            <ImageInput
-              control={control}
-              disabled={disabled}
-              field={field}
-              key={field.name}
-              path={field.name}
-            />
-          );
-        }
-        return (
-          <SimpleInput
-            control={control}
-            disabled={disabled}
-            field={field}
-            key={field.name}
-            path={field.name}
-          />
-        );
-      })}
-    </Stack>
+        })}
+      </Stack>
+    </SuggestionsContext.Provider>
   );
 }

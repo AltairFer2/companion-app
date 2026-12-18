@@ -103,6 +103,10 @@ export function createSummary(permissions: readonly string[] = []): SessionSumma
     branches: [],
     device: null,
     session_id: 'session-1',
+    businesses: [
+      { id: 'business-1', name: 'Papelería Luna' },
+      { id: 'business-2', name: 'Papelería Sol' },
+    ],
   };
 }
 

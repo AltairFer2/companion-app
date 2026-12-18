@@ -13,6 +13,8 @@ export type {
   CatalogRow,
   Catalogs,
   ExchangeRequest,
+  ImportReport,
+  ImportRow,
   NamedReference,
   Page,
   ProfileChanges,
@@ -20,4 +22,5 @@ export type {
   SessionGrant,
   SessionSummary,
   StoredFile,
+  SwitchBusinessRequest,
 } from './types';

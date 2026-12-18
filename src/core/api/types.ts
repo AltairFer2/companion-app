@@ -8,10 +8,14 @@ export type SessionSummary = Schemas['SessionSummary'];
 export type NamedReference = Schemas['NamedReference'];
 export type ExchangeRequest = Schemas['ExchangeRequest'];
 export type BusinessRegistration = Schemas['BusinessRegistrationRequest'];
+export type SwitchBusinessRequest = Schemas['SwitchBusinessRequest'];
 /** Lo que una persona puede cambiar de su perfil; solo se envía lo que cambia. */
 export type ProfileChanges = Schemas['PatchedProfileRequest'];
 /** Una imagen ya guardada en la API. Su `url` es relativa a la API. */
 export type StoredFile = Schemas['StoredFile'];
+/** Lo que hizo, o haría, una importación desde un archivo con cada una de sus filas. */
+export type ImportReport = Schemas['ImportReport'];
+export type ImportRow = Schemas['ImportRow'];
 
 /** Página de una lista, como la entrega cualquier recurso de la API. */
 export interface Page<Row> {

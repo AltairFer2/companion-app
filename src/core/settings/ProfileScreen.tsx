@@ -24,6 +24,7 @@ import {
   useToast,
 } from '@/ui';
 
+import { BusinessesCard } from './BusinessesCard';
 import { profileIcon } from './profileIcon';
 
 /** Límite que ya valida la API; repetirlo aquí avisa antes de enviar. */
@@ -152,6 +153,8 @@ export function ProfileScreen() {
               <ThemeToggle variant="segmented" />
             </FormField>
           </Card>
+
+          <BusinessesCard />
         </Stack>
       </Columns>
     </Screen>

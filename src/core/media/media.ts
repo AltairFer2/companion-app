@@ -11,8 +11,8 @@ import { useApi } from '@/core/auth';
 /** Única ruta bajo la que la API entrega imágenes. */
 const MEDIA_PATH = '/api/v1/media/';
 
-/** Una imagen elegida en el equipo, lista para subirse. */
-export interface LocalImage {
+/** Un archivo elegido en el equipo, listo para subirse: una imagen o una hoja de cálculo. */
+export interface LocalFile {
   /** Dónde está en el equipo. En Android es lo que se envía. */
   uri: string;
   name: string;
@@ -40,15 +40,18 @@ export function useMediaUrl(): (path: string | null | undefined) => string | nul
   return useCallback((path) => mediaUrl(path, baseUrl), [baseUrl]);
 }
 
-/** El formulario con el que se sube una imagen. */
-export function imageForm(image: LocalImage): FormData {
+/** El formulario con el que se sube un archivo, en el campo `file`, con sus datos extra. */
+export function fileForm(local: LocalFile, extra: Record<string, string> = {}): FormData {
   const form = new FormData();
-  if (image.file) {
-    form.append('file', image.file, image.name);
+  if (local.file) {
+    form.append('file', local.file, local.name);
   } else {
     // React Native sube el archivo a partir de su ubicación en el equipo.
-    const nativeFile = { uri: image.uri, name: image.name, type: image.mimeType };
+    const nativeFile = { uri: local.uri, name: local.name, type: local.mimeType };
     form.append('file', nativeFile as unknown as Blob);
+  }
+  for (const [name, value] of Object.entries(extra)) {
+    form.append(name, value);
   }
   return form;
 }
@@ -57,6 +60,6 @@ export function imageForm(image: LocalImage): FormData {
 export function useUploadImage() {
   const api = useApi();
   return useMutation({
-    mutationFn: (image: LocalImage) => api.upload<StoredFile>('/files/', imageForm(image)),
+    mutationFn: (image: LocalFile) => api.upload<StoredFile>('/files/', fileForm(image)),
   });
 }

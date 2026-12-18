@@ -1,40 +1,113 @@
 import { useRouter } from 'expo-router';
-import { useEffect, useState } from 'react';
+import { useState } from 'react';
 
 import { errorMessage } from '@/core/api';
-import { useCatalogs } from '@/core/catalogs';
 import { t } from '@/core/i18n';
 import { useMediaUrl } from '@/core/media';
 import { usePermissions } from '@/core/permissions';
-import type { DataTableColumn, DataTableRowAction } from '@/ui';
+import type { DataTablePagination, DataTableRowAction } from '@/ui';
 import {
-  Badge,
   Button,
+  ChipGroup,
   ConfirmDialog,
   DataTable,
+  EmptyState,
   ErrorState,
+  LoadingState,
+  PaginationBar,
+  Row,
   Screen,
   SearchField,
   Stack,
-  Thumbnail,
+  Tile,
+  TileGrid,
   useToast,
 } from '@/ui';
 
-import { PAGE_SIZE, useDeactivateResource, useResourceList } from './data';
-import type { ResourceConfig, ResourceRow } from './types';
+import { useTableColumns } from './columns';
+import { PAGE_SIZE, useDeactivateResource, useFieldOptions, useResourceList } from './data';
+import type { ListFilterConfig, ResourceConfig, ResourceRow, TileConfig } from './types';
+import { useDebounced } from './useDebounced';
 
 /** Espera tras la última tecla antes de buscar, para no pedir una lista por letra. */
 const SEARCH_DELAY_MS = 300;
-/** Ancho de una columna de miniaturas: cabe la miniatura y su encabezado, sin repartirse el espacio. */
-const IMAGE_COLUMN_WIDTH = 96;
 
-function useDebounced(value: string, delayMs: number): string {
-  const [debounced, setDebounced] = useState(value);
-  useEffect(() => {
-    const timer = setTimeout(() => setDebounced(value), delayMs);
-    return () => clearTimeout(timer);
-  }, [value, delayMs]);
-  return debounced;
+/** Fichas del filtro: tocar la elegida la quita. */
+function ListFilter({
+  filter,
+  value,
+  onChange,
+}: {
+  filter: ListFilterConfig;
+  value: string | null;
+  onChange: (value: string | null) => void;
+}) {
+  const { options } = useFieldOptions(filter.options);
+  if (options.length === 0) {
+    return null;
+  }
+  return (
+    <ChipGroup
+      label={filter.label}
+      onToggle={(picked) => onChange(picked === value ? null : picked)}
+      options={options.map((option) => ({ value: String(option.value), label: option.label }))}
+      selected={value === null ? [] : [value]}
+    />
+  );
+}
+
+interface TilesProps<Row extends ResourceRow> {
+  config: ResourceConfig<Row>;
+  tiles: TileConfig<Row>;
+  rows: readonly Row[];
+  loading: boolean;
+  emptyTitle: string;
+  emptyDescription: string;
+  pagination?: DataTablePagination;
+  onOpen: (row: Row) => void;
+}
+
+/** La lista como mosaicos de caja registradora: nombre, precio y foto o arte generado. */
+function Tiles<Row extends ResourceRow>({
+  config,
+  tiles,
+  rows,
+  loading,
+  emptyTitle,
+  emptyDescription,
+  pagination,
+  onOpen,
+}: TilesProps<Row>) {
+  const mediaUrl = useMediaUrl();
+  if (loading) {
+    return <LoadingState />;
+  }
+  if (rows.length === 0) {
+    return <EmptyState description={emptyDescription} title={emptyTitle} />;
+  }
+  return (
+    <Stack gap="sm">
+      <TileGrid
+        accessibilityLabel={config.title}
+        getKey={(row) => row.id ?? config.describe(row)}
+        items={rows}
+        renderTile={(row) => (
+          <Tile
+            colorSeed={tiles.colorSeed(row)}
+            icon={tiles.icon(row)}
+            imageUrl={mediaUrl(tiles.image(row))}
+            onPress={() => onOpen(row)}
+            detail={tiles.detail?.(row)}
+            subtitle={tiles.subtitle?.(row)}
+            title={config.describe(row)}
+          />
+        )}
+      />
+      {pagination ? (
+        <PaginationBar disabled={false} framed={false} pagination={pagination} />
+      ) : null}
+    </Stack>
+  );
 }
 
 export interface ResourceListScreenProps<Row extends ResourceRow> {
@@ -54,13 +127,14 @@ export function ResourceListScreen<Row extends ResourceRow>({
   const router = useRouter();
   const can = usePermissions();
   const { showToast } = useToast();
-  const catalogs = useCatalogs();
-  const mediaUrl = useMediaUrl();
   const [page, setPage] = useState(1);
   const [searchText, setSearchText] = useState('');
   const search = useDebounced(searchText.trim(), SEARCH_DELAY_MS);
   const [rowToDeactivate, setRowToDeactivate] = useState<Row | null>(null);
-  const list = useResourceList(config, page, search);
+  const [filterValue, setFilterValue] = useState<string | null>(null);
+  const filters: Record<string, string> =
+    config.filter && filterValue !== null ? { [config.filter.param]: filterValue } : {};
+  const list = useResourceList(config, page, search, filters);
   const deactivate = useDeactivateResource(config);
 
   const { create, update, deactivate: deactivatePermission } = config.permissions;
@@ -68,27 +142,7 @@ export function ResourceListScreen<Row extends ResourceRow>({
   const canUpdate = update !== undefined && can(update);
   const canDeactivate = deactivatePermission !== undefined && can(deactivatePermission);
 
-  const columns: DataTableColumn<Row>[] = config.columns.map((column) => ({
-    key: column.key,
-    title: column.title,
-    align: column.align,
-    hideOnCompact: column.hideOnCompact,
-    width: column.image ? IMAGE_COLUMN_WIDTH : undefined,
-    render: (row) => {
-      const value = column.value(row, { catalogs: catalogs.data }) || t('common.emptyValue');
-      if (column.image) {
-        return (
-          <Thumbnail
-            accessibilityLabel={value}
-            fallbackIcon={config.icon}
-            imageUrl={mediaUrl(column.image(row))}
-            size="sm"
-          />
-        );
-      }
-      return column.tone ? <Badge label={value} tone={column.tone(row)} /> : value;
-    },
-  }));
+  const columns = useTableColumns(config.columns, config.icon);
 
   function rowActions(row: Row): DataTableRowAction[] {
     const id = row.id;
@@ -135,16 +189,42 @@ export function ResourceListScreen<Row extends ResourceRow>({
 
   const total = list.data?.count ?? 0;
   const pageCount = Math.max(1, Math.ceil(total / PAGE_SIZE));
+  const pagination: DataTablePagination | undefined =
+    pageCount > 1
+      ? {
+          page,
+          pageCount,
+          hasPrevious: page > 1,
+          hasNext: page < pageCount,
+          onPrevious: () => setPage((current) => Math.max(1, current - 1)),
+          onNext: () => setPage((current) => current + 1),
+        }
+      : undefined;
+  const emptyTitle = t('resource.emptyTitle', { title: config.title.toLowerCase() });
+  const emptyDescription = search
+    ? t('resource.emptySearch', { search })
+    : t('resource.emptyDescription', { title: config.title.toLowerCase() });
+  const open = (row: Row) => router.push(`${basePath}/${row.id}`);
 
   return (
     <Screen
       actions={
         canCreate ? (
-          <Button
-            icon="plus"
-            label={t('resource.new', { singular: config.singular })}
-            onPress={() => router.push(`${basePath}/new`)}
-          />
+          <Row gap="sm" wrap>
+            {config.importable ? (
+              <Button
+                icon="file-upload-outline"
+                label={t('resource.import')}
+                onPress={() => router.push(`${basePath}/import`)}
+                variant="secondary"
+              />
+            ) : null}
+            <Button
+              icon="plus"
+              label={t('resource.new', { singular: config.singular })}
+              onPress={() => router.push(`${basePath}/new`)}
+            />
+          </Row>
         ) : undefined
       }
       subtitle={list.data ? t('resource.count', { count: total }) : undefined}
@@ -162,35 +242,41 @@ export function ResourceListScreen<Row extends ResourceRow>({
             value={searchText}
           />
         ) : null}
+        {config.filter ? (
+          <ListFilter
+            filter={config.filter}
+            onChange={(value) => {
+              setFilterValue(value);
+              setPage(1);
+            }}
+            value={filterValue}
+          />
+        ) : null}
         {list.isError ? (
           <ErrorState message={errorMessage(list.error)} onRetry={() => void list.refetch()} />
+        ) : config.tiles ? (
+          <Tiles
+            config={config}
+            emptyDescription={emptyDescription}
+            emptyTitle={emptyTitle}
+            loading={list.isPending}
+            onOpen={open}
+            pagination={pagination}
+            rows={list.data?.results ?? []}
+            tiles={config.tiles}
+          />
         ) : (
           <DataTable
             accessibilityLabel={config.title}
             columns={columns}
-            emptyDescription={
-              search
-                ? t('resource.emptySearch', { search })
-                : t('resource.emptyDescription', { title: config.title.toLowerCase() })
-            }
-            emptyTitle={t('resource.emptyTitle', { title: config.title.toLowerCase() })}
+            emptyDescription={emptyDescription}
+            emptyTitle={emptyTitle}
             getRowActions={rowActions}
             getRowKey={(row) => row.id ?? ''}
             getRowLabel={config.describe}
             loading={list.isPending}
-            onRowPress={(row) => router.push(`${basePath}/${row.id}`)}
-            pagination={
-              pageCount > 1
-                ? {
-                    page,
-                    pageCount,
-                    hasPrevious: page > 1,
-                    hasNext: page < pageCount,
-                    onPrevious: () => setPage((current) => Math.max(1, current - 1)),
-                    onNext: () => setPage((current) => current + 1),
-                  }
-                : undefined
-            }
+            onRowPress={open}
+            pagination={pagination}
             rows={list.data?.results ?? []}
           />
         )}

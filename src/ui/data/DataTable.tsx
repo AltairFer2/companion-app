@@ -151,14 +151,15 @@ function RowActions({ actions }: RowActionsProps) {
   );
 }
 
-interface PaginationBarProps {
+export interface PaginationBarProps {
   pagination: DataTablePagination;
   disabled: boolean;
   /** Dentro del marco de la tabla lleva margen; bajo las tarjetas se alinea con ellas. */
   framed: boolean;
 }
 
-function PaginationBar({ pagination, disabled, framed }: PaginationBarProps) {
+/** Página actual y botones de anterior y siguiente. También va bajo los mosaicos. */
+export function PaginationBar({ pagination, disabled, framed }: PaginationBarProps) {
   const { page, pageCount, hasPrevious, hasNext, onPrevious, onNext } = pagination;
   const pageLabel =
     pageCount === undefined

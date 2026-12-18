@@ -7,6 +7,7 @@ import type {
   RequestOptions,
   SessionGrant,
   SessionSummary,
+  SwitchBusinessRequest,
   TokenSource,
 } from '@/core/api';
 import { ApiError, createApiClient, errorMessage } from '@/core/api';
@@ -142,6 +143,16 @@ export class SessionStore implements TokenSource {
     await this.exchange({ tenant_id: tenantId });
   }
 
+  /** Con la sesión abierta, pasa a otro de sus negocios sin volver a pedir Google. */
+  async switchBusiness(tenantId: string): Promise<void> {
+    await this.switchTo({ tenant_id: tenantId });
+  }
+
+  /** Con la sesión abierta, registra otro negocio y entra a él como propietario. */
+  async addBusiness(business: BusinessRegistration): Promise<void> {
+    await this.switchTo({ business });
+  }
+
   /** Cierra la sesión en la API, en Google y en este equipo. */
   async signOut(): Promise<void> {
     // Salir debe funcionar aunque la API no responda: aquí se borra todo de
@@ -197,6 +208,14 @@ export class SessionStore implements TokenSource {
       }
       throw error;
     }
+  }
+
+  /** La API cierra la sesión actual y abre otra en el negocio de destino. */
+  private async switchTo(body: SwitchBusinessRequest): Promise<void> {
+    const grant = await this.api.post<SessionGrant>('/auth/switch/', body, {
+      sessionCookie: this.usesCookie,
+    });
+    await this.open(grant);
   }
 
   private get usesCookie(): boolean {

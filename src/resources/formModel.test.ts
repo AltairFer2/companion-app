@@ -1,9 +1,11 @@
 import {
+  apiDateToTyped,
   buildSchema,
   emptyValues,
   flattenFieldErrors,
   toFormValues,
   toRequestBody,
+  typedDateToApi,
 } from './formModel';
 import type { FieldConfig } from './types';
 
@@ -82,6 +84,22 @@ describe('emptyValues', () => {
       sort_order: null,
       variants: [{ sku: '', price: null, cost: null }],
     });
+  });
+
+  it('una selección con opción por omisión ya la trae elegida en un registro nuevo', () => {
+    const fields: FieldConfig[] = [
+      {
+        name: 'unit_id',
+        label: 'Unidad',
+        type: 'select',
+        defaultValue: 1,
+        options: { kind: 'catalog', name: 'units' },
+      },
+    ];
+
+    expect(emptyValues(fields)).toEqual({ unit_id: 1 });
+    // Un registro guardado sin opción no la recibe de pronto al editarlo.
+    expect(toFormValues(fields, { unit_id: null })).toEqual({ unit_id: null });
   });
 });
 
@@ -231,3 +249,88 @@ describe('flattenFieldErrors', () => {
     expect(flattenFieldErrors(undefined)).toEqual({});
   });
 });
+
+describe('fechas', () => {
+  it('convierte entre como se escribe y como viaja, y rechaza fechas que no existen', () => {
+    expect(typedDateToApi('5/1/2027')).toBe('2027-01-05');
+    expect(typedDateToApi('31/02/2027')).toBeNull();
+    expect(typedDateToApi('2027-01-05')).toBeNull();
+    expect(apiDateToTyped('2027-01-05')).toBe('05/01/2027');
+  });
+
+  it('valida el formato y envía la fecha como la espera la API', () => {
+    const fields: FieldConfig[] = [{ name: 'deadline', label: 'Fecha', type: 'date' }];
+    const schema = buildSchema(fields);
+
+    expect(schema.safeParse({ deadline: '' }).success).toBe(true);
+    expect(schema.safeParse({ deadline: '32/01/2027' }).success).toBe(false);
+    expect(toRequestBody(fields, { deadline: '15/03/2027' })).toEqual({ deadline: '2027-03-15' });
+    expect(toRequestBody(fields, { deadline: '' })).toEqual({ deadline: null });
+    expect(toFormValues(fields, { deadline: '2027-03-15' })).toEqual({ deadline: '15/03/2027' });
+  });
+});
+
+describe('campos que dependen de otro', () => {
+  const FIELDS_BY_TERM: FieldConfig[] = [
+    {
+      name: 'term',
+      label: 'Plazo',
+      type: 'select',
+      required: true,
+      options: { kind: 'catalog', name: 'terms' },
+    },
+    {
+      name: 'payments',
+      label: 'Pagos',
+      type: 'integer',
+      required: true,
+      visibleWhen: { field: 'term', equals: 1 },
+    },
+    {
+      name: 'deadline',
+      label: 'Fecha',
+      type: 'date',
+      required: true,
+      visibleWhen: { field: 'term', equals: 2 },
+    },
+  ];
+
+  it('solo es obligatorio mientras se ve', () => {
+    const schema = buildSchema(FIELDS_BY_TERM);
+
+    expect(schema.safeParse({ term: 1, payments: 4, deadline: '' }).success).toBe(true);
+    expect(schema.safeParse({ term: 2, payments: null, deadline: '' }).success).toBe(false);
+    expect(schema.safeParse({ term: 2, payments: null, deadline: '01/02/2027' }).success).toBe(
+      true,
+    );
+  });
+
+  it('oculto no se envía', () => {
+    expect(toRequestBody(FIELDS_BY_TERM, { term: 1, payments: 4, deadline: '' })).toEqual({
+      term: 1,
+      payments: 4,
+    });
+  });
+
+  it('marca todos los faltantes de una vez, aunque otros campos ya tengan error', () => {
+    expect(errorsOfFields(FIELDS_BY_TERM, { term: null, payments: null, deadline: '' })).toEqual({
+      term: 'Este campo es obligatorio.',
+    });
+    expect(
+      errorsOfFields([...FIELDS, ...FIELDS_BY_TERM], {
+        ...VALID_VALUES,
+        name: '',
+        term: 1,
+        payments: null,
+        deadline: '',
+      }),
+    ).toEqual({ name: 'Este campo es obligatorio.', payments: 'Este campo es obligatorio.' });
+  });
+});
+
+function errorsOfFields(fields: FieldConfig[], values: unknown): Record<string, string> {
+  const result = buildSchema(fields).safeParse(values);
+  return result.success
+    ? {}
+    : Object.fromEntries(result.error.issues.map((issue) => [issue.path.join('.'), issue.message]));
+}

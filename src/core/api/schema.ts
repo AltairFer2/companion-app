@@ -124,6 +124,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/switch/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Pasa la sesión a otro negocio de la persona o a uno que registra. */
+        post: operations["auth_switch_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/branches/": {
         parameters: {
             query?: never;
@@ -215,6 +232,103 @@ export interface paths {
          *     - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
          */
         post: operations["branches_reactivate_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/brands/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * @description CRUD con permisos por acción, paginación, filtros e idempotencia.
+         *
+         *     - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+         *     - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+         *     - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+         */
+        get: operations["brands_list"];
+        put?: never;
+        /**
+         * @description CRUD con permisos por acción, paginación, filtros e idempotencia.
+         *
+         *     - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+         *     - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+         *     - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+         */
+        post: operations["brands_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/brands/{id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * @description CRUD con permisos por acción, paginación, filtros e idempotencia.
+         *
+         *     - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+         *     - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+         *     - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+         */
+        get: operations["brands_retrieve"];
+        /**
+         * @description CRUD con permisos por acción, paginación, filtros e idempotencia.
+         *
+         *     - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+         *     - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+         *     - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+         */
+        put: operations["brands_update"];
+        post?: never;
+        /**
+         * @description CRUD con permisos por acción, paginación, filtros e idempotencia.
+         *
+         *     - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+         *     - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+         *     - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+         */
+        delete: operations["brands_destroy"];
+        options?: never;
+        head?: never;
+        /**
+         * @description CRUD con permisos por acción, paginación, filtros e idempotencia.
+         *
+         *     - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+         *     - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+         *     - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+         */
+        patch: operations["brands_partial_update"];
+        trace?: never;
+    };
+    "/api/v1/brands/{id}/reactivate/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description CRUD con permisos por acción, paginación, filtros e idempotencia.
+         *
+         *     - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
+         *     - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
+         *     - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+         */
+        post: operations["brands_reactivate_create"];
         delete?: never;
         options?: never;
         head?: never;
@@ -375,6 +489,126 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/credit-accounts/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Cartera de crédito: cada cliente con el crédito activo, deba o no. */
+        get: operations["credit_accounts_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/credit-accounts/{id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Cartera de crédito: cada cliente con el crédito activo, deba o no. */
+        get: operations["credit_accounts_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/credits/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Créditos a clientes. Se otorgan, se abonan y se cancelan: no se editan. */
+        get: operations["credits_list"];
+        put?: never;
+        /** @description Créditos a clientes. Se otorgan, se abonan y se cancelan: no se editan. */
+        post: operations["credits_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/credits/{id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Créditos a clientes. Se otorgan, se abonan y se cancelan: no se editan. */
+        get: operations["credits_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/credits/{id}/cancel/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Créditos a clientes. Se otorgan, se abonan y se cancelan: no se editan. */
+        post: operations["credits_cancel_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/credits/{id}/pay/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Créditos a clientes. Se otorgan, se abonan y se cancelan: no se editan. */
+        post: operations["credits_pay_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/credits/{id}/ticket/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Ticket del crédito; con `?payment=<abono>`, el de ese abono. */
+        get: operations["credits_ticket_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/customers/": {
         parameters: {
             query?: never;
@@ -382,10 +616,10 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Clientes. Se buscan por nombre (`search`) o por teléfono exacto (`phone`). */
+        /** @description Clientes. Se buscan por nombre (`search`) o por tel茅fono exacto (`phone`). */
         get: operations["customers_list"];
         put?: never;
-        /** @description Clientes. Se buscan por nombre (`search`) o por teléfono exacto (`phone`). */
+        /** @description Clientes. Se buscan por nombre (`search`) o por tel茅fono exacto (`phone`). */
         post: operations["customers_create"];
         delete?: never;
         options?: never;
@@ -400,16 +634,16 @@ export interface paths {
             path?: never;
             cookie?: never;
         };
-        /** @description Clientes. Se buscan por nombre (`search`) o por teléfono exacto (`phone`). */
+        /** @description Clientes. Se buscan por nombre (`search`) o por tel茅fono exacto (`phone`). */
         get: operations["customers_retrieve"];
-        /** @description Clientes. Se buscan por nombre (`search`) o por teléfono exacto (`phone`). */
+        /** @description Clientes. Se buscan por nombre (`search`) o por tel茅fono exacto (`phone`). */
         put: operations["customers_update"];
         post?: never;
-        /** @description Clientes. Se buscan por nombre (`search`) o por teléfono exacto (`phone`). */
+        /** @description Clientes. Se buscan por nombre (`search`) o por tel茅fono exacto (`phone`). */
         delete: operations["customers_destroy"];
         options?: never;
         head?: never;
-        /** @description Clientes. Se buscan por nombre (`search`) o por teléfono exacto (`phone`). */
+        /** @description Clientes. Se buscan por nombre (`search`) o por tel茅fono exacto (`phone`). */
         patch: operations["customers_partial_update"];
         trace?: never;
     };
@@ -422,8 +656,30 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Clientes. Se buscan por nombre (`search`) o por teléfono exacto (`phone`). */
+        /** @description Clientes. Se buscan por nombre (`search`) o por tel茅fono exacto (`phone`). */
         post: operations["customers_reactivate_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/customers/import/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Trae registros de un .xlsx o .csv, por ejemplo exportado de otro sistema.
+         *
+         *     Sin `confirm` solo revisa y reporta qué haría con cada fila; con
+         *     `confirm` guarda las filas válidas y omite las que tienen error.
+         */
+        post: operations["customers_import_create"];
         delete?: never;
         options?: never;
         head?: never;
@@ -915,6 +1171,45 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/products/import/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Trae registros de un .xlsx o .csv, por ejemplo exportado de otro sistema.
+         *
+         *     Sin `confirm` solo revisa y reporta qué haría con cada fila; con
+         *     `confirm` guarda las filas válidas y omite las que tienen error.
+         */
+        post: operations["products_import_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/products/suggest/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Categoría, marca y presentaciones que encajan con el nombre que se captura. */
+        get: operations["products_suggest_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/properties/": {
         parameters: {
             query?: never;
@@ -1098,6 +1393,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sales/customer-summary/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Consumo del cliente: de contado, a crédito y lo que debe. */
+        get: operations["sales_customer_summary_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/taxes/": {
         parameters: {
             query?: never;
@@ -1236,6 +1548,13 @@ export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
         /**
+         * @description * `created` - created
+         *     * `updated` - updated
+         *     * `failed` - failed
+         * @enum {string}
+         */
+        ActionEnum: "created" | "updated" | "failed";
+        /**
          * @description Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
          *
          *     - `id` se puede enviar al crear (lo genera el dispositivo, incluso sin
@@ -1275,6 +1594,39 @@ export interface components {
             address?: string | null;
             phone?: string | null;
             time_zone_id: number;
+        };
+        /**
+         * @description Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
+         *
+         *     - `id` se puede enviar al crear (lo genera el dispositivo, incluso sin
+         *       conexión) y no se puede cambiar después.
+         *     - `version` se envía al editar para detectar que otra persona cambió el
+         *       registro antes.
+         */
+        Brand: {
+            /** Format: uuid */
+            id?: string;
+            version?: number;
+            readonly is_active: boolean;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+            name: string;
+        };
+        /**
+         * @description Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
+         *
+         *     - `id` se puede enviar al crear (lo genera el dispositivo, incluso sin
+         *       conexión) y no se puede cambiar después.
+         *     - `version` se envía al editar para detectar que otra persona cambió el
+         *       registro antes.
+         */
+        BrandRequest: {
+            /** Format: uuid */
+            id?: string;
+            version?: number;
+            name: string;
         };
         /**
          * @description Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
@@ -1365,6 +1717,138 @@ export interface components {
             parent?: string | null;
             sort_order?: number;
         };
+        /**
+         * @description Crédito con su calendario, sus abonos y su saldo.
+         *
+         *     Al otorgarlo directo se envían el cliente, el importe, el concepto, el plazo
+         *     y, si se quiere otra que la del cliente, la tasa.
+         */
+        Credit: {
+            /** Format: uuid */
+            id?: string;
+            version?: number;
+            readonly is_active: boolean;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+            readonly folio: string;
+            readonly state_id: number;
+            /** Format: uuid */
+            customer_id: string;
+            /** @description En una lista, los nombres de todos los clientes se piden de una vez. */
+            readonly customer_name: string;
+            /** Format: uuid */
+            readonly sale_id: string | null;
+            concept: string;
+            /** Format: decimal */
+            amount: string;
+            /** Format: decimal */
+            rate?: string;
+            /** Format: decimal */
+            readonly interest: string;
+            /** Format: decimal */
+            readonly total: string;
+            term_type_id: number;
+            number_of_payments?: number | null;
+            frequency_id?: number | null;
+            /** Format: date */
+            deadline?: string | null;
+            /** Format: date-time */
+            readonly granted_at: string;
+            /** Format: date-time */
+            readonly paid_at: string | null;
+            /** Format: date-time */
+            readonly cancelled_at: string | null;
+            readonly cancellation_reason: string | null;
+            /** Format: double */
+            readonly paid: number;
+            /** Format: double */
+            readonly balance: number;
+            readonly schedule: components["schemas"]["ScheduledPayment"][];
+            readonly payments: components["schemas"]["CreditPayment"][];
+        };
+        /**
+         * @description Cliente con el crédito activo: cuánto puede deber, a qué tasa y cuánto debe hoy.
+         *
+         *     Límite 0: sin límite, y entonces `available` es nulo.
+         */
+        CreditAccount: {
+            /** Format: uuid */
+            readonly id: string;
+            readonly name: string;
+            /** Format: decimal */
+            readonly credit_limit: string;
+            /** Format: decimal */
+            readonly credit_rate: string;
+            readonly active_credits: number;
+            /** Format: decimal */
+            readonly balance: string;
+            /** Format: decimal */
+            readonly available: string | null;
+        };
+        CreditCancelRequest: {
+            reason: string;
+        };
+        CreditPayment: {
+            /** Format: uuid */
+            readonly id: string;
+            readonly sequence: number;
+            readonly payment_type_id: number;
+            /** Format: decimal */
+            readonly amount: string;
+            /** Format: decimal */
+            readonly previous_balance: string;
+            /** Format: decimal */
+            readonly new_balance: string;
+            readonly reference: string | null;
+            readonly notes: string | null;
+            /** Format: date-time */
+            readonly occurred_at: string;
+        };
+        CreditPaymentRequestRequest: {
+            /** Format: decimal */
+            amount: string;
+            payment_type_id: number;
+            reference?: string;
+            notes?: string;
+        };
+        /**
+         * @description Crédito con su calendario, sus abonos y su saldo.
+         *
+         *     Al otorgarlo directo se envían el cliente, el importe, el concepto, el plazo
+         *     y, si se quiere otra que la del cliente, la tasa.
+         */
+        CreditRequest: {
+            /** Format: uuid */
+            id?: string;
+            version?: number;
+            /** Format: uuid */
+            customer_id: string;
+            concept: string;
+            /** Format: decimal */
+            amount: string;
+            /** Format: decimal */
+            rate?: string;
+            term_type_id: number;
+            number_of_payments?: number | null;
+            frequency_id?: number | null;
+            /** Format: date */
+            deadline?: string | null;
+        };
+        /**
+         * @description Ticket de un crédito o de uno de sus abonos.
+         *
+         *     Además de estos campos trae su detalle (calendario, abonos, saldo) para
+         *     quien quiera dibujarlo a su manera.
+         */
+        CreditTicket: {
+            business: string;
+            title: string;
+            folio: string;
+            /** @description El ticket listo para enviar, con el formato de WhatsApp. */
+            text: string;
+        };
         /** @description Cliente. Su teléfono y su correo solo se ven aquí, con permiso y conexión. */
         Customer: {
             /** Format: uuid */
@@ -1381,9 +1865,52 @@ export interface components {
             accepts_whatsapp?: boolean;
             /** Format: date-time */
             readonly accepted_whatsapp_at: string | null;
+            credit_enabled?: boolean;
             /** Format: decimal */
             credit_limit?: string;
+            /**
+             * Format: decimal
+             * @description Tasa fija sobre el total de sus créditos: 0, o de 2 % a 30 %.
+             */
+            credit_rate?: string;
+            is_vip?: boolean;
+            /**
+             * Format: decimal
+             * @description Descuento del cliente VIP: 0, o de 5 % a 50 %.
+             */
+            discount_rate?: string;
             notes?: string | null;
+        };
+        /** @description Consumo del cliente en el negocio. Lo de crédito va sin el interés. */
+        CustomerConsumption: {
+            /** @description Ventas completadas. */
+            purchases: number;
+            /** Format: date-time */
+            last_purchase_at: string | null;
+            /**
+             * Format: decimal
+             * @description Pagado de contado.
+             */
+            cash: string;
+            /**
+             * Format: decimal
+             * @description Llevado a crédito.
+             */
+            credit: string;
+            /** Format: decimal */
+            total: string;
+            /** Format: decimal */
+            credit_interest: string;
+            /**
+             * Format: decimal
+             * @description Abonado a sus créditos.
+             */
+            credit_paid: string;
+            /**
+             * Format: decimal
+             * @description Lo que debe hoy.
+             */
+            balance: string;
         };
         /** @description Cliente. Su teléfono y su correo solo se ven aquí, con permiso y conexión. */
         CustomerRequest: {
@@ -1394,8 +1921,20 @@ export interface components {
             phone?: string | null;
             email?: (string) | null;
             accepts_whatsapp?: boolean;
+            credit_enabled?: boolean;
             /** Format: decimal */
             credit_limit?: string;
+            /**
+             * Format: decimal
+             * @description Tasa fija sobre el total de sus créditos: 0, o de 2 % a 30 %.
+             */
+            credit_rate?: string;
+            is_vip?: boolean;
+            /**
+             * Format: decimal
+             * @description Descuento del cliente VIP: 0, o de 5 % a 50 %.
+             */
+            discount_rate?: string;
             notes?: string | null;
         };
         /**
@@ -1462,6 +2001,49 @@ export interface components {
         FileUploadRequest: {
             /** Format: binary */
             file: string;
+        };
+        ImportField: {
+            key: string;
+            title: string;
+            is_required: boolean;
+        };
+        ImportReport: {
+            available_fields: components["schemas"]["ImportField"][];
+            columns: string[];
+            mapping: {
+                [key: string]: string | null;
+            };
+            rows: components["schemas"]["ImportRow"][];
+            totals: components["schemas"]["ImportTotals"];
+            /** @description Si se guardó o solo se revisó. */
+            applied: boolean;
+        };
+        ImportRequestRequest: {
+            /**
+             * Format: binary
+             * @description Archivo .xlsx o .csv; la primera fila son los títulos.
+             */
+            file: string;
+            /** @description Qué columna trae cada campo, como {"name": "Descripción"}. Sin ella, se reconocen por su título. */
+            mapping?: unknown;
+            /**
+             * @description Sin confirmar solo se revisa: nada se guarda.
+             * @default false
+             */
+            confirm: boolean;
+        };
+        ImportRow: {
+            /** @description Número de fila en el archivo. */
+            row: number;
+            action: components["schemas"]["ActionEnum"];
+            /** @description Nombre del registro, para reconocer la fila. */
+            title: string;
+            message: string;
+        };
+        ImportTotals: {
+            created: number;
+            updated: number;
+            failed: number;
         };
         /**
          * @description Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
@@ -1595,6 +2177,21 @@ export interface components {
             previous?: string | null;
             results: components["schemas"]["Branch"][];
         };
+        PaginatedBrandList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["Brand"][];
+        };
         PaginatedBusinessList: {
             /** @example 123 */
             count: number;
@@ -1624,6 +2221,36 @@ export interface components {
              */
             previous?: string | null;
             results: components["schemas"]["Category"][];
+        };
+        PaginatedCreditAccountList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["CreditAccount"][];
+        };
+        PaginatedCreditList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["Credit"][];
         };
         PaginatedCustomerList: {
             /** @example 123 */
@@ -1801,6 +2428,20 @@ export interface components {
          *     - `version` se envía al editar para detectar que otra persona cambió el
          *       registro antes.
          */
+        PatchedBrandRequest: {
+            /** Format: uuid */
+            id?: string;
+            version?: number;
+            name?: string;
+        };
+        /**
+         * @description Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
+         *
+         *     - `id` se puede enviar al crear (lo genera el dispositivo, incluso sin
+         *       conexión) y no se puede cambiar después.
+         *     - `version` se envía al editar para detectar que otra persona cambió el
+         *       registro antes.
+         */
         PatchedBusinessRequest: {
             /** Format: uuid */
             id?: string;
@@ -1838,8 +2479,20 @@ export interface components {
             phone?: string | null;
             email?: (string) | null;
             accepts_whatsapp?: boolean;
+            credit_enabled?: boolean;
             /** Format: decimal */
             credit_limit?: string;
+            /**
+             * Format: decimal
+             * @description Tasa fija sobre el total de sus créditos: 0, o de 2 % a 30 %.
+             */
+            credit_rate?: string;
+            is_vip?: boolean;
+            /**
+             * Format: decimal
+             * @description Descuento del cliente VIP: 0, o de 5 % a 50 %.
+             */
+            discount_rate?: string;
             notes?: string | null;
         };
         /**
@@ -1901,6 +2554,8 @@ export interface components {
             description?: string | null;
             /** Format: uuid */
             category?: string | null;
+            /** Format: uuid */
+            brand?: string | null;
             product_type_id?: number;
             unit_id?: number;
             tracks_inventory?: boolean;
@@ -2048,8 +2703,11 @@ export interface components {
             /** Format: uuid */
             category?: string | null;
             readonly category_name: string | null;
+            /** Format: uuid */
+            brand?: string | null;
+            readonly brand_name: string | null;
             product_type_id?: number;
-            unit_id: number;
+            unit_id?: number;
             tracks_inventory?: boolean;
             image_url?: string | null;
             tax_ids?: string[];
@@ -2071,19 +2729,36 @@ export interface components {
             description?: string | null;
             /** Format: uuid */
             category?: string | null;
+            /** Format: uuid */
+            brand?: string | null;
             product_type_id?: number;
-            unit_id: number;
+            unit_id?: number;
             tracks_inventory?: boolean;
             image_url?: string | null;
             tax_ids?: string[];
             variants?: components["schemas"]["ProductVariantRequest"][];
+        };
+        /** @description Lo que se propone al capturar un producto. Nada se aplica solo. */
+        ProductSuggestion: {
+            /**
+             * Format: uuid
+             * @description Categoría sugerida por el nombre.
+             */
+            category: string | null;
+            /**
+             * Format: uuid
+             * @description Marca que aparece en el nombre.
+             */
+            brand: string | null;
+            /** @description Palabras para armar el nombre de la presentación. */
+            presentations: string[];
         };
         /** @description Variante dentro de su producto. Con `id` se cambia; sin él, se crea. */
         ProductVariant: {
             /** Format: uuid */
             id?: string;
             name?: string | null;
-            sku: string;
+            sku?: string | null;
             /** Format: decimal */
             price: string;
             /** Format: decimal */
@@ -2094,7 +2769,7 @@ export interface components {
             /** Format: uuid */
             id?: string;
             name?: string | null;
-            sku: string;
+            sku?: string | null;
             /** Format: decimal */
             price: string;
             /** Format: decimal */
@@ -2208,6 +2883,34 @@ export interface components {
             reason: string;
         };
         /**
+         * @description Plazo de lo que se paga a crédito: pagos con su frecuencia, o una fecha límite.
+         *
+         *     La tasa es opcional: sin ella se aplica la del cliente.
+         */
+        SaleCreditTerms: {
+            term_type_id: number;
+            number_of_payments?: number | null;
+            frequency_id?: number | null;
+            /** Format: date */
+            deadline?: string | null;
+            /** Format: decimal */
+            rate?: string;
+        };
+        /**
+         * @description Plazo de lo que se paga a crédito: pagos con su frecuencia, o una fecha límite.
+         *
+         *     La tasa es opcional: sin ella se aplica la del cliente.
+         */
+        SaleCreditTermsRequest: {
+            term_type_id: number;
+            number_of_payments?: number | null;
+            frequency_id?: number | null;
+            /** Format: date */
+            deadline?: string | null;
+            /** Format: decimal */
+            rate?: string;
+        };
+        /**
          * @description Al vender solo se envían la variante, la cantidad y el descuento.
          *
          *     El precio, la descripción y los impuestos los pone el servidor con lo que
@@ -2289,6 +2992,14 @@ export interface components {
             notes?: string | null;
             lines: components["schemas"]["SaleLineRequest"][];
             payments: components["schemas"]["SalePaymentRequest"][];
+            credit_terms?: components["schemas"]["SaleCreditTermsRequest"];
+        };
+        ScheduledPayment: {
+            readonly number: number;
+            /** Format: date */
+            readonly due_date: string;
+            /** Format: decimal */
+            readonly amount: string;
         };
         SessionBusiness: {
             /** Format: uuid */
@@ -2325,6 +3036,8 @@ export interface components {
             device: components["schemas"]["SessionDevice"] | null;
             /** Format: uuid */
             session_id: string;
+            /** @description Todos los negocios a los que la persona puede entrar. */
+            businesses: components["schemas"]["NamedReference"][];
         };
         SessionUser: {
             /** Format: uuid */
@@ -2343,6 +3056,12 @@ export interface components {
             readonly url: string;
             readonly content_type: string;
             size: number;
+        };
+        /** @description A qué negocio pasa la sesión: uno al que ya pertenece o uno que registra. */
+        SwitchBusinessRequest: {
+            /** Format: uuid */
+            tenant_id?: string;
+            business?: components["schemas"]["BusinessRegistrationRequest"];
         };
         /**
          * @description Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
@@ -2608,6 +3327,29 @@ export interface operations {
             };
         };
     };
+    auth_switch_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["SwitchBusinessRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SessionGrant"];
+                };
+            };
+        };
+    };
     branches_list: {
         parameters: {
             query?: {
@@ -2776,6 +3518,178 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Branch"];
+                };
+            };
+        };
+    };
+    brands_list: {
+        parameters: {
+            query?: {
+                /** @description Qué campo usar para ordenar los resultados. */
+                ordering?: string;
+                /** @description Un número de página dentro del conjunto de resultados paginado. */
+                page?: number;
+                /** @description Número de resultados a devolver por página. */
+                page_size?: number;
+                /** @description Un término de búsqueda. */
+                search?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedBrandList"];
+                };
+            };
+        };
+    };
+    brands_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrandRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Brand"];
+                };
+            };
+        };
+    };
+    brands_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Un Cadena UUID que identifique este brand. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Brand"];
+                };
+            };
+        };
+    };
+    brands_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Un Cadena UUID que identifique este brand. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrandRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Brand"];
+                };
+            };
+        };
+    };
+    brands_destroy: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Un Cadena UUID que identifique este brand. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description No response body */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    brands_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Un Cadena UUID que identifique este brand. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedBrandRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Brand"];
+                };
+            };
+        };
+    };
+    brands_reactivate_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Un Cadena UUID que identifique este brand. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["BrandRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Brand"];
                 };
             };
         };
@@ -3097,10 +4011,213 @@ export interface operations {
             };
         };
     };
+    credit_accounts_list: {
+        parameters: {
+            query?: {
+                /** @description Qué campo usar para ordenar los resultados. */
+                ordering?: string;
+                /** @description Un número de página dentro del conjunto de resultados paginado. */
+                page?: number;
+                /** @description Número de resultados a devolver por página. */
+                page_size?: number;
+                /** @description Un término de búsqueda. */
+                search?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedCreditAccountList"];
+                };
+            };
+        };
+    };
+    credit_accounts_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Un Cadena UUID que identifique este customer. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreditAccount"];
+                };
+            };
+        };
+    };
+    credits_list: {
+        parameters: {
+            query?: {
+                customer_id?: string;
+                /** @description Qué campo usar para ordenar los resultados. */
+                ordering?: string;
+                /** @description Un número de página dentro del conjunto de resultados paginado. */
+                page?: number;
+                /** @description Número de resultados a devolver por página. */
+                page_size?: number;
+                sale_id?: string;
+                /** @description Un término de búsqueda. */
+                search?: string;
+                state_id?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedCreditList"];
+                };
+            };
+        };
+    };
+    credits_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreditRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Credit"];
+                };
+            };
+        };
+    };
+    credits_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Un Cadena UUID que identifique este credit. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Credit"];
+                };
+            };
+        };
+    };
+    credits_cancel_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Un Cadena UUID que identifique este credit. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreditCancelRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Credit"];
+                };
+            };
+        };
+    };
+    credits_pay_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Un Cadena UUID que identifique este credit. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CreditPaymentRequestRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreditPayment"];
+                };
+            };
+        };
+    };
+    credits_ticket_retrieve: {
+        parameters: {
+            query?: {
+                payment?: string;
+            };
+            header?: never;
+            path: {
+                /** @description Un Cadena UUID que identifique este credit. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CreditTicket"];
+                };
+            };
+        };
+    };
     customers_list: {
         parameters: {
             query?: {
                 accepts_whatsapp?: boolean;
+                credit_enabled?: boolean;
                 /** @description Qué campo usar para ordenar los resultados. */
                 ordering?: string;
                 /** @description Un número de página dentro del conjunto de resultados paginado. */
@@ -3266,6 +4383,29 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Customer"];
+                };
+            };
+        };
+    };
+    customers_import_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["ImportRequestRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportReport"];
                 };
             };
         };
@@ -3976,6 +5116,7 @@ export interface operations {
     products_list: {
         parameters: {
             query?: {
+                brand?: string;
                 category?: string;
                 /** @description Qué campo usar para ordenar los resultados. */
                 ordering?: string;
@@ -4144,6 +5285,51 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Product"];
+                };
+            };
+        };
+    };
+    products_import_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "multipart/form-data": components["schemas"]["ImportRequestRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ImportReport"];
+                };
+            };
+        };
+    };
+    products_suggest_retrieve: {
+        parameters: {
+            query: {
+                category?: string;
+                name: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ProductSuggestion"];
                 };
             };
         };
@@ -4464,6 +5650,27 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Sale"];
+                };
+            };
+        };
+    };
+    sales_customer_summary_retrieve: {
+        parameters: {
+            query: {
+                customer_id: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomerConsumption"];
                 };
             };
         };

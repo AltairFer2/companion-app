@@ -18,13 +18,16 @@ export type { ActionCardProps } from './data/ActionCard';
 
 export { Badge } from './data/Badge';
 export type { BadgeProps } from './data/Badge';
-export { DataTable } from './data/DataTable';
+export { DataTable, PaginationBar } from './data/DataTable';
 export type {
   DataTableColumn,
   DataTablePagination,
   DataTableProps,
   DataTableRowAction,
+  PaginationBarProps,
 } from './data/DataTable';
+export { Tile, TileGrid, tileColorFor, TILE_COLOR_COUNT } from './data/Tile';
+export type { TileGridProps, TileProps } from './data/Tile';
 
 export { Banner } from './feedback/Banner';
 export type { BannerProps } from './feedback/Banner';
@@ -38,6 +41,8 @@ export { ToastProvider, useToast } from './feedback/Toast';
 export type { ToastApi, ToastOptions } from './feedback/Toast';
 export type { NoticeTone } from './feedback/toneStyles';
 
+export { ChipGroup } from './forms/ChipGroup';
+export type { ChipGroupProps, ChipOption } from './forms/ChipGroup';
 export { Checkbox } from './forms/Checkbox';
 export type { CheckboxProps } from './forms/Checkbox';
 export type { FieldProps } from './forms/fieldProps';
@@ -45,10 +50,12 @@ export { FormField } from './forms/FormField';
 export type { FormFieldProps } from './forms/FormField';
 export { IconPicker, PROFILE_ICONS } from './forms/IconPicker';
 export type { IconPickerProps } from './forms/IconPicker';
+export { FileButton } from './forms/FileButton';
+export type { FileButtonProps } from './forms/FileButton.types';
 export { ImageField } from './forms/ImageField';
 export type { ImageFieldProps, ImageFieldShape } from './forms/ImageField.types';
 export { DEFAULT_IMAGE_ACCEPT, DEFAULT_MAX_IMAGE_BYTES } from './forms/imageFile';
-export type { PickedImage } from './forms/imageFile';
+export type { PickedFile, PickedImage } from './forms/imageFile';
 export { NumberField } from './forms/NumberField';
 export type { NumberFieldProps } from './forms/NumberField';
 export { SearchField } from './forms/SearchField';

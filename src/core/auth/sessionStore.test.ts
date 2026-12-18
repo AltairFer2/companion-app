@@ -272,6 +272,67 @@ describe('SessionStore', () => {
         summary: { user: { name: 'Ana Torres', theme_id: 2 } },
       });
     });
+
+    it('cambiar de negocio abre la sesión del otro sin pasar por Google', async () => {
+      const other = createGrant([], 2);
+      other.summary.business = { ...other.summary.business, id: 'business-2', name: 'Sol' };
+      const { api, identity, storage, store } = setup(
+        {
+          'POST /auth/refresh/': () => ({ body: createGrant() }),
+          'POST /auth/switch/': () => ({ body: other }),
+        },
+        'refresh-0',
+      );
+      await store.restore();
+
+      await store.switchBusiness('business-2');
+
+      const [request] = api.requestsTo('POST /auth/switch/');
+      expect(request?.body).toEqual({ tenant_id: 'business-2' });
+      expect(request?.headers.Authorization).toBe('Bearer access-1');
+      expect(identity.signIn).not.toHaveBeenCalled();
+      expect(store.getAccessToken()).toBe('access-2');
+      expect(storage.current()).toBe(other.refresh_token);
+      expect(store.getState()).toMatchObject({
+        status: 'signedIn',
+        summary: { business: { id: 'business-2' } },
+      });
+    });
+
+    it('agregar un negocio lo registra y entra a él', async () => {
+      const { api, store } = setup(
+        {
+          'POST /auth/refresh/': () => ({ body: createGrant() }),
+          'POST /auth/switch/': () => ({ body: createGrant([], 2) }),
+        },
+        'refresh-0',
+      );
+      await store.restore();
+      const business = { name: 'Ferretería', business_type_id: 2, time_zone_id: 1 };
+
+      await store.addBusiness(business);
+
+      expect(api.requestsTo('POST /auth/switch/')[0]?.body).toEqual({ business });
+      expect(store.getAccessToken()).toBe('access-2');
+    });
+
+    it('si no se pudo cambiar de negocio sigue en el actual', async () => {
+      const { store } = setup(
+        {
+          'POST /auth/refresh/': () => ({ body: createGrant() }),
+          'POST /auth/switch/': () => ({
+            status: 403,
+            body: { code: 'permission_denied', message: 'No tienes acceso a ese negocio.' },
+          }),
+        },
+        'refresh-0',
+      );
+      await store.restore();
+
+      await expect(store.switchBusiness('business-9')).rejects.toThrow(
+        'No tienes acceso a ese negocio.',
+      );
+    });
   });
 
   describe('en el navegador, con la sesión en una cookie', () => {

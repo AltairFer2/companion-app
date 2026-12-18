@@ -1,6 +1,7 @@
 import { THEME_NAMES, themeColor } from '../testing/tailwindTheme';
 import { colorVariables, hexToChannels } from './colorVariables';
 import palette from './palette.json';
+import tiles from './tiles.json';
 
 /** Contraste mínimo de WCAG 2.1 AA para texto normal. */
 const MIN_TEXT_CONTRAST = 4.5;
@@ -112,5 +113,11 @@ describe('colorVariables', () => {
     expect(variables['--color-surface-muted']).toBe(
       hexToChannels(themeColor('surface.muted', theme)),
     );
+  });
+});
+
+describe('colores de los mosaicos', () => {
+  it.each(Object.entries(tiles))('el texto blanco sobre el mosaico %s cumple AA', (_key, hex) => {
+    expect(contrastRatio('#FFFFFF', hex)).toBeGreaterThanOrEqual(MIN_TEXT_CONTRAST);
   });
 });
