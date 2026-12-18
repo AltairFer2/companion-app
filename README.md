@@ -1,5 +1,11 @@
 # companion-app
 
+## Sincronización al recibir cada prompt
+
+**Google Drive:** por instrucción del propietario del 13-dic-2026, no subir, actualizar ni sincronizar archivos en Drive sin su permiso explícito para la operación concreta. Esta condición incluye el README y prevalece sobre cualquier sincronización automática indicada anteriormente. La descarga de cambios desde Git no autoriza publicaciones en Drive.
+
+Por instrucción del propietario del 13-dic-2026, antes de atender cada nuevo prompt se debe comprobar la rama, el remoto y el estado de Git, y descargar los cambios del remoto configurado con `git fetch`. Si hay cambios remotos pendientes, integrarlos con `git pull --ff-only` únicamente cuando el árbol de trabajo esté limpio y la rama permita avance directo. Si hay cambios locales, divergencia, conflictos o falta de acceso, conservar el trabajo, informar del impedimento y no forzar la integración. Después, releer el README vigente. Esta regla no autoriza commits, push, stash automático, cambios de rama, despliegues ni reinicios de servicios.
+
 Aplicación de COMPANION Mitsu: sistema de inventarios y punto de venta multi-tenant que opera sin internet. Expo, React Native y RN Web en TypeScript estricto para Android y web en la raíz, y el escritorio de Windows con Tauri 2 y Rust en `desktop/`.
 
 Este README es el **tablero del repositorio**: fases, subfases y su estado. El objetivo es la **aplicación completa y funcional**, no un esqueleto. Se construye por fases: primero los cimientos y un módulo de referencia, después el punto de venta y todos los demás módulos.
@@ -37,6 +43,14 @@ En el navegador **la sesión viaja en una cookie `HttpOnly`** que pone la API: l
 - El gestor de paquetes es **npm**. Las versiones están fijadas y cada dependencia se justifica en [docs/dependencias.md](docs/dependencias.md).
 - Si falta `.env.dev` o alguna variable, la app falla al abrir con un mensaje que dice qué variable falta.
 - Con un emulador de Android, `localhost` es el propio emulador: para llegar a la API de la computadora se usa `http://10.0.2.2:8000` en `EXPO_PUBLIC_API_URL`.
+
+## Herramientas locales preparadas (2026-12-13)
+
+- Node 26.13.1 LTS y npm 11.20.0 existentes, comprobados; generador oficial `create-expo-app` 5.1.10 descargado y verificado en la caché de npm.
+- OpenJDK 17.0.21.1 portátil preparado para Android, sin sustituir el Java de Android Studio. SDK Android existente: Platform 37.0, Build Tools 36.0.0 y ADB 37.0.1.
+- Para cargar las herramientas en esta consola: `. .\scripts\activar_entorno.ps1`. No cambia las variables globales del usuario.
+- La base de desarrollo de la API usa temporalmente PostgreSQL 19.0 portátil en Windows, sin Docker, por decisión expresa del propietario. La app no recibe sus credenciales.
+- **La aplicación todavía no arranca:** sigue pendiente 1.3, no existen `package.json` ni proyecto Expo. No se creó una plantilla ni se adelantaron las pantallas. Rust y C++ para el escritorio Tauri siguen pendientes de su fase.
 
 ## Para cualquier IA que trabaje aquí: leer primero
 
@@ -321,7 +335,7 @@ companion-app/
 - [ ] **10.2 Atributos y variantes.** Captura de un producto con colores y tallas.
 - [ ] **10.3 Recetas y paquetes.**
 - [ ] **10.4 Listas de precios.** El punto de venta toma el precio que corresponde.
-- [ ] **10.5 Carga masiva** desde un archivo, con el resultado fila por fila.
+- [x] **10.5 Carga masiva** desde un archivo, con el resultado fila por fila. Hecho el 2026-12-18 para productos y clientes con la pantalla genérica `ResourceImportScreen` (`/[module]/[resource]/import`). **Sin comprobar** en un dispositivo Android ni con un archivo real de Aronium, Eleventa o SICAR.
 - [x] **10.6 Imagen del producto.** Se elige en el formulario, se sube a la API y se ve como miniatura en la lista (2026-12-14).
 - [ ] **10.7 Pruebas.**
 
@@ -468,9 +482,17 @@ Resueltas el 2026-12-13: solo Android por ahora; Firebase compartido con compane
 
 Una línea por sesión de trabajo: fecha, fase y qué cambió.
 
+- 2026-12-13 · Flujo de trabajo · Registrada la sincronización segura con el remoto al recibir cada prompt; `fetch` completado, sin commits remotos pendientes ni divergencia. Conservados los cambios locales de preparación del entorno; sin commit ni push.
+
+- 2026-12-13 · Preparación del entorno · Verificados Node/npm y el generador Expo; instalado OpenJDK 17 portátil y agregado activador local para Java y Android. La API dispone de PostgreSQL portátil sin Docker. No se creó el proyecto Expo, no se cerraron fases y no se publicó ningún cambio.
+
 - 2026-12-13 · Preparación · Se creó este tablero con 7 fases y sus subfases.
 - 2026-12-13 · Fase 1 · Decisiones del propietario: solo Android, Firebase compartido con companero-rol, sin licencia, commits con el formato `ADD:`, `MOD:`, `FIX:`, `UPD:`, `DOC:`, y la cuenta de WhatsApp se configura desde la app. Se inició el repositorio local con su primer commit.
 - 2026-12-13 · Fase 1 · El propietario decidió que la app se construye **completa y funcional**, no como esqueleto, y que los estilos van con Tailwind. El tablero pasó a 18 fases: se agregaron el punto de venta, la administración del negocio y las pantallas de todos los módulos. Se fijó el nombre de paquete de Android, `com.mitsu.companion`. Se publicó el repositorio en GitHub.
 - 2026-12-13 · Fases 1 y 2 · Proyecto Expo SDK 58 con Expo Router, TypeScript estricto y web; ESLint, Prettier, Jest, husky y CI (subfases 1.3 a 1.7; falta 1.8). Sistema de diseño: tema en Tailwind con NativeWind 4.2.7, componentes de `src/ui` con sus pruebas, `t()` de i18n, configuración por `EXPO_PUBLIC_*`, reglas de ESLint de arquitectura y la muestra de componentes como pantalla inicial (subfases 2.2 a 2.9). Lint, tipos y 232 pruebas en verde; la web exporta y abre sin errores. Pendiente: comprobar en un dispositivo Android (2.1). El paquete de Android queda en uno solo, `com.mitsu.companion`, sin sufijos por entorno.
 - 2026-12-13 · Fases 3 y 4 · Tipos generados del OpenAPI (`npm run api:types`), cliente de la API con renovación de sesión, sesión con Google (`core/auth`: intercambio, registro del negocio, elección de negocio, cierre), permisos (`useCan`, `<Can>`), menú y rutas protegidas. Pantallas genéricas en `src/resources` (lista, formulario con react-hook-form y zod, detalle) y los módulos `catalog`, `customers` y `sales` solo con configuración: productos con variantes e impuestos, lista de precios, categorías, impuestos, clientes y formas de pago. 304 pruebas en verde, lint y tipos limpios. **No se ha corrido contra la API real:** el login con el emulador de Firebase quedó sin probar y el de Android no está hecho; las capturas de pantalla se tomaron con respuestas simuladas de la API.
 - 2026-12-14 · Fases 2, 3, 4, 9 y 10 · Por decisión del propietario: la sesión del navegador pasa a una cookie `HttpOnly` (nada de tokens en `localStorage`); rediseño completo con tema oscuro de fábrica (negro y morado neón) y tema claro, animaciones y logotipo; perfil con foto o icono, portada y tema guardados en la cuenta; datos del negocio con logotipo; imagen en los productos y alta de categorías desde el formulario del producto. Dependencia nueva: `expo-image-picker` (selector de fotos de Android). Lint y tipos limpios, 530 pruebas en verde, y exportan web y Android. **Comprobado en un navegador real** contra el emulador de Firebase y la API de `dev` (entrada, registro, negocio, categoría, producto con imagen, perfil, cambio de tema, teléfono y salida). **Sin comprobar:** nada de esto se ha visto en un dispositivo Android.
+- 2026-12-18 · Clientes, crédito y catálogo · Por pedido del propietario: pantallas de créditos (otorgar con plazo, abonar, cancelar sin abonos y ver el ticket), en el cliente el crédito con su límite y su tasa, el VIP con su descuento y la tarjeta de consumo de contado y a crédito; alta y cambio de negocio desde el perfil; producto rápido (solo nombre y precio, sin impuestos ni SKU a mano). La capa genérica ganó campos condicionales, fechas, permisos por campo, acciones, documentos y resúmenes del detalle. Lint y tipos limpios, 560 pruebas en verde. Sin commit ni push.
+- 2026-12-18 · Catálogo y crédito · Por pedido del propietario: productos en mosaicos de color con filtro por categoría (sin foto se dibuja un icono según el producto sobre el color de su categoría); en el alta del producto se sugiere la categoría y la marca por el nombre, el precio se captura como costo, ganancia en % y precio de venta (cada uno recalcula al otro) y la presentación se arma combinando palabras sugeridas; campo Marca con alta rápida y menú de marcas. En Finanzas, «Clientes con crédito» con saldo y disponible, y en el cliente sus créditos con el botón «Dar crédito». La capa genérica ganó mosaicos, filtros de lista, sugerencias del formulario, campos calculados, listas relacionadas y enlaces del detalle. Lint y tipos limpios, 591 pruebas en verde. Sin commit ni push.
+- 2026-12-18 · Fase 10.5 · Por pedido del propietario: importar productos y clientes desde Excel o CSV (Aronium, Eleventa, SICAR u otra hoja). Botón «Importar» en la lista para quien puede crear; la pantalla genérica `ResourceImportScreen` muestra cómo se reconocieron las columnas (se pueden corregir y se vuelve a revisar), qué pasará con cada fila (nuevo, ya existía o con error, los errores primero) y guarda solo al confirmar. Nuevos en `src/ui`: `FileButton` (en web un `<input type="file">`; en Android el selector de documentos); `fileForm` sustituye a `imageForm` y acepta datos extra. Dependencia nueva: `expo-document-picker` 58.0.5. Lint y tipos limpios, 603 pruebas en verde. Sin commit ni push.
+- 2026-12-18 · Catálogo · Por pedido del propietario: el mosaico del producto muestra sus presentaciones bajo el nombre (`detail` en `Tile` y en `TileConfig`), y el detalle muestra el dinero con dos decimales y los demás números sin ceros de relleno (`formatDecimal`). Lint y tipos limpios, 605 pruebas en verde. Sin commit ni push.
