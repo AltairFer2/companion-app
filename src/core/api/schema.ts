@@ -1410,6 +1410,57 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/sync/jwks/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Llave pública con que PowerSync valida el token. */
+        get: operations["sync_jwks_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sync/token/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Token corto para conectarse a PowerSync. La app pide otro antes de que venza. */
+        post: operations["sync_token_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/sync/upload/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** @description Aplica los cambios hechos sin conexión, en orden, y dice qué pasó con cada uno. */
+        post: operations["sync_upload_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/taxes/": {
         parameters: {
             query?: never;
@@ -1547,13 +1598,6 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
-        /**
-         * @description * `created` - created
-         *     * `updated` - updated
-         *     * `failed` - failed
-         * @enum {string}
-         */
-        ActionEnum: "created" | "updated" | "failed";
         /**
          * @description Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
          *
@@ -2055,7 +2099,7 @@ export interface components {
         ImportRow: {
             /** @description Número de fila en el archivo. */
             row: number;
-            action: components["schemas"]["ActionEnum"];
+            action: components["schemas"]["ImportRowActionEnum"];
             /** @description Nombre del registro, para reconocer la fila. */
             title: string;
             message: string;
@@ -2064,6 +2108,13 @@ export interface components {
                 [key: string]: string;
             };
         };
+        /**
+         * @description * `created` - created
+         *     * `updated` - updated
+         *     * `failed` - failed
+         * @enum {string}
+         */
+        ImportRowActionEnum: "created" | "updated" | "failed";
         ImportTotals: {
             created: number;
             updated: number;
@@ -3088,6 +3139,12 @@ export interface components {
             icon: string | null;
             theme_id: number;
         };
+        /**
+         * @description * `accepted` - accepted
+         *     * `rejected` - rejected
+         * @enum {string}
+         */
+        StatusEnum: "accepted" | "rejected";
         /** @description Una imagen ya guardada. `url` es lo que se asigna al producto, al perfil o al negocio. */
         StoredFile: {
             /** Format: uuid */
@@ -3101,6 +3158,12 @@ export interface components {
             /** Format: uuid */
             tenant_id?: string;
             business?: components["schemas"]["BusinessRegistrationRequest"];
+        };
+        SyncToken: {
+            token: string;
+            /** Format: date-time */
+            expires_at: string;
+            endpoint: string;
         };
         /**
          * @description Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
@@ -3142,6 +3205,50 @@ export interface components {
             /** Format: decimal */
             rate: string;
             is_default?: boolean;
+        };
+        /**
+         * @description * `create` - create
+         *     * `update` - update
+         *     * `deactivate` - deactivate
+         * @enum {string}
+         */
+        UploadOperationActionEnum: "create" | "update" | "deactivate";
+        /**
+         * @description Un cambio hecho sin conexión. `payload` lleva los mismos campos que la API
+         *     recibe para ese recurso; al editar, también la `version` que la app conoce.
+         */
+        UploadOperationRequest: {
+            key: string;
+            table: string;
+            action: components["schemas"]["UploadOperationActionEnum"];
+            /** Format: uuid */
+            id: string;
+            payload?: {
+                [key: string]: unknown;
+            };
+        };
+        UploadRequestRequest: {
+            operations: components["schemas"]["UploadOperationRequest"][];
+        };
+        UploadResponse: {
+            results: components["schemas"]["UploadResult"][];
+        };
+        /**
+         * @description Qué pasó con un cambio. Si se rechazó, `error` trae el motivo con la forma
+         *     de error de la API y, si otra persona lo cambió antes, `current` dice cómo
+         *     quedó guardado.
+         */
+        UploadResult: {
+            key: string;
+            /** Format: uuid */
+            id: string;
+            status: components["schemas"]["StatusEnum"];
+            error?: {
+                [key: string]: unknown;
+            };
+            current?: {
+                [key: string]: unknown;
+            };
         };
         /** @description Variante con los datos de su producto, para buscar qué vender. */
         Variant: {
@@ -5710,6 +5817,69 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["CustomerConsumption"];
+                };
+            };
+        };
+    };
+    sync_jwks_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        [key: string]: unknown;
+                    };
+                };
+            };
+        };
+    };
+    sync_token_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SyncToken"];
+                };
+            };
+        };
+    };
+    sync_upload_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["UploadRequestRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["UploadResponse"];
                 };
             };
         };
