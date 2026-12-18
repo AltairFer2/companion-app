@@ -13,6 +13,7 @@ export type {
   CatalogRow,
   Catalogs,
   ExchangeRequest,
+  ImportField,
   ImportReport,
   ImportRow,
   NamedReference,

@@ -6,6 +6,7 @@ import { catalogOptions, useCatalogs } from '@/core/catalogs';
 import type { LocalFile } from '@/core/media';
 import { fileForm } from '@/core/media';
 
+import type { ImportOverrides } from './importCorrections';
 import { useDebounced } from './useDebounced';
 import type {
   FieldOption,
@@ -106,6 +107,8 @@ export interface ImportInput {
   mapping?: Record<string, string | null>;
   /** Sin confirmar, la API solo revisa el archivo y no guarda nada. */
   confirm: boolean;
+  /** Correcciones por número de fila: `{9: {price: '35'}}`. Una cadena vacía quita el dato. */
+  overrides?: ImportOverrides;
 }
 
 /** Revisa o importa un archivo (`POST {path}import/`); al guardar, refresca el recurso. */
@@ -113,10 +116,13 @@ export function useImportFile<Row extends ResourceRow>(config: ResourceConfig<Ro
   const api = useApi();
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ file, mapping, confirm }: ImportInput) => {
+    mutationFn: ({ file, mapping, confirm, overrides }: ImportInput) => {
       const extra: Record<string, string> = { confirm: String(confirm) };
       if (mapping) {
         extra.mapping = JSON.stringify(mapping);
+      }
+      if (overrides && Object.keys(overrides).length > 0) {
+        extra.overrides = JSON.stringify(overrides);
       }
       return api.upload<ImportReport>(`${config.path}import/`, fileForm(file, extra));
     },
@@ -245,6 +251,9 @@ export function useFieldOptions(source: OptionsSource): FieldOptions {
     enabled: source.kind === 'resource',
   });
 
+  if (source.kind === 'static') {
+    return { options: [...source.options], loading: false };
+  }
   if (source.kind === 'catalog') {
     const excluded = source.exclude ?? [];
     return {

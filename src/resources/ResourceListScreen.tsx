@@ -98,6 +98,7 @@ function Tiles<Row extends ResourceRow>({
             imageUrl={mediaUrl(tiles.image(row))}
             onPress={() => onOpen(row)}
             detail={tiles.detail?.(row)}
+            overline={tiles.overline?.(row)}
             subtitle={tiles.subtitle?.(row)}
             title={config.describe(row)}
           />

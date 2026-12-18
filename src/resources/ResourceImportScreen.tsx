@@ -5,7 +5,13 @@ import type { ImportReport, ImportRow } from '@/core/api';
 import { errorMessage } from '@/core/api';
 import { t } from '@/core/i18n';
 import type { LocalFile } from '@/core/media';
-import type { DataTableColumn, DataTablePagination, PickedFile, Tone } from '@/ui';
+import type {
+  DataTableColumn,
+  DataTablePagination,
+  DataTableRowAction,
+  PickedFile,
+  Tone,
+} from '@/ui';
 import {
   Badge,
   Banner,
@@ -23,6 +29,8 @@ import {
 } from '@/ui';
 
 import { PAGE_SIZE, useImportFile } from './data';
+import type { ImportOverrides, RowOverrides } from './importCorrections';
+import { ImportRowDialog } from './ImportRowDialog';
 import type { ResourceConfig, ResourceRow } from './types';
 
 /**
@@ -56,21 +64,46 @@ const ACTION_LABEL: Record<ImportRow['action'], string> = {
   failed: t('resource.importFailed'),
 };
 
-const ROW_COLUMNS: DataTableColumn<ImportRow>[] = [
+/** Una fila tal como se muestra: con correcciones que aún no revisa la API, su resultado ya no vale. */
+interface ShownRow extends ImportRow {
+  pending: boolean;
+}
+
+const ROW_COLUMNS: DataTableColumn<ShownRow>[] = [
   { key: 'row', title: t('resource.importRow'), width: ROW_NUMBER_WIDTH, align: 'right' },
   { key: 'title', title: t('resource.importName') },
   {
     key: 'action',
     title: t('resource.importResult'),
     width: RESULT_WIDTH,
-    render: (row) => <Badge label={ACTION_LABEL[row.action]} tone={ACTION_TONE[row.action]} />,
+    render: (row) =>
+      row.pending ? (
+        <Badge label={t('resource.importCorrected')} tone="primary" />
+      ) : (
+        <Badge label={ACTION_LABEL[row.action]} tone={ACTION_TONE[row.action]} />
+      ),
   },
-  { key: 'message', title: t('resource.importMessage') },
+  {
+    key: 'message',
+    title: t('resource.importMessage'),
+    render: (row) => (
+      <Text tone={row.pending ? 'muted' : undefined}>
+        {row.pending ? t('resource.importPendingRow') : row.message}
+      </Text>
+    ),
+  },
 ];
 
 /** Filas con error primero: son las que hay que revisar. */
-function sortedRows(rows: readonly ImportRow[]): ImportRow[] {
-  return [...rows].sort((a, b) => Number(b.action === 'failed') - Number(a.action === 'failed'));
+function shownRows(rows: readonly ImportRow[], pending: ReadonlySet<number>): ShownRow[] {
+  return [...rows]
+    .sort((a, b) => Number(b.action === 'failed') - Number(a.action === 'failed'))
+    .map((row) => ({ ...row, pending: pending.has(row.row) }));
+}
+
+/** Los datos de una fila con las correcciones que lleva. */
+function rowValues(row: ImportRow, overrides: ImportOverrides): RowOverrides {
+  return { ...row.values, ...overrides[String(row.row)] };
 }
 
 function toLocalFile(picked: PickedFile): LocalFile {
@@ -108,10 +141,12 @@ function ColumnMapping({ report, disabled, onChange }: ColumnMappingProps) {
 }
 
 interface ImportRowsProps {
-  rows: readonly ImportRow[];
+  rows: readonly ShownRow[];
+  /** Sin él, las filas no se pueden corregir. */
+  onCorrect?: (row: ImportRow) => void;
 }
 
-function ImportRows({ rows }: ImportRowsProps) {
+function ImportRows({ rows, onCorrect }: ImportRowsProps) {
   const [page, setPage] = useState(1);
   const pageCount = Math.max(1, Math.ceil(rows.length / PAGE_SIZE));
   const visible = rows.slice((page - 1) * PAGE_SIZE, page * PAGE_SIZE);
@@ -130,6 +165,18 @@ function ImportRows({ rows }: ImportRowsProps) {
     <DataTable
       accessibilityLabel={t('resource.importRows')}
       columns={ROW_COLUMNS}
+      getRowActions={(row): DataTableRowAction[] =>
+        onCorrect
+          ? [
+              {
+                key: 'correct',
+                label: t('resource.importCorrectRow', { row: row.row }),
+                icon: 'pencil-outline',
+                onPress: () => onCorrect(row),
+              },
+            ]
+          : []
+      }
       getRowKey={(row) => String(row.row)}
       pagination={pagination}
       rows={visible}
@@ -156,10 +203,27 @@ export function ResourceImportScreen<Row extends ResourceRow>({
   const [file, setFile] = useState<LocalFile | null>(null);
   const [report, setReport] = useState<ImportReport | null>(null);
   const [pickError, setPickError] = useState<string | null>(null);
+  const [overrides, setOverrides] = useState<ImportOverrides>({});
+  // Filas corregidas que la API todavía no revisa: su resultado en la tabla ya no vale.
+  const [pending, setPending] = useState<ReadonlySet<number>>(new Set());
+  const [correcting, setCorrecting] = useState<ImportRow | null>(null);
   const title = config.title.toLowerCase();
 
-  function send(target: LocalFile, mapping: Mapping | undefined, confirm: boolean) {
-    importFile.mutate({ file: target, mapping, confirm }, { onSuccess: setReport });
+  function send(
+    target: LocalFile,
+    mapping: Mapping | undefined,
+    confirm: boolean,
+    corrections: ImportOverrides = overrides,
+  ) {
+    importFile.mutate(
+      { file: target, mapping, confirm, overrides: corrections },
+      {
+        onSuccess: (next) => {
+          setReport(next);
+          setPending(new Set());
+        },
+      },
+    );
   }
 
   function choose(picked: PickedFile) {
@@ -167,12 +231,26 @@ export function ResourceImportScreen<Row extends ResourceRow>({
     setPickError(null);
     setFile(local);
     setReport(null);
-    send(local, undefined, false);
+    setOverrides({});
+    setPending(new Set());
+    send(local, undefined, false, {});
+  }
+
+  function applyCorrection(row: ImportRow, changes: RowOverrides) {
+    if (Object.keys(changes).length === 0) {
+      return;
+    }
+    const key = String(row.row);
+    setOverrides((current) => ({ ...current, [key]: { ...current[key], ...changes } }));
+    setPending((current) => new Set(current).add(row.row));
   }
 
   const totals = report?.totals;
   const toSave = totals ? totals.created + totals.updated : 0;
   const working = importFile.isPending;
+  const missing = report
+    ? report.available_fields.filter((field) => report.missing_fields.includes(field.key))
+    : [];
 
   return (
     <Screen subtitle={file?.name} title={t('resource.importTitle', { title: config.title })}>
@@ -212,27 +290,62 @@ export function ResourceImportScreen<Row extends ResourceRow>({
                   onChange={(mapping) => file && send(file, mapping, false)}
                   report={report}
                 />
-                <Banner
-                  message={t('resource.importSummary', totals)}
-                  tone={totals.failed > 0 ? 'warning' : 'info'}
-                />
+                {missing.length > 0 ? (
+                  <Banner
+                    message={t('resource.importMissing', {
+                      fields: missing.map((field) => `«${field.title}»`).join(', '),
+                    })}
+                    tone="warning"
+                  />
+                ) : (
+                  <Banner
+                    message={t('resource.importSummary', totals)}
+                    tone={totals.failed > 0 ? 'warning' : 'info'}
+                  />
+                )}
               </>
             )}
-            <ImportRows rows={sortedRows(report.rows)} />
-            {report.applied ? null : (
+            {!report.applied && pending.size > 0 ? (
+              <Banner message={t('resource.importPending', { count: pending.size })} tone="info" />
+            ) : null}
+            {missing.length > 0 ? null : (
+              <ImportRows
+                onCorrect={report.applied || working ? undefined : setCorrecting}
+                rows={shownRows(report.rows, pending)}
+              />
+            )}
+            {report.applied || missing.length > 0 ? null : (
               <Row>
-                <Button
-                  disabled={toSave === 0 || working}
-                  icon="content-save-outline"
-                  label={
-                    toSave === 0
-                      ? t('resource.importNothing')
-                      : t('resource.importConfirm', { count: toSave })
-                  }
-                  onPress={() => file && send(file, report.mapping, true)}
-                />
+                {pending.size > 0 ? (
+                  <Button
+                    disabled={working}
+                    icon="refresh"
+                    label={t('resource.importReview', { count: pending.size })}
+                    onPress={() => file && send(file, report.mapping, false)}
+                  />
+                ) : (
+                  <Button
+                    disabled={toSave === 0 || working}
+                    icon="content-save-outline"
+                    label={
+                      toSave === 0
+                        ? t('resource.importNothing')
+                        : t('resource.importConfirm', { count: toSave })
+                    }
+                    onPress={() => file && send(file, report.mapping, true)}
+                  />
+                )}
               </Row>
             )}
+            {correcting ? (
+              <ImportRowDialog
+                fields={report.available_fields}
+                onApply={(changes) => applyCorrection(correcting, changes)}
+                onClose={() => setCorrecting(null)}
+                row={correcting}
+                values={rowValues(correcting, overrides)}
+              />
+            ) : null}
           </>
         ) : null}
       </Stack>

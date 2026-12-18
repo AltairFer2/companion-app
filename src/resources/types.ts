@@ -20,7 +20,9 @@ export type OptionsSource =
    * Los registros activos de otro recurso del negocio, por su ruta: `/categories/`.
    * `query` filtra en la API: `{credit_enabled: 'true'}`.
    */
-  | { kind: 'resource'; path: string; query?: Readonly<Record<string, string>> };
+  | { kind: 'resource'; path: string; query?: Readonly<Record<string, string>> }
+  /** Opciones que ya se conocen, como las que entrega la API al revisar una importación. */
+  | { kind: 'static'; options: readonly FieldOption[] };
 
 /** El campo aparece solo cuando otro campo del formulario tiene cierto valor. */
 export interface VisibleWhen {
@@ -204,6 +206,8 @@ export interface FormSuggestConfig {
 /** Cómo se ve cada registro cuando la lista se muestra como mosaicos. */
 export interface TileConfig<Row> {
   subtitle?: (row: Row) => string;
+  /** Línea pequeña sobre el título, como la marca de un producto. */
+  overline?: (row: Row) => string | undefined;
   /** Línea pequeña bajo el título, como las presentaciones de un producto. */
   detail?: (row: Row) => string | undefined;
   image: (row: Row) => string | null | undefined;

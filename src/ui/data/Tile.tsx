@@ -40,6 +40,8 @@ export function tileColorFor(seed: string): number {
 
 export interface TileProps {
   title: string;
+  /** Línea pequeña sobre el título, como la marca de un producto. */
+  overline?: string;
   /** Línea inferior, como el precio. */
   subtitle?: string;
   /** Línea pequeña bajo el título, como las presentaciones de un producto. */
@@ -63,6 +65,7 @@ export interface TileProps {
  */
 export function Tile({
   title,
+  overline,
   subtitle,
   detail,
   imageUrl,
@@ -77,7 +80,7 @@ export function Tile({
   return (
     <Pressable
       accessibilityLabel={
-        accessibilityLabel ?? [title, detail, subtitle].filter(Boolean).join(', ')
+        accessibilityLabel ?? [title, overline, detail, subtitle].filter(Boolean).join(', ')
       }
       className={cx(
         'h-36 overflow-hidden rounded-xl border border-border expanded:h-40',
@@ -106,7 +109,17 @@ export function Tile({
         </View>
       )}
       <View className="flex-1 items-center justify-center px-3">
-        <Text align="center" numberOfLines={detail ? 2 : 3} tone="onMedia" weight="semibold">
+        {overline ? (
+          <Text align="center" numberOfLines={1} size="xs" tone="onMedia" weight="medium">
+            {overline}
+          </Text>
+        ) : null}
+        <Text
+          align="center"
+          numberOfLines={detail || overline ? 2 : 3}
+          tone="onMedia"
+          weight="semibold"
+        >
           {title}
         </Text>
         {detail ? (

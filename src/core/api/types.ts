@@ -16,6 +16,7 @@ export type StoredFile = Schemas['StoredFile'];
 /** Lo que hizo, o haría, una importación desde un archivo con cada una de sus filas. */
 export type ImportReport = Schemas['ImportReport'];
 export type ImportRow = Schemas['ImportRow'];
+export type ImportField = Schemas['ImportField'];
 
 /** Página de una lista, como la entrega cualquier recurso de la API. */
 export interface Page<Row> {

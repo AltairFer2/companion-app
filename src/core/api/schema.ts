@@ -2002,10 +2002,26 @@ export interface components {
             /** Format: binary */
             file: string;
         };
+        ImportChoice: {
+            value: string;
+            name: string;
+        };
         ImportField: {
             key: string;
             title: string;
             is_required: boolean;
+            /**
+             * @description Cómo se corrige en la tabla.
+             *
+             *     * `text` - text
+             *     * `decimal` - decimal
+             *     * `choice` - choice
+             */
+            input: components["schemas"]["InputEnum"];
+            /** @description Si se puede corregir en la tabla. */
+            editable: boolean;
+            /** @description Opciones de un campo `choice`. */
+            choices: components["schemas"]["ImportChoice"][];
         };
         ImportReport: {
             available_fields: components["schemas"]["ImportField"][];
@@ -2013,6 +2029,8 @@ export interface components {
             mapping: {
                 [key: string]: string | null;
             };
+            /** @description Campos obligatorios sin columna; hasta elegirla no se revisa ninguna fila. */
+            missing_fields: string[];
             rows: components["schemas"]["ImportRow"][];
             totals: components["schemas"]["ImportTotals"];
             /** @description Si se guardó o solo se revisó. */
@@ -2031,6 +2049,8 @@ export interface components {
              * @default false
              */
             confirm: boolean;
+            /** @description Correcciones por número de fila, como {"9": {"price": "35"}}. Una cadena vacía quita el dato de la fila. */
+            overrides?: unknown;
         };
         ImportRow: {
             /** @description Número de fila en el archivo. */
@@ -2039,12 +2059,23 @@ export interface components {
             /** @description Nombre del registro, para reconocer la fila. */
             title: string;
             message: string;
+            /** @description Lo que se tomó de la fila, ya corregido, por campo. */
+            values: {
+                [key: string]: string;
+            };
         };
         ImportTotals: {
             created: number;
             updated: number;
             failed: number;
         };
+        /**
+         * @description * `text` - text
+         *     * `decimal` - decimal
+         *     * `choice` - choice
+         * @enum {string}
+         */
+        InputEnum: "text" | "decimal" | "choice";
         /**
          * @description Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
          *
@@ -2557,6 +2588,8 @@ export interface components {
             /** Format: uuid */
             brand?: string | null;
             product_type_id?: number;
+            /** @description Un servicio, como una copia o un trámite: no lleva inventario. */
+            is_service?: boolean;
             unit_id?: number;
             tracks_inventory?: boolean;
             image_url?: string | null;
@@ -2707,6 +2740,8 @@ export interface components {
             brand?: string | null;
             readonly brand_name: string | null;
             product_type_id?: number;
+            /** @description Un servicio, como una copia o un trámite: no lleva inventario. */
+            is_service?: boolean;
             unit_id?: number;
             tracks_inventory?: boolean;
             image_url?: string | null;
@@ -2732,6 +2767,8 @@ export interface components {
             /** Format: uuid */
             brand?: string | null;
             product_type_id?: number;
+            /** @description Un servicio, como una copia o un trámite: no lleva inventario. */
+            is_service?: boolean;
             unit_id?: number;
             tracks_inventory?: boolean;
             image_url?: string | null;
@@ -2752,6 +2789,8 @@ export interface components {
             brand: string | null;
             /** @description Palabras para armar el nombre de la presentación. */
             presentations: string[];
+            /** @description Si el nombre suena a servicio, como «CURP» o «Copia»: no lleva inventario. */
+            is_service: boolean;
         };
         /** @description Variante dentro de su producto. Con `id` se cambia; sin él, se crea. */
         ProductVariant: {

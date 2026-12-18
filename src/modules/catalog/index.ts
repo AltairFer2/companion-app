@@ -226,6 +226,7 @@ const products = defineResource<Schemas['Product']>({
   // Como en la caja: un mosaico por producto, con su nombre y su precio.
   tiles: {
     subtitle: priceRange,
+    overline: (product) => product.brand_name ?? undefined,
     detail: presentationNames,
     image: (product) => product.image_url,
     icon: productIcon,
@@ -252,6 +253,7 @@ const products = defineResource<Schemas['Product']>({
     fields: (suggestion: Schemas['ProductSuggestion']) => ({
       category: suggestion.category,
       brand: suggestion.brand,
+      is_service: suggestion.is_service,
       'variants.name': suggestion.presentations,
     }),
   },
@@ -303,6 +305,12 @@ const products = defineResource<Schemas['Product']>({
         permission: 'catalogo.marca.crear',
         maxLength: BRAND_NAME_MAX,
       },
+    },
+    {
+      name: 'is_service',
+      label: t('catalog.products.isService'),
+      type: 'switch',
+      helpText: t('catalog.products.isServiceHelp'),
     },
     {
       name: 'variants',

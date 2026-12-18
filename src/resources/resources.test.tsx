@@ -62,6 +62,7 @@ const PEN = {
   ...NOTEBOOK,
   id: 'product-2',
   name: 'Pluma',
+  brand_name: 'Bic',
   variants: [
     { id: 'variant-2', name: 'Azul', sku: 'PLU-A', price: '8.50', cost: '4.0000' },
     { id: 'variant-3', name: 'Roja', sku: 'PLU-R', price: '9.00', cost: '4.0000' },
@@ -276,11 +277,33 @@ describe('ResourceFormScreen', () => {
       description: null,
       category: null,
       brand: null,
+      is_service: false,
       unit_id: 1,
       variants: [{ sku: null, name: null, price: '45.50' }],
     });
     await waitFor(() => expect(mockRouter.replace).toHaveBeenCalledWith('/catalog/products'));
     expect(await screen.findByText('Se guardó Libreta.')).toBeOnTheScreen();
+  });
+
+  it('un servicio se marca en el formulario y viaja así a la API', async () => {
+    const api = await renderForm({
+      'POST /products/': ({ body }) => ({
+        status: 201,
+        body: { ...(body as object), id: 'product-9', version: 1 },
+      }),
+    });
+    await screen.findByRole('heading', { name: 'Nuevo producto' });
+
+    await fireEvent.changeText(screen.getByLabelText('Nombre (obligatorio)'), 'Copia carta');
+    await fireEvent.changeText(screen.getByLabelText('Precio de venta (obligatorio)'), '2');
+    await fireEvent.press(screen.getByRole('switch', { name: 'Es un servicio' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Guardar' }));
+
+    await waitFor(() => expect(api.requestsTo('POST /products/')).toHaveLength(1));
+    expect(api.requestsTo('POST /products/')[0]?.body).toMatchObject({
+      name: 'Copia carta',
+      is_service: true,
+    });
   });
 
   it('al editar carga el registro y lo envía con su versión', async () => {
@@ -548,11 +571,12 @@ describe('productos en mosaicos', () => {
     await renderList(ALL_PERMISSIONS, {}, { asTiles: true });
 
     const notebook = await screen.findByRole('button', { name: 'Cuaderno, $116.00' });
-    // Las presentaciones se ven en el mosaico, bajo el nombre.
+    // La marca va sobre el nombre y las presentaciones, debajo.
     expect(
-      screen.getByRole('button', { name: 'Pluma, Azul · Roja, $8.50 a $9.00' }),
+      screen.getByRole('button', { name: 'Pluma, Bic, Azul · Roja, $8.50 a $9.00' }),
     ).toBeOnTheScreen();
     expect(screen.getByText('Azul · Roja')).toBeOnTheScreen();
+    expect(screen.getByText('Bic')).toBeOnTheScreen();
     await fireEvent.press(notebook);
 
     expect(mockRouter.push).toHaveBeenCalledWith('/catalog/products/product-1');
@@ -660,6 +684,34 @@ describe('captura de un producto', () => {
     // Tocar una palabra elegida la quita.
     await fireEvent.press(screen.getByRole('checkbox', { name: 'Profesional' }));
     expect(screen.getByDisplayValue('Raya')).toBeOnTheScreen();
+  });
+
+  it('si el nombre suena a servicio, ofrece marcarlo como servicio', async () => {
+    const api = await renderForm({
+      'GET /products/suggest/': ({ query }) => ({
+        body: {
+          category: null,
+          brand: null,
+          presentations: [],
+          is_service: query.name === 'CURP',
+        },
+      }),
+    });
+    await screen.findByRole('heading', { name: 'Nuevo producto' });
+
+    await fireEvent.changeText(screen.getByLabelText('Nombre (obligatorio)'), 'CURP');
+    await fireEvent.press(
+      await screen.findByRole('button', { name: 'Parece que sí: Es un servicio' }),
+    );
+
+    expect(screen.getByRole('switch', { name: 'Es un servicio' })).toBeChecked();
+    expect(screen.queryByRole('button', { name: 'Parece que sí: Es un servicio' })).toBeNull();
+    // Un producto como «Lápiz» no ofrece nada.
+    await fireEvent.changeText(screen.getByLabelText('Nombre (obligatorio)'), 'Lápiz');
+    await waitFor(() =>
+      expect(api.requestsTo('GET /products/suggest/').at(-1)?.query).toEqual({ name: 'Lápiz' }),
+    );
+    expect(screen.queryByRole('button', { name: /Parece que sí/ })).toBeNull();
   });
 
   it('con un nombre muy corto no pide sugerencias', async () => {

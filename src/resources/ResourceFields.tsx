@@ -289,6 +289,7 @@ function PlainInput({
   disabled,
   words,
 }: FieldProps<PlainFieldConfig> & { words: readonly string[] }) {
+  const suggested = useSuggestion(path);
   return (
     <Controller
       control={control}
@@ -302,7 +303,22 @@ function PlainInput({
         switch (field.type) {
           case 'switch':
             return (
-              <Switch {...common} onValueChange={input.onChange} value={input.value === true} />
+              <Stack gap="xs">
+                <Switch {...common} onValueChange={input.onChange} value={input.value === true} />
+                {/* Solo se ofrece encenderlo: apagar lo que alguien marcó no se sugiere. */}
+                {suggested === true && input.value !== true ? (
+                  <Row>
+                    <Button
+                      disabled={disabled}
+                      icon="lightbulb-on-outline"
+                      label={t('form.suggestSwitch', { label: field.label })}
+                      onPress={() => input.onChange(true)}
+                      size="sm"
+                      variant="secondary"
+                    />
+                  </Row>
+                ) : null}
+              </Stack>
             );
           case 'date':
             return (

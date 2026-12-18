@@ -66,6 +66,9 @@ export const es = {
   'catalog.products.addVariant': 'Agregar presentación',
   'catalog.products.brand': 'Marca',
   'catalog.products.brandHelp': 'Opcional. Si el nombre la menciona, te la sugerimos.',
+  'catalog.products.isService': 'Es un servicio',
+  'catalog.products.isServiceHelp':
+    'Como copias, impresiones o trámites: no lleva inventario. Puede tener varias presentaciones, como «Carta» y «Oficio».',
   'catalog.products.categoryHelp': 'Al escribir el nombre te sugerimos la categoría.',
   'catalog.products.category': 'Categoría',
   'catalog.products.image': 'Imagen del producto',
@@ -230,6 +233,7 @@ export const es = {
   'finance.credits.total': 'Total a pagar',
   'finance.title': 'Finanzas',
 
+  'form.suggestSwitch': 'Parece que sí: {label}',
   'form.useSuggestion': 'Usar la sugerida: {label}',
   'form.suggestedWords': 'Sugerencias para «{label}» (toca para agregar o quitar)',
   'form.datePlaceholder': 'dd/mm/aaaa',
@@ -343,16 +347,28 @@ export const es = {
   'resource.importColumnsHelp':
     'Las reconocimos por su título. Si alguna no corresponde, elige la correcta y se vuelve a revisar.',
   'resource.importConfirm': 'Guardar {count} registros',
+  'resource.importCorrectApply': 'Aplicar',
+  'resource.importCorrectHelp':
+    'Lo que cambies aquí reemplaza lo que trae el archivo en esta fila. El archivo no se modifica.',
+  'resource.importCorrectRow': 'Corregir la fila {row}',
+  'resource.importCorrectTitle': 'Fila {row}: {title}',
+  'resource.importCorrected': 'Corregida',
   'resource.importCreated': 'Nuevo',
   'resource.importDone': 'Ver {title}',
   'resource.importFailed': 'Con error',
   'resource.importIntro':
     'Trae tus {title} desde Aronium, Eleventa, SICAR o una hoja de Excel. En ese sistema expórtalos como Excel (.xlsx) o CSV y elige aquí el archivo. Antes de guardar verás qué pasará con cada fila; si ya existen, se actualizan sin duplicarse.',
   'resource.importMessage': 'Detalle',
+  'resource.importMissing':
+    'No encontramos la columna de {fields}. Elígela arriba y se revisará el archivo.',
   'resource.importName': 'Nombre',
   'resource.importNothing': 'No hay filas válidas para guardar',
+  'resource.importPending':
+    'Corregiste {count} filas. Revísalas para ver cómo quedan; después podrás guardar.',
+  'resource.importPendingRow': 'Falta revisar la corrección.',
   'resource.importReading': 'Revisando el archivo…',
   'resource.importRequired': '{title} (obligatorio)',
+  'resource.importReview': 'Revisar {count} correcciones',
   'resource.importResult': 'Resultado',
   'resource.importRow': 'Fila',
   'resource.importRows': 'Filas del archivo',

@@ -43,6 +43,25 @@ describe('Tile', () => {
     ).toBeOnTheScreen();
   });
 
+  it('muestra la marca sobre el título y la anuncia después del nombre', async () => {
+    await render(
+      <Tile
+        colorSeed="Escritura"
+        detail="Negro · Azul"
+        icon="pen"
+        onPress={jest.fn()}
+        overline="Bic"
+        subtitle="$8.00"
+        title="Bolígrafo"
+      />,
+    );
+
+    expect(screen.getByText('Bic')).toBeOnTheScreen();
+    expect(
+      screen.getByRole('button', { name: 'Bolígrafo, Bic, Negro · Azul, $8.00' }),
+    ).toBeOnTheScreen();
+  });
+
   it('con foto la muestra; sin foto no pide ninguna', async () => {
     const { rerender } = await render(
       <Tile colorSeed="x" icon="notebook" imageUrl={IMAGE_URL} onPress={jest.fn()} title="A" />,
