@@ -1,4 +1,5 @@
 import type { Catalogs } from '@/core/api';
+import type { LocalTable } from '@/core/sync';
 import type { IconName, ImageFieldShape, Tone } from '@/ui';
 
 /** Valor que puede guardar un campo de selección. */
@@ -324,6 +325,11 @@ export interface ResourceConfig<Row extends ResourceRow = ResourceRow> {
   actions?: ResourceActionConfig<Row>[];
   /** Textos que la API arma del registro y el detalle deja ver. */
   documents?: ResourceDocumentConfig[];
+  /**
+   * El recurso vive en el dispositivo: se lee de la base local y sus cambios
+   * se suben cuando hay conexión. Sin él, la pantalla habla directo con la API.
+   */
+  local?: LocalTable;
 }
 
 /** Declara una sección del detalle con el tipo de sus renglones. */

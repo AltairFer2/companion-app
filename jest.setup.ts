@@ -20,3 +20,11 @@ jest.mock('expo-secure-store', () => {
     }),
   };
 });
+
+// SQLite nativo (op-sqlite) no existe en las pruebas. Una prueba que necesite
+// la base local le pasa la suya a <SyncProvider open={...}>.
+jest.mock('./src/core/sync/database', () => ({
+  openDatabase: () => {
+    throw new Error('La base local no existe en las pruebas: pasa `open` a SyncProvider.');
+  },
+}));

@@ -1,6 +1,7 @@
 import type { Schemas } from '@/core/api';
 import { formatMoney } from '@/core/format';
 import { t } from '@/core/i18n';
+import type { LocalTable } from '@/core/sync';
 import type { ModuleConfig } from '@/resources';
 import type { IconName } from '@/ui';
 import { defineResource } from '@/resources';
@@ -17,10 +18,86 @@ const MAX_MARGIN = 1000;
 const COST_DECIMALS = 4;
 /** «Pieza», del catálogo de unidades: la de casi todo lo que se vende. */
 const UNIT_PIECE = 1;
+/** Tipos de producto del catálogo `cat_tipo_producto`. */
+const PRODUCT_TYPE_SIMPLE = 1;
+const PRODUCT_TYPE_SERVICE = 3;
+
+// --- En el dispositivo --------------------------------------------------------------
+// Qué columna de la base local guarda cada campo de la API. Con esto las listas
+// se leen sin conexión y los cambios se suben cuando vuelve.
+
+const NAME_COLUMN = { column: 'nombre', type: 'text' } as const;
+
+const LOCAL_CATEGORIES: LocalTable = {
+  table: 'ope_categoria',
+  fields: {
+    name: NAME_COLUMN,
+    parent: { column: 'id_categoria_padre_fk', type: 'text' },
+    sort_order: { column: 'orden', type: 'integer' },
+  },
+  search: ['name'],
+};
+
+const LOCAL_BRANDS: LocalTable = {
+  table: 'ope_marca',
+  fields: { name: NAME_COLUMN },
+  search: ['name'],
+};
+
+/**
+ * Pieza propia del producto: la API recibe «es un servicio» y lo guarda como
+ * tipo de producto. Sin conexión se hace la misma conversión.
+ */
+function productTypeFor(
+  body: Readonly<Record<string, unknown>>,
+  current: Readonly<Record<string, unknown>> | undefined,
+): Record<string, unknown> {
+  if (!('is_service' in body)) {
+    return { ...body };
+  }
+  const previous = Number(current?.product_type_id ?? PRODUCT_TYPE_SIMPLE);
+  const kept = previous === PRODUCT_TYPE_SERVICE ? PRODUCT_TYPE_SIMPLE : previous;
+  return { ...body, product_type_id: body.is_service ? PRODUCT_TYPE_SERVICE : kept };
+}
+
+const LOCAL_PRODUCTS: LocalTable = {
+  table: 'ope_producto',
+  fields: {
+    name: NAME_COLUMN,
+    description: { column: 'descripcion', type: 'text' },
+    category: { column: 'id_categoria_fk', type: 'text' },
+    brand: { column: 'id_marca_fk', type: 'text' },
+    product_type_id: { column: 'id_tipo_producto_fk', type: 'integer' },
+    unit_id: { column: 'id_unidad_medida_fk', type: 'integer' },
+    tracks_inventory: { column: 'controla_inventario', type: 'boolean' },
+    image_url: { column: 'url_imagen', type: 'text' },
+  },
+  search: ['name'],
+  children: {
+    variants: {
+      kind: 'rows',
+      table: 'ope_variante',
+      parentColumn: 'id_producto_fk',
+      fields: {
+        name: NAME_COLUMN,
+        sku: { column: 'sku', type: 'text' },
+        price: { column: 'precio', type: 'text' },
+        cost: { column: 'costo', type: 'text' },
+      },
+    },
+  },
+  lookups: {
+    category_name: { table: 'ope_categoria', key: 'id_categoria_fk', column: 'nombre' },
+    brand_name: { table: 'ope_marca', key: 'id_marca_fk', column: 'nombre' },
+  },
+  derived: { is_service: (row) => row.product_type_id === PRODUCT_TYPE_SERVICE },
+  prepare: productTypeFor,
+};
 
 const categories = defineResource<Schemas['Category']>({
   key: 'categories',
   path: '/categories/',
+  local: LOCAL_CATEGORIES,
   icon: 'shape-outline',
   title: t('catalog.categories.title'),
   singular: t('catalog.categories.singular'),
@@ -185,6 +262,7 @@ const SUGGEST_FROM_LENGTH = 3;
 const brands = defineResource<Schemas['Brand']>({
   key: 'brands',
   path: '/brands/',
+  local: LOCAL_BRANDS,
   icon: 'tag-heart-outline',
   title: t('catalog.brands.title'),
   singular: t('catalog.brands.singular'),
@@ -211,6 +289,7 @@ const brands = defineResource<Schemas['Brand']>({
 const products = defineResource<Schemas['Product']>({
   key: 'products',
   path: '/products/',
+  local: LOCAL_PRODUCTS,
   importable: true,
   icon: 'package-variant-closed',
   title: t('catalog.products.title'),

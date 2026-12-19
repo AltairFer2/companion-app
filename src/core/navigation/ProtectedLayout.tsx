@@ -1,17 +1,29 @@
+import { useQueryClient } from '@tanstack/react-query';
 import { Redirect, Slot, usePathname, useRouter } from 'expo-router';
-import { useMemo } from 'react';
+import { useCallback, useMemo } from 'react';
 
 import { useSession, useSessionStore } from '@/core/auth';
+import { getConfig } from '@/core/config';
 import { t } from '@/core/i18n';
 import { useMediaUrl } from '@/core/media';
 import { usePermissions } from '@/core/permissions';
 import { modules } from '@/modules';
 import { profileIcon } from '@/core/settings';
+import type { LocalResources } from '@/core/sync';
+import { SyncProvider } from '@/core/sync';
+import { resourceKeys } from '@/resources';
 import { AppShell, Button, LoadingState, Screen, ThemeToggle } from '@/ui';
 
 import { activeEntryKey, buildMenu, PROFILE_PATH } from './menu';
 
 export const ACCESS_PATH = '/login';
+
+/** Los recursos que viven en el dispositivo, con su ruta en la API. */
+export const LOCAL_RESOURCES: LocalResources = modules.flatMap((module) =>
+  module.resources.flatMap((resource) =>
+    resource.local ? [[resource.path, resource.local] as const] : [],
+  ),
+);
 
 /**
  * Marco de las pantallas con sesión: menú según permisos, negocio y persona.
@@ -25,6 +37,11 @@ export function ProtectedLayout() {
   const can = usePermissions();
   const mediaUrl = useMediaUrl();
   const entries = useMemo(() => buildMenu(modules, can), [can]);
+  const queryClient = useQueryClient();
+  const refreshLocal = useCallback(
+    () => void queryClient.invalidateQueries({ queryKey: resourceKeys.root }),
+    [queryClient],
+  );
 
   if (session.status === 'restoring') {
     return (
@@ -63,7 +80,13 @@ export function ProtectedLayout() {
         avatarIcon: profileIcon(user.icon),
       }}
     >
-      <Slot />
+      <SyncProvider
+        dbName={`companion_${getConfig().env}`}
+        onLocalChange={refreshLocal}
+        resources={LOCAL_RESOURCES}
+      >
+        <Slot />
+      </SyncProvider>
     </AppShell>
   );
 }

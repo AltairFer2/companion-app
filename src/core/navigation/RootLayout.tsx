@@ -3,10 +3,10 @@ import '../../../global.css';
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query';
 import { Slot } from 'expo-router';
 import type { ReactNode } from 'react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo } from 'react';
 
 import { ApiError } from '@/core/api';
-import type { SessionStore } from '@/core/auth';
+import type { SessionState, SessionStore } from '@/core/auth';
 import { SessionProvider, useSession } from '@/core/auth';
 import { ProfileThemeProvider, SaveThemeToProfile } from '@/core/settings';
 import { ToastProvider } from '@/ui';
@@ -29,22 +29,37 @@ export function createQueryClient(): QueryClient {
   });
 }
 
-/** Al cerrar sesión o cambiar de negocio no debe quedar en memoria ningún dato del anterior. */
-function ClearCacheOnSignOut({ queryClient }: { queryClient: QueryClient }) {
-  const { status } = useSession();
-  useEffect(() => {
-    if (status === 'signedOut') {
-      queryClient.clear();
-    }
-  }, [status, queryClient]);
-  return null;
+/** De quién es lo que guarda el caché: una persona en un negocio. Sin sesión, de nadie. */
+function cacheOwner(session: SessionState): string {
+  return session.status === 'signedIn'
+    ? `${session.summary.business.id}_${session.summary.user.id}`
+    : '';
+}
+
+/**
+ * Un caché por persona y negocio. Al cambiar de negocio o de cuenta, o al cerrar
+ * sesión, la app empieza con un caché vacío: ni lo que pidió el anterior ni lo
+ * que todavía venía en camino llega a la pantalla del nuevo. El anterior se
+ * descarta.
+ */
+function SessionQueryClient({
+  children,
+  createClient,
+}: {
+  children: ReactNode;
+  createClient: () => QueryClient;
+}) {
+  const owner = cacheOwner(useSession());
+  const cache = useMemo(() => ({ owner, client: createClient() }), [createClient, owner]);
+  useEffect(() => () => cache.client.clear(), [cache]);
+  return <QueryClientProvider client={cache.client}>{children}</QueryClientProvider>;
 }
 
 export interface AppProvidersProps {
   children: ReactNode;
-  /** Las pruebas pasan su propia sesión y su propio caché. */
+  /** Las pruebas pasan su propia sesión y cómo crear su caché. */
   store?: SessionStore;
-  queryClient?: QueryClient;
+  createClient?: () => QueryClient;
 }
 
 /**
@@ -52,20 +67,22 @@ export interface AppProvidersProps {
  * avisos. El tema va por fuera de todo lo que dibuja algo (también colorea la
  * barra de estado) y por dentro de la sesión, porque se guarda en el perfil.
  */
-export function AppProviders({ children, store, queryClient }: AppProvidersProps) {
-  const [ownQueryClient] = useState(() => queryClient ?? createQueryClient());
+export function AppProviders({
+  children,
+  store,
+  createClient = createQueryClient,
+}: AppProvidersProps) {
   return (
-    <QueryClientProvider client={ownQueryClient}>
-      <SessionProvider store={store}>
-        <ClearCacheOnSignOut queryClient={ownQueryClient} />
+    <SessionProvider store={store}>
+      <SessionQueryClient createClient={createClient}>
         <ProfileThemeProvider>
           <ToastProvider>
             <SaveThemeToProfile />
             {children}
           </ToastProvider>
         </ProfileThemeProvider>
-      </SessionProvider>
-    </QueryClientProvider>
+      </SessionQueryClient>
+    </SessionProvider>
   );
 }
 

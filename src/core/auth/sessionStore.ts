@@ -276,12 +276,16 @@ export class SessionStore implements TokenSource {
   }
 
   private async open(grant: SessionGrant): Promise<void> {
-    this.accessToken = grant.access_token;
     if (!this.usesCookie) {
-      this.refreshToken = grant.refresh_token;
       await this.storage.write(grant.refresh_token);
     }
     await this.storage.setSignOutPending(false);
+    // El token y el resumen cambian en el mismo instante: nada sale con el token
+    // de un negocio mientras la app todavía cree estar en otro.
+    this.accessToken = grant.access_token;
+    if (!this.usesCookie) {
+      this.refreshToken = grant.refresh_token;
+    }
     this.setState({ status: 'signedIn', summary: grant.summary });
   }
 

@@ -13,6 +13,8 @@ node_modules/
 .expo/
 dist/
 web-build/
+# Workers de PowerSync: los copia `npm run sync:assets` desde node_modules
+public/@powersync/
 coverage/
 *.tsbuildinfo
 

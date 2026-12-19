@@ -23,6 +23,12 @@ export interface RequestOptions {
    * del token de renovación. Ninguna otra petición envía ni acepta cookies.
    */
   sessionCookie?: boolean;
+  /**
+   * Si el token venció, la sesión se renueva y la petición se repite solo si esto
+   * sigue siendo cierto. Lo usa lo que pertenece a un negocio (la cola sin
+   * conexión): si la sesión cambió de negocio, no se repite con el token nuevo.
+   */
+  retryIf?: () => boolean;
 }
 
 /** De dónde saca el cliente el token de Mitsu y cómo lo renueva. Lo implementa la sesión. */
@@ -123,7 +129,7 @@ export function createApiClient({
   ): Promise<Result> {
     let response = await send(method, path, options);
     const canRenew = (options.authenticated ?? true) && response.status === HTTP_UNAUTHORIZED;
-    if (canRenew && (await tokens.refresh())) {
+    if (canRenew && (await tokens.refresh()) && (options.retryIf?.() ?? true)) {
       response = await send(method, path, options);
     }
     const body = await readBody(response);

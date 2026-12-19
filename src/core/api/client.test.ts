@@ -84,6 +84,32 @@ describe('createApiClient', () => {
     expect(api.requests).toHaveLength(2);
   });
 
+  it('tras renovar no repite la petición si `retryIf` dejó de cumplirse', async () => {
+    let token = 'negocio-1';
+    const api = createFakeApi({
+      'POST /sync/upload/': () => ({
+        status: 401,
+        body: { code: 'not_authenticated', message: 'Sesión cerrada.' },
+      }),
+    });
+    const tokens = tokenSource({
+      getAccessToken: jest.fn(() => token),
+      refresh: jest.fn(async () => {
+        token = 'negocio-2';
+        return true;
+      }),
+    });
+    const client = createApiClient({ baseUrl: TEST_API_URL, tokens, fetch: api.fetch });
+
+    await expect(
+      client.post('/sync/upload/', {}, { retryIf: () => token === 'negocio-1' }),
+    ).rejects.toMatchObject({ status: 401 });
+
+    expect(api.requests.map((request) => request.headers.Authorization)).toEqual([
+      'Bearer negocio-1',
+    ]);
+  });
+
   it('si la sesión no se puede renovar entrega el error de la API sin repetir', async () => {
     const api = createFakeApi({
       'GET /products/': () => ({

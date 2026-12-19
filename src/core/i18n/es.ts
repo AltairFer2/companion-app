@@ -11,6 +11,14 @@ export const es = {
     'No se pudo conectar con el servidor. Revisa tu conexión e inténtalo de nuevo.',
   'api.unknown': 'Ocurrió un error inesperado. Inténtalo de nuevo.',
 
+  'sync.offlineTitle': 'Sin conexión',
+  'sync.offlineMessage':
+    'No tienes conexión. Puedes seguir trabajando: tus cambios se guardan en este dispositivo y se sincronizarán al reconectar.',
+  'sync.offlineConfirm': 'Seguir trabajando',
+  'sync.conflict':
+    'Un cambio que hiciste sin conexión se descartó: otra persona cambió ese registro antes. Quedó guardada su versión.',
+  'sync.rejected': 'Un cambio que hiciste sin conexión no se guardó: {message}',
+
   'app.name': 'Companion Mitsu',
 
   'auth.androidUnavailable':

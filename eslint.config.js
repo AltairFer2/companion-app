@@ -25,6 +25,8 @@ module.exports = defineConfig([
     'desktop/src-tauri/target/*',
     // Generado desde el OpenAPI de companion-api: no se edita ni se revisa a mano.
     'src/core/api/schema.ts',
+    // Workers de PowerSync que copia `npm run sync:assets`: no son código del proyecto.
+    'public/@powersync/*',
   ]),
   expoConfig,
   {

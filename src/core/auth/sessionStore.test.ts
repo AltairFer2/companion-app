@@ -299,6 +299,41 @@ describe('SessionStore', () => {
       });
     });
 
+    it('al cambiar de negocio, el token y el resumen cambian en el mismo instante', async () => {
+      const other = createGrant([], 2);
+      other.summary.business = { ...other.summary.business, id: 'business-2', name: 'Sol' };
+      const { storage, store } = setup(
+        {
+          'POST /auth/refresh/': () => ({ body: createGrant() }),
+          'POST /auth/switch/': () => ({ body: other }),
+        },
+        'refresh-0',
+      );
+      await store.restore();
+      // Lo que se vería mientras la sesión todavía se guarda en el dispositivo.
+      const seen: string[] = [];
+      const snapshot = () => {
+        const state = store.getState();
+        const business = state.status === 'signedIn' ? state.summary.business.id : '-';
+        seen.push(`${store.getAccessToken()}|${business}`);
+      };
+      const write = storage.write;
+      const setPending = storage.setSignOutPending;
+      storage.write = async (token) => {
+        snapshot();
+        await write(token);
+      };
+      storage.setSignOutPending = async (pending) => {
+        snapshot();
+        await setPending(pending);
+      };
+
+      await store.switchBusiness('business-2');
+      snapshot();
+
+      expect(seen).toEqual(['access-1|business-1', 'access-1|business-1', 'access-2|business-2']);
+    });
+
     it('agregar un negocio lo registra y entra a él', async () => {
       const { api, store } = setup(
         {

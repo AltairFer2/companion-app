@@ -1,0 +1,321 @@
+import type { CommonPowerSyncDatabase, DBGetUtils, LockContext } from '@powersync/common';
+
+import type { Page } from '@/core/api';
+
+import type { LocalRow } from './rows';
+import {
+  fromLocalRow,
+  STATUS_ACTIVE,
+  STATUS_COLUMN,
+  STATUS_INACTIVE,
+  toApiPayload,
+  toLocalColumns,
+} from './rows';
+import type { LocalChild, LocalTable } from './types';
+
+/**
+ * Lecturas y escrituras de un recurso en la base local, con la misma forma que
+ * la API. Escribir aquí no habla con nadie: PowerSync guarda el cambio en su
+ * cola y lo sube cuando hay conexión.
+ *
+ * Los nombres de tabla y columna salen de la configuración de cada recurso,
+ * nunca de lo que captura la persona; los valores siempre van como parámetros.
+ */
+
+/** Columna que PowerSync guarda con cada cambio: aquí, la versión que la app conocía. */
+export const METADATA_COLUMN = '_metadata';
+
+export interface PageQuery {
+  page: number;
+  pageSize: number;
+  search?: string;
+  filters?: Readonly<Record<string, string>>;
+}
+
+type Row = Record<string, unknown>;
+
+function quoted(identifier: string): string {
+  return `"${identifier}"`;
+}
+
+function placeholders(count: number): string {
+  return Array.from({ length: count }, () => '?').join(', ');
+}
+
+function whereOf(local: LocalTable, query: PageQuery): { sql: string; params: unknown[] } {
+  const conditions = [`${quoted(STATUS_COLUMN)} = ?`];
+  const params: unknown[] = [STATUS_ACTIVE];
+  const search = query.search?.trim();
+  if (search && local.search?.length) {
+    const columns = local.search.map((field) => local.fields[field]?.column).filter(Boolean);
+    conditions.push(
+      `(${columns.map((column) => `${quoted(String(column))} LIKE ?`).join(' OR ')})`,
+    );
+    params.push(...columns.map(() => `%${search}%`));
+  }
+  for (const [field, value] of Object.entries(query.filters ?? {})) {
+    const column = local.fields[field];
+    // Un filtro sin columna local no se puede aplicar aquí; la API tampoco lo pide sin valor.
+    if (column && value !== '') {
+      conditions.push(`${quoted(column.column)} = ?`);
+      params.push(value);
+    }
+  }
+  return { sql: conditions.join(' AND '), params };
+}
+
+async function childrenOf(
+  db: DBGetUtils,
+  child: LocalChild,
+  parentIds: readonly unknown[],
+): Promise<Map<unknown, unknown[]>> {
+  const byParent = new Map<unknown, unknown[]>();
+  if (parentIds.length === 0) {
+    return byParent;
+  }
+  const rows = await db.getAll<LocalRow>(
+    `SELECT * FROM ${quoted(child.table)} WHERE ${quoted(child.parentColumn)} IN (${placeholders(
+      parentIds.length,
+    )}) AND ${quoted(STATUS_COLUMN)} = ? ORDER BY id`,
+    [...parentIds, STATUS_ACTIVE],
+  );
+  for (const row of rows) {
+    const item = child.kind === 'rows' ? fromLocalRow(child.fields, row) : row[child.valueColumn];
+    const siblings = byParent.get(row[child.parentColumn]) ?? [];
+    siblings.push(item);
+    byParent.set(row[child.parentColumn], siblings);
+  }
+  return byParent;
+}
+
+async function lookupValues(
+  db: DBGetUtils,
+  table: string,
+  column: string,
+  ids: readonly unknown[],
+): Promise<Map<unknown, unknown>> {
+  const present = [...new Set(ids.filter((id) => id !== null && id !== undefined))];
+  if (present.length === 0) {
+    return new Map();
+  }
+  const rows = await db.getAll<LocalRow>(
+    `SELECT id, ${quoted(column)} AS value FROM ${quoted(table)} WHERE id IN (${placeholders(
+      present.length,
+    )})`,
+    present,
+  );
+  return new Map(rows.map((row) => [row.id, row.value]));
+}
+
+/** Las filas con la forma de la API: con sus hijas, sus datos de otras tablas y sus derivados. */
+async function toApiRows(db: DBGetUtils, local: LocalTable, rows: LocalRow[]): Promise<Row[]> {
+  const results = rows.map((row) => fromLocalRow(local.fields, row));
+  const ids = rows.map((row) => row.id);
+  for (const [field, child] of Object.entries(local.children ?? {})) {
+    const byParent = await childrenOf(db, child, ids);
+    results.forEach((result, index) => {
+      result[field] = byParent.get(ids[index]) ?? [];
+    });
+  }
+  for (const [field, lookup] of Object.entries(local.lookups ?? {})) {
+    const values = await lookupValues(
+      db,
+      lookup.table,
+      lookup.column,
+      rows.map((row) => row[lookup.key]),
+    );
+    results.forEach((result, index) => {
+      result[field] = values.get(rows[index][lookup.key]) ?? null;
+    });
+  }
+  for (const [field, derive] of Object.entries(local.derived ?? {})) {
+    results.forEach((result) => {
+      result[field] = derive(result);
+    });
+  }
+  return results;
+}
+
+/** Una página de registros activos, como la entrega la API. */
+export async function readPage<Result>(
+  db: DBGetUtils,
+  local: LocalTable,
+  query: PageQuery,
+): Promise<Page<Result>> {
+  const where = whereOf(local, query);
+  const table = quoted(local.table);
+  const total = await db.get<{ total: number }>(
+    `SELECT count(*) AS total FROM ${table} WHERE ${where.sql}`,
+    where.params,
+  );
+  const offset = (query.page - 1) * query.pageSize;
+  const rows = await db.getAll<LocalRow>(
+    `SELECT * FROM ${table} WHERE ${where.sql} ORDER BY id LIMIT ? OFFSET ?`,
+    [...where.params, query.pageSize, offset],
+  );
+  const results = (await toApiRows(db, local, rows)) as Result[];
+  const hasMore = offset + rows.length < total.total;
+  // La lista solo pregunta si hay otra página; la dirección no se usa sin conexión.
+  return { count: total.total, next: hasMore ? 'local' : null, results };
+}
+
+/** Un registro activo por su id, o `null` si no está en el dispositivo. */
+export async function readRow<Result>(
+  db: DBGetUtils,
+  local: LocalTable,
+  id: string,
+): Promise<Result | null> {
+  const row = await db.getOptional<LocalRow>(
+    `SELECT * FROM ${quoted(local.table)} WHERE id = ? AND ${quoted(STATUS_COLUMN)} = ?`,
+    [id, STATUS_ACTIVE],
+  );
+  if (!row) {
+    return null;
+  }
+  const [result] = await toApiRows(db, local, [row]);
+  return result as Result;
+}
+
+async function newId(tx: LockContext): Promise<string> {
+  // PowerSync trae uuid() en su SQLite: la app genera la llave y la API la respeta.
+  const row = await tx.get<{ id: string }>('SELECT uuid() AS id');
+  return row.id;
+}
+
+async function insert(tx: LockContext, table: string, values: Row): Promise<void> {
+  const columns = Object.keys(values);
+  await tx.execute(
+    `INSERT INTO ${quoted(table)} (${columns.map(quoted).join(', ')}) VALUES (${placeholders(
+      columns.length,
+    )})`,
+    Object.values(values),
+  );
+}
+
+async function update(tx: LockContext, table: string, id: string, values: Row): Promise<void> {
+  const columns = Object.keys(values);
+  if (columns.length === 0) {
+    return;
+  }
+  await tx.execute(
+    `UPDATE ${quoted(table)} SET ${columns.map((column) => `${quoted(column)} = ?`).join(', ')} WHERE id = ?`,
+    [...Object.values(values), id],
+  );
+}
+
+async function activeChildren(
+  tx: LockContext,
+  child: LocalChild,
+  parentId: string,
+): Promise<LocalRow[]> {
+  return tx.getAll<LocalRow>(
+    `SELECT * FROM ${quoted(child.table)} WHERE ${quoted(child.parentColumn)} = ? AND ${quoted(
+      STATUS_COLUMN,
+    )} = ?`,
+    [parentId, STATUS_ACTIVE],
+  );
+}
+
+/** Guarda la lista completa que capturó la persona: crea, cambia e inactiva lo que haga falta. */
+async function saveChild(
+  tx: LockContext,
+  child: LocalChild,
+  parentId: string,
+  value: unknown,
+): Promise<void> {
+  const items = Array.isArray(value) ? value : [];
+  const existing = await activeChildren(tx, child, parentId);
+  const kept = new Set<unknown>();
+  for (const item of items) {
+    if (child.kind === 'ids') {
+      const match = existing.find((row) => row[child.valueColumn] === item);
+      if (match) {
+        kept.add(match.id);
+      } else {
+        await insert(tx, child.table, {
+          id: await newId(tx),
+          [child.parentColumn]: parentId,
+          [child.valueColumn]: item,
+          [STATUS_COLUMN]: STATUS_ACTIVE,
+        });
+      }
+      continue;
+    }
+    const data = item as Row;
+    const columns = toLocalColumns(child.fields, data);
+    const match = existing.find((row) => row.id === data.id);
+    if (match) {
+      kept.add(match.id);
+      await update(tx, child.table, String(match.id), columns);
+    } else {
+      await insert(tx, child.table, {
+        id: await newId(tx),
+        ...columns,
+        [child.parentColumn]: parentId,
+        [STATUS_COLUMN]: STATUS_ACTIVE,
+      });
+    }
+  }
+  for (const row of existing) {
+    if (!kept.has(row.id)) {
+      await update(tx, child.table, String(row.id), { [STATUS_COLUMN]: STATUS_INACTIVE });
+    }
+  }
+}
+
+export interface LocalSave {
+  /** Registro que se edita. Sin él, se crea uno nuevo. */
+  id?: string;
+  body: Readonly<Record<string, unknown>>;
+}
+
+/** Crea o cambia un registro en el dispositivo y devuelve su id. */
+export async function saveRow(
+  db: CommonPowerSyncDatabase,
+  local: LocalTable,
+  { id, body }: LocalSave,
+): Promise<string> {
+  return db.writeTransaction(async (tx) => {
+    const current = id === undefined ? undefined : await readRow<Row>(tx, local, id);
+    const prepared = local.prepare ? local.prepare(body, current ?? undefined) : body;
+    const columns = toLocalColumns(local.fields, prepared);
+    const recordId = id ?? (await newId(tx));
+    if (id === undefined) {
+      await insert(tx, local.table, { id: recordId, ...columns, [STATUS_COLUMN]: STATUS_ACTIVE });
+    } else {
+      // La versión que se tenía viaja con el cambio, aunque no cambie: así el
+      // servidor sabe si otra persona lo cambió antes.
+      const metadata = JSON.stringify({ version: current?.version ?? null });
+      await update(tx, local.table, recordId, { ...columns, [METADATA_COLUMN]: metadata });
+    }
+    for (const [field, child] of Object.entries(local.children ?? {})) {
+      if (field in prepared) {
+        await saveChild(tx, child, recordId, prepared[field]);
+      }
+    }
+    return recordId;
+  });
+}
+
+/** Inactiva un registro en el dispositivo. En la app nada se borra. */
+export async function deactivateRow(
+  db: CommonPowerSyncDatabase,
+  local: LocalTable,
+  id: string,
+): Promise<void> {
+  await db.writeTransaction(async (tx) => {
+    const current = await readRow<Row>(tx, local, id);
+    const metadata = JSON.stringify({ version: current?.version ?? null });
+    await update(tx, local.table, id, {
+      [STATUS_COLUMN]: STATUS_INACTIVE,
+      [METADATA_COLUMN]: metadata,
+    });
+  });
+}
+
+/** Los campos de la API de una fila hija, con su id, como los recibe la API dentro del padre. */
+export function childPayload(child: LocalChild, row: LocalRow): unknown {
+  return child.kind === 'rows'
+    ? { id: row.id, ...toApiPayload(child.fields, row) }
+    : row[child.valueColumn];
+}

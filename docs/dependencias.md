@@ -2,7 +2,7 @@
 
 Cada dependencia directa de `package.json`, con su versión exacta, para qué está y qué se haría sin ella. Las versiones están fijadas sin `^` ni `~` (`.npmrc` trae `save-exact=true`). Quien agregue una dependencia agrega aquí su fila.
 
-Última revisión: 2026-12-13, con Node 24.11 y npm 11.6.
+Última revisión: 2026-12-18 (PowerSync), con Node 24 en el CI y npm 11.6.
 
 ## Cómo se eligieron las versiones
 
@@ -37,6 +37,11 @@ Cada dependencia directa de `package.json`, con su versión exacta, para qué es
 | `expo-image-picker` | 58.0.10 | Abre el selector de fotos del sistema en Android para `ImageField` (foto de perfil, portada, logotipo, imagen de producto). Versión que fija Expo SDK 58. Solo se usa la galería: el plugin se configura sin permisos de cámara ni de micrófono (`app.config.ts`). Solo se importa en `src/ui/forms/ImageField.tsx`; en web el campo usa un `<input type="file">` y no carga este paquete. **Sin comprobar en un dispositivo.** | Escribir un módulo nativo propio que lance el selector de fotos de Android: React Native no trae ninguno. |
 | `expo-document-picker` | 58.0.5 | Abre el selector de documentos del sistema en Android para `FileButton`, con el que se elige el Excel o CSV que se importa de otro sistema (Aronium, Eleventa, SICAR). Versión que fija Expo SDK 58. No pide permisos: el sistema solo entrega el archivo elegido. Solo se importa en `src/ui/forms/FileButton.tsx`; en web el botón usa un `<input type="file">` y no carga este paquete. **Sin comprobar en un dispositivo.** | Escribir un módulo nativo propio que lance el selector de documentos de Android: React Native no trae ninguno. |
 | `expo-secure-store` | 58.0.4 | Guarda el token de renovación cifrado en el almacén de llaves de Android. Versión que fija Expo SDK 58. **Sin comprobar en un dispositivo.** | Guardarlo en claro en el almacenamiento de la app, lo que no es aceptable para un token de sesión. |
+| `@powersync/common` | 2.5.1 | Núcleo del SDK de PowerSync: esquema local (`Table`, `Schema`), cola de cambios y tipos que usa `src/core/sync`. Licencia Apache-2.0. Ver [PowerSync](#powersync). | Escribir a mano la réplica parcial de PostgreSQL, la cola de cambios y su reintento: es lo que la fase 5 pide no reinventar. |
+| `@powersync/web` | 2.7.2 | La base local en el navegador (SQLite en WebAssembly sobre IndexedDB) y la conexión con el servicio desde un worker. Solo se importa en `src/core/sync/database.web.ts`. Licencia Apache-2.0. | Ninguna razonable: habría que compilar SQLite a WebAssembly y escribir la sincronización. |
+| `@powersync/shared-internals` | 1.6.1 | Dependencia obligatoria (`peerDependency`) de `@powersync/web`. El proyecto no la usa directamente. Licencia Apache-2.0. | Ninguna mientras se use `@powersync/web`. |
+| `@powersync/react-native` | 2.4.4 | La base local en Android. Solo se importa en `src/core/sync/database.ts`. Licencia Apache-2.0. **Sin comprobar en un dispositivo.** | Ninguna razonable, por lo mismo que en web. |
+| `@op-engineering/op-sqlite` | 18.2.5 | SQLite nativo que usa `@powersync/react-native` (su `peerDependency` pide `>=17.1 <19`). Es un módulo nativo: no corre en Expo Go, pide una compilación de desarrollo. Licencia MIT. **Sin comprobar en un dispositivo.** | Ninguna mientras se use `@powersync/react-native`. |
 
 ## De desarrollo
 
@@ -98,9 +103,17 @@ Herramientas que se corren con `npx` y **no** se instalan en el proyecto:
 
 **Sin dependencia de SVG.** El logotipo (`BrandLogo`) está hecho con vistas, y la «G» del botón de Google es un PNG (`src/ui/brand/google-g.png`), así que no hizo falta `react-native-svg`.
 
+## PowerSync
+
+Agregado en la fase 5 (2026-12-18). El servicio de PowerSync corre aparte (en local, desde su código; ver `companion-api/docs`) y su licencia es FSL-1.1-ALv2, que permite este uso. Los paquetes del cliente que instala la app son Apache-2.0, y `op-sqlite` es MIT.
+
+- **Web.** `@powersync/web` trabaja en workers que se sirven desde `public/@powersync/`. Esa carpeta la llena `npm run sync:assets` (corre solo antes de `npm run web` y `npm run web:test`) y no se sube al repositorio. Metro necesita la condición `react-native-web` para resolver la versión web del SDK (`metro.config.js`).
+- **Android.** `op-sqlite` es un módulo nativo: hace falta una compilación de desarrollo (`expo run:android` o EAS), no Expo Go.
+- **Pruebas.** Jest transforma `@powersync` porque se publica como módulos ES (`jest.config.js`), y `jest.setup.ts` sustituye la apertura de la base nativa. Las pruebas de `src/core/sync` usan una base de verdad en memoria con `node:sqlite`, que trae Node 22.13 o posterior (el CI usa Node 24): no hace falta otra dependencia.
+
 ## Lo que todavía no se instala
 
-PowerSync, el inicio de sesión nativo con Google en Android (`@react-native-google-signin/google-signin`) y Tauri llegan en sus fases.
+El inicio de sesión nativo con Google en Android (`@react-native-google-signin/google-signin`) y Tauri llegan en sus fases. `@powersync/react` (ganchos de React del SDK) no se instala: la app solo necesita el estado de la conexión, y lo lee con `useSyncExternalStore`.
 
 ## Avisos de `npm audit`
 

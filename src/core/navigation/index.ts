@@ -8,7 +8,7 @@ export {
   HOME_PATH,
   PROFILE_PATH,
 } from './menu';
-export { ACCESS_PATH, ProtectedLayout } from './ProtectedLayout';
+export { ACCESS_PATH, LOCAL_RESOURCES, ProtectedLayout } from './ProtectedLayout';
 export { AppProviders, createQueryClient, RootLayout } from './RootLayout';
 export type { AppProvidersProps } from './RootLayout';
 export {

@@ -188,12 +188,16 @@ export async function createSignedInStore(
 }
 
 /** Dibuja una pantalla con los proveedores de la app y una sesión dada. */
-export function renderWithApp(ui: ReactElement, store: SessionStore) {
-  const queryClient = new QueryClient({
+/** Caché de las pruebas: sin reintentos, para que un error se vea al primer intento. */
+function createTestQueryClient(): QueryClient {
+  return new QueryClient({
     defaultOptions: { queries: { retry: false, gcTime: Infinity }, mutations: { retry: false } },
   });
+}
+
+export function renderWithApp(ui: ReactElement, store: SessionStore) {
   return render(
-    <AppProviders queryClient={queryClient} store={store}>
+    <AppProviders createClient={createTestQueryClient} store={store}>
       {ui}
     </AppProviders>,
   );

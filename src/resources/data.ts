@@ -1,3 +1,4 @@
+import type { NetworkMode } from '@tanstack/react-query';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 
 import type { ImportReport, Page } from '@/core/api';
@@ -5,6 +6,7 @@ import { useApi } from '@/core/auth';
 import { catalogOptions, useCatalogs } from '@/core/catalogs';
 import type { LocalFile } from '@/core/media';
 import { fileForm } from '@/core/media';
+import { deactivateRow, readPage, readRow, saveRow, useLocalSource } from '@/core/sync';
 
 import type { ImportOverrides } from './importCorrections';
 import { useDebounced } from './useDebounced';
@@ -25,6 +27,8 @@ const OPTIONS_PAGE_SIZE = 200;
 
 /** Llaves de caché de un recurso. Todo cuelga de su ruta para invalidarlo de un golpe. */
 export const resourceKeys = {
+  /** Todo lo de todos los recursos: lo que se refresca cuando cambia la base local. */
+  root: ['resource'] as const,
   all: (path: string) => ['resource', path] as const,
   list: (path: string, page: number, search: string, filters: Readonly<Record<string, string>>) =>
     ['resource', path, 'list', page, search, filters] as const,
@@ -41,7 +45,18 @@ export const resourceKeys = {
     ['resource', path, 'suggest', query] as const,
 };
 
-/** Una página de registros activos, con búsqueda y filtros. */
+/**
+ * Sin red, React Query deja en pausa lo que pide a la API. Lo que vive en el
+ * dispositivo no la necesita: se lee y se guarda siempre.
+ */
+function networkModeFor(source: unknown): NetworkMode {
+  return source ? 'always' : 'online';
+}
+
+/**
+ * Una página de registros activos, con búsqueda y filtros. Un recurso que vive
+ * en el dispositivo se lee de la base local: funciona sin conexión.
+ */
 export function useResourceList<Row extends ResourceRow>(
   config: ResourceConfig<Row>,
   page: number,
@@ -49,26 +64,43 @@ export function useResourceList<Row extends ResourceRow>(
   filters: Readonly<Record<string, string>> = {},
 ) {
   const api = useApi();
+  const source = useLocalSource(config.path);
   return useQuery({
     queryKey: resourceKeys.list(config.path, page, search, filters),
     queryFn: () =>
-      api.get<Page<Row>>(config.path, {
-        query: { ...filters, page, page_size: PAGE_SIZE, search },
-      }),
+      source
+        ? readPage<Row>(source.database, source.local, {
+            page,
+            pageSize: PAGE_SIZE,
+            search,
+            filters,
+          })
+        : api.get<Page<Row>>(config.path, {
+            query: { ...filters, page, page_size: PAGE_SIZE, search },
+          }),
     placeholderData: keepPreviousData,
+    networkMode: networkModeFor(source),
   });
 }
 
-/** Un registro por su id. Con `id` indefinido no pide nada (registro nuevo). */
+/**
+ * Un registro por su id. Con `id` indefinido no pide nada (registro nuevo). Si
+ * todavía no bajó al dispositivo, se pide a la API.
+ */
 export function useResourceRow<Row extends ResourceRow>(
   config: ResourceConfig<Row>,
   id: string | undefined,
 ) {
   const api = useApi();
+  const source = useLocalSource(config.path);
   return useQuery({
     queryKey: resourceKeys.detail(config.path, id ?? ''),
-    queryFn: () => api.get<Row>(`${config.path}${id}/`),
+    queryFn: async () => {
+      const local = source ? await readRow<Row>(source.database, source.local, id ?? '') : null;
+      return local ?? api.get<Row>(`${config.path}${id}/`);
+    },
     enabled: id !== undefined,
+    networkMode: networkModeFor(source),
   });
 }
 
@@ -78,15 +110,26 @@ export interface SaveInput {
   body: Record<string, unknown>;
 }
 
-/** Crea o actualiza un registro y refresca todo lo que dependa del recurso. */
+/**
+ * Crea o actualiza un registro y refresca todo lo que dependa del recurso. Un
+ * recurso que vive en el dispositivo se guarda ahí y se sube cuando hay conexión.
+ */
 export function useSaveResource<Row extends ResourceRow>(config: ResourceConfig<Row>) {
   const api = useApi();
+  const source = useLocalSource(config.path);
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, body }: SaveInput) =>
-      id === undefined
+    mutationFn: async ({ id, body }: SaveInput): Promise<Row> => {
+      if (source) {
+        const savedId = await saveRow(source.database, source.local, { id, body });
+        const saved = await readRow<Row>(source.database, source.local, savedId);
+        return saved ?? ({ ...body, id: savedId } as unknown as Row);
+      }
+      return id === undefined
         ? api.post<Row>(config.path, body)
-        : api.patch<Row>(`${config.path}${id}/`, body),
+        : api.patch<Row>(`${config.path}${id}/`, body);
+    },
+    networkMode: networkModeFor(source),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: resourceKeys.all(config.path) }),
   });
 }
@@ -94,9 +137,14 @@ export function useSaveResource<Row extends ResourceRow>(config: ResourceConfig<
 /** Inactiva un registro. En la app nada se borra. */
 export function useDeactivateResource<Row extends ResourceRow>(config: ResourceConfig<Row>) {
   const api = useApi();
+  const source = useLocalSource(config.path);
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: (id: string) => api.delete(`${config.path}${id}/`),
+    mutationFn: (id: string) =>
+      source
+        ? deactivateRow(source.database, source.local, id)
+        : api.delete(`${config.path}${id}/`),
+    networkMode: networkModeFor(source),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: resourceKeys.all(config.path) }),
   });
 }
@@ -244,11 +292,19 @@ export function useFieldOptions(source: OptionsSource): FieldOptions {
   const catalogs = useCatalogs();
   const path = source.kind === 'resource' ? source.path : '';
   const filters = source.kind === 'resource' ? source.query : undefined;
+  const local = useLocalSource(path);
   const rows = useQuery({
     queryKey: resourceKeys.options(path, filters),
     queryFn: () =>
-      api.get<Page<NamedRow>>(path, { query: { ...filters, page_size: OPTIONS_PAGE_SIZE } }),
+      local
+        ? readPage<NamedRow>(local.database, local.local, {
+            page: 1,
+            pageSize: OPTIONS_PAGE_SIZE,
+            filters,
+          })
+        : api.get<Page<NamedRow>>(path, { query: { ...filters, page_size: OPTIONS_PAGE_SIZE } }),
     enabled: source.kind === 'resource',
+    networkMode: networkModeFor(local),
   });
 
   if (source.kind === 'static') {

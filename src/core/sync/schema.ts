@@ -1,0 +1,71 @@
+import type { BaseColumnType } from '@powersync/common';
+import { column, Schema, Table } from '@powersync/common';
+
+import { STATUS_COLUMN, VERSION_COLUMN } from './rows';
+import type { LocalColumnType, LocalFields, LocalTable } from './types';
+
+type Columns = Map<string, LocalColumnType>;
+
+/** Columnas de toda tabla que baja, además de `id`, que PowerSync agrega solo. */
+const COMMON_COLUMNS: readonly [string, LocalColumnType][] = [
+  [STATUS_COLUMN, 'integer'],
+  [VERSION_COLUMN, 'integer'],
+  ['creado_en', 'text'],
+  ['actualizado_en', 'text'],
+];
+
+function columnType(type: LocalColumnType): BaseColumnType<number | string | null> {
+  return type === 'text' ? column.text : column.integer;
+}
+
+function addFields(columns: Columns, fields: LocalFields): void {
+  for (const local of Object.values(fields)) {
+    columns.set(local.column, local.type);
+  }
+}
+
+/** Las columnas que usa cada tabla, juntando todo lo que los recursos declaran de ella. */
+function collectColumns(tables: readonly LocalTable[]): Map<string, Columns> {
+  const byTable = new Map<string, Columns>();
+  const columnsOf = (table: string): Columns => {
+    const existing = byTable.get(table);
+    if (existing) {
+      return existing;
+    }
+    const created: Columns = new Map(COMMON_COLUMNS);
+    byTable.set(table, created);
+    return created;
+  };
+  for (const local of tables) {
+    addFields(columnsOf(local.table), local.fields);
+    for (const child of Object.values(local.children ?? {})) {
+      const columns = columnsOf(child.table);
+      columns.set(child.parentColumn, 'text');
+      if (child.kind === 'rows') {
+        addFields(columns, child.fields);
+      } else {
+        columns.set(child.valueColumn, 'text');
+      }
+    }
+    for (const lookup of Object.values(local.lookups ?? {})) {
+      columnsOf(lookup.table).set(lookup.column, 'text');
+    }
+  }
+  return byTable;
+}
+
+/**
+ * El esquema local con lo que declaran los recursos. Cada tabla guarda en sus
+ * cambios la versión que conocía la app (`trackMetadata`), para que el servidor
+ * detecte si otra persona la cambió antes.
+ */
+export function buildSchema(tables: readonly LocalTable[]): Schema {
+  const definitions: Record<string, Table> = {};
+  for (const [name, columns] of collectColumns(tables)) {
+    const shape = Object.fromEntries(
+      [...columns].map(([columnName, type]) => [columnName, columnType(type)]),
+    );
+    definitions[name] = new Table(shape, { trackMetadata: true });
+  }
+  return new Schema(definitions);
+}

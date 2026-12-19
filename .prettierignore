@@ -6,6 +6,7 @@ coverage/
 package-lock.json
 desktop/src-tauri/target/
 desktop/src-tauri/gen/
+public/@powersync/
 
 # La documentación se escribe a mano: Prettier no reacomoda sus tablas
 *.md
