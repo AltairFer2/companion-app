@@ -93,21 +93,26 @@ export function AuthLayout({
   if (!isExpanded) {
     return (
       <View className="flex-1 bg-background web:bg-neon-haze" style={safeAreaStyle} testID={testID}>
-        <ScrollView
-          // El margen vertical simétrico deja libre la esquina de los controles
-          // sin descentrar el contenido.
-          contentContainerClassName="grow justify-center gap-6 px-4 py-20"
-          keyboardShouldPersistTaps="handled"
-        >
-          <View className="items-center gap-3">
-            <BrandLogo headingLevel={1} size="lg" />
-            <Text align="center" tone="muted">
-              {tagline}
-            </Text>
-          </View>
-          <AccessCard footnote={footnote}>{children}</AccessCard>
-        </ScrollView>
-        {corner}
+        {/* La esquina es absoluta y no respeta el padding de su contenedor: va
+            dentro de este hijo, que ya empieza bajo el margen seguro, como el
+            panel derecho en expandido. */}
+        <View className="flex-1">
+          <ScrollView
+            // El margen vertical simétrico deja libre la esquina de los controles
+            // sin descentrar el contenido.
+            contentContainerClassName="grow justify-center gap-6 px-4 py-20"
+            keyboardShouldPersistTaps="handled"
+          >
+            <View className="items-center gap-3">
+              <BrandLogo headingLevel={1} size="lg" />
+              <Text align="center" tone="muted">
+                {tagline}
+              </Text>
+            </View>
+            <AccessCard footnote={footnote}>{children}</AccessCard>
+          </ScrollView>
+          {corner}
+        </View>
       </View>
     );
   }

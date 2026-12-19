@@ -27,6 +27,8 @@ module.exports = defineConfig([
     'src/core/api/schema.ts',
     // Workers de PowerSync que copia `npm run sync:assets`: no son código del proyecto.
     'public/@powersync/*',
+    // Proyecto nativo que genera `expo prebuild`.
+    'android/*',
   ]),
   expoConfig,
   {

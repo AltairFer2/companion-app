@@ -80,7 +80,7 @@ Herramientas que se corren con `npx` y **no** se instalan en el proyecto:
 | `npx expo export --platform web` | Correcto. La muestra se abrió en Chrome a 1280 px y a 400 px sin errores ni advertencias en consola. |
 | `npx expo export --platform android` (solo el paquete de JavaScript, sin compilar la app nativa) | Correcto: genera el paquete Hermes. |
 | `src/ui/theme/nativeStyles.test.tsx` | Correcto. Compila el CSS del proyecto para Android y comprueba, con el motor de estilos nativo de NativeWind sobre React Native 0.88, que las clases se traducen a los estilos esperados (color, alto mínimo, tipografía, punto de quiebre). |
-| App corriendo en un teléfono o emulador Android | **Pendiente.** Requiere la compilación nativa, que todavía no se hace. |
+| App corriendo en un teléfono Android | Correcto (2026-12-18). Compilación de depuración (`expo prebuild` y Gradle, arm64-v8a) en un HONOR JDY-LX3 con Android 16: arranca sin errores en la pantalla de inicio de sesión y, medidas en las capturas frente a Chrome, las clases dan el mismo alto (56 dp) y margen (42 dp) del botón, y los mismos colores exactos del botón, la tarjeta y la marca. Diferencias por diseño: la fuente del sistema en Android y el halo del fondo solo en web. El emulador de la PC no arranca por falta de aceleración por hardware. |
 
 **Si fallara en el dispositivo:** la alternativa es pasar a NativeWind 5 (rc.2, que sus mantenedores sí probaron con SDK 58) junto con Tailwind 4. El cambio toca `tailwind.config.js`, `global.css`, `babel.config.js` y `metro.config.js`; los componentes de `src/ui` conservan sus clases.
 
