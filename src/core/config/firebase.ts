@@ -10,6 +10,12 @@ export interface FirebaseConfig {
   projectId: string;
   /** URL del emulador de Firebase Auth. Solo existe en `dev`. */
   emulatorUrl?: string;
+  /**
+   * Correo de la cuenta de prueba con la que Android entra al emulador. En
+   * Android no hay selector de cuentas contra el emulador (en web lo pone la
+   * ventana del emulador), así que se elige aquí. Solo existe con el emulador.
+   */
+  emulatorAccount?: string;
 }
 
 export interface RawFirebaseEnv {
@@ -17,6 +23,7 @@ export interface RawFirebaseEnv {
   EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN?: string;
   EXPO_PUBLIC_FIREBASE_PROJECT_ID?: string;
   EXPO_PUBLIC_FIREBASE_AUTH_EMULATOR_URL?: string;
+  EXPO_PUBLIC_FIREBASE_EMULATOR_ACCOUNT?: string;
 }
 
 function requireValue(name: keyof RawFirebaseEnv, value: string | undefined): string {
@@ -36,6 +43,10 @@ export function parseFirebaseConfig(raw: RawFirebaseEnv, env: CompanionEnv): Fir
   if (emulatorUrl && env !== 'dev') {
     throw new ConfigError(t('config.emulatorOnlyInDev'));
   }
+  const emulatorAccount = raw.EXPO_PUBLIC_FIREBASE_EMULATOR_ACCOUNT?.trim() || undefined;
+  if (emulatorAccount && !emulatorUrl) {
+    throw new ConfigError(t('config.emulatorAccountWithoutEmulator'));
+  }
   return {
     apiKey: requireValue('EXPO_PUBLIC_FIREBASE_API_KEY', raw.EXPO_PUBLIC_FIREBASE_API_KEY),
     authDomain: requireValue(
@@ -44,6 +55,7 @@ export function parseFirebaseConfig(raw: RawFirebaseEnv, env: CompanionEnv): Fir
     ),
     projectId: requireValue('EXPO_PUBLIC_FIREBASE_PROJECT_ID', raw.EXPO_PUBLIC_FIREBASE_PROJECT_ID),
     emulatorUrl,
+    emulatorAccount,
   };
 }
 
@@ -58,6 +70,7 @@ export function getFirebaseConfig(): FirebaseConfig {
       EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN: process.env.EXPO_PUBLIC_FIREBASE_AUTH_DOMAIN,
       EXPO_PUBLIC_FIREBASE_PROJECT_ID: process.env.EXPO_PUBLIC_FIREBASE_PROJECT_ID,
       EXPO_PUBLIC_FIREBASE_AUTH_EMULATOR_URL: process.env.EXPO_PUBLIC_FIREBASE_AUTH_EMULATOR_URL,
+      EXPO_PUBLIC_FIREBASE_EMULATOR_ACCOUNT: process.env.EXPO_PUBLIC_FIREBASE_EMULATOR_ACCOUNT,
     },
     getConfig().env,
   );

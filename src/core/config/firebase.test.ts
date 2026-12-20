@@ -14,6 +14,7 @@ describe('parseFirebaseConfig', () => {
       authDomain: 'proyecto.firebaseapp.com',
       projectId: 'proyecto',
       emulatorUrl: undefined,
+      emulatorAccount: undefined,
     });
   });
 
@@ -24,6 +25,30 @@ describe('parseFirebaseConfig', () => {
     );
 
     expect(config.emulatorUrl).toBe('http://127.0.0.1:9099');
+  });
+
+  it('acepta la cuenta de prueba de Android junto con el emulador', () => {
+    const config = parseFirebaseConfig(
+      {
+        ...VALID_ENV,
+        EXPO_PUBLIC_FIREBASE_AUTH_EMULATOR_URL: 'http://127.0.0.1:9099',
+        EXPO_PUBLIC_FIREBASE_EMULATOR_ACCOUNT: ' prueba@example.com ',
+      },
+      'dev',
+    );
+
+    expect(config.emulatorAccount).toBe('prueba@example.com');
+  });
+
+  it('rechaza la cuenta de prueba sin el emulador: con Firebase real la elige Google', () => {
+    const parse = () =>
+      parseFirebaseConfig(
+        { ...VALID_ENV, EXPO_PUBLIC_FIREBASE_EMULATOR_ACCOUNT: 'prueba@example.com' },
+        'dev',
+      );
+
+    expect(parse).toThrow(ConfigError);
+    expect(parse).toThrow('solo sirve con el emulador');
   });
 
   it('rechaza el emulador fuera de dev: sus tokens no llevan firma', () => {

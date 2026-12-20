@@ -120,6 +120,8 @@ export const es = {
   'common.retry': 'Reintentar',
   'common.yes': 'Sí',
 
+  'config.emulatorAccountWithoutEmulator':
+    'EXPO_PUBLIC_FIREBASE_EMULATOR_ACCOUNT solo sirve con el emulador de Firebase. Defínela junto con EXPO_PUBLIC_FIREBASE_AUTH_EMULATOR_URL o quítala de tu archivo .env.',
   'config.emulatorOnlyInDev':
     'El emulador de Firebase solo se permite en dev. Quita EXPO_PUBLIC_FIREBASE_AUTH_EMULATOR_URL de tu archivo .env.',
   'config.invalidApiUrl':
