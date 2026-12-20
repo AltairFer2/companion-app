@@ -15,7 +15,17 @@ describe('parseFirebaseConfig', () => {
       projectId: 'proyecto',
       emulatorUrl: undefined,
       emulatorAccount: undefined,
+      googleWebClientId: undefined,
     });
+  });
+
+  it('lee el cliente web de Google que usa el selector de Android', () => {
+    const config = parseFirebaseConfig(
+      { ...VALID_ENV, EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: ' 123-abc.apps.googleusercontent.com ' },
+      'test',
+    );
+
+    expect(config.googleWebClientId).toBe('123-abc.apps.googleusercontent.com');
   });
 
   it('acepta el emulador en dev', () => {

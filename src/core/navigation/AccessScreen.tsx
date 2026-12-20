@@ -3,6 +3,7 @@ import { useState } from 'react';
 import type { NamedReference } from '@/core/api';
 import { errorMessage } from '@/core/api';
 import { SignInUnavailableError, useSession, useSessionStore } from '@/core/auth';
+import { ConfigError } from '@/core/config';
 import { t } from '@/core/i18n';
 import { BusinessRegistrationForm } from '@/core/settings';
 import type { AuthHighlight } from '@/ui';
@@ -45,9 +46,14 @@ function useSessionAction() {
   return { busy, error, run };
 }
 
-/** El aviso de que Google aún no está disponible en la plataforma trae su propio texto. */
+/**
+ * Los avisos de que Google no está disponible en el equipo y los errores de
+ * configuración, que se validan al iniciar sesión, traen su propio texto.
+ */
 function signInErrorMessage(error: unknown): string {
-  return error instanceof SignInUnavailableError ? error.message : errorMessage(error);
+  return error instanceof SignInUnavailableError || error instanceof ConfigError
+    ? error.message
+    : errorMessage(error);
 }
 
 function SignInCard({ notice }: { notice?: string }) {

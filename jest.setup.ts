@@ -21,6 +21,21 @@ jest.mock('expo-secure-store', () => {
   };
 });
 
+// El selector de cuentas de Google es nativo y no existe en las pruebas. Las de
+// `identity.test.ts` lo simulan con sus respuestas; aquí solo se evita que
+// cargar la sesión busque el módulo nativo.
+jest.mock('@react-native-google-signin/google-signin', () => ({
+  GoogleSignin: {
+    configure: jest.fn(),
+    hasPlayServices: jest.fn(),
+    signIn: jest.fn(),
+    signOut: jest.fn(),
+  },
+  isCancelledResponse: jest.fn(),
+  isErrorWithCode: jest.fn(),
+  statusCodes: {},
+}));
+
 // SQLite nativo (op-sqlite) no existe en las pruebas. Una prueba que necesite
 // la base local le pasa la suya a <SyncProvider open={...}>.
 jest.mock('./src/core/sync/database', () => ({

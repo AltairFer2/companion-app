@@ -21,11 +21,15 @@ export const es = {
 
   'app.name': 'Companion Mitsu',
 
-  'auth.androidUnavailable':
-    'El inicio de sesión con Google en Android todavía no está disponible en esta versión. Usa la versión web mientras tanto.',
+  'auth.emulatorAccountMissing':
+    'Con el emulador de Firebase, Android entra con la cuenta de prueba de EXPO_PUBLIC_FIREBASE_EMULATOR_ACCOUNT. Defínela en tu archivo .env.',
+  'auth.googleTokenMissing':
+    'Google no entregó la identidad de la cuenta. Revisa que EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID sea el cliente web del proyecto de Firebase.',
   'auth.highlight.devices': 'En tu teléfono y en tu computadora',
   'auth.highlight.inventory': 'Inventario y ventas en un solo lugar',
   'auth.highlight.offline': 'Sigue vendiendo aunque se vaya el internet',
+  'auth.playServicesUnavailable':
+    'Para entrar con Google este teléfono necesita los servicios de Google Play actualizados.',
   'auth.register.businessType': 'Giro del negocio',
   'auth.register.businessTypeHelp':
     'Con él tu catálogo nace con las categorías de tu giro. Después puedes agregar más.',

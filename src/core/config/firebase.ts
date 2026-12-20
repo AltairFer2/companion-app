@@ -16,6 +16,12 @@ export interface FirebaseConfig {
    * ventana del emulador), así que se elige aquí. Solo existe con el emulador.
    */
   emulatorAccount?: string;
+  /**
+   * Id del cliente web de OAuth del proyecto (el de tipo 3 en
+   * `google-services.json`). El selector de cuentas de Android lo necesita
+   * para que Google entregue un token que Firebase acepte. Es un dato público.
+   */
+  googleWebClientId?: string;
 }
 
 export interface RawFirebaseEnv {
@@ -24,6 +30,7 @@ export interface RawFirebaseEnv {
   EXPO_PUBLIC_FIREBASE_PROJECT_ID?: string;
   EXPO_PUBLIC_FIREBASE_AUTH_EMULATOR_URL?: string;
   EXPO_PUBLIC_FIREBASE_EMULATOR_ACCOUNT?: string;
+  EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID?: string;
 }
 
 function requireValue(name: keyof RawFirebaseEnv, value: string | undefined): string {
@@ -56,6 +63,7 @@ export function parseFirebaseConfig(raw: RawFirebaseEnv, env: CompanionEnv): Fir
     projectId: requireValue('EXPO_PUBLIC_FIREBASE_PROJECT_ID', raw.EXPO_PUBLIC_FIREBASE_PROJECT_ID),
     emulatorUrl,
     emulatorAccount,
+    googleWebClientId: raw.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID?.trim() || undefined,
   };
 }
 
@@ -71,6 +79,7 @@ export function getFirebaseConfig(): FirebaseConfig {
       EXPO_PUBLIC_FIREBASE_PROJECT_ID: process.env.EXPO_PUBLIC_FIREBASE_PROJECT_ID,
       EXPO_PUBLIC_FIREBASE_AUTH_EMULATOR_URL: process.env.EXPO_PUBLIC_FIREBASE_AUTH_EMULATOR_URL,
       EXPO_PUBLIC_FIREBASE_EMULATOR_ACCOUNT: process.env.EXPO_PUBLIC_FIREBASE_EMULATOR_ACCOUNT,
+      EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID,
     },
     getConfig().env,
   );

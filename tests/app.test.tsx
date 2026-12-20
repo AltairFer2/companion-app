@@ -35,12 +35,13 @@ describe('arranque de la app', () => {
     expect(screen.queryByRole('heading', { name: 'Productos' })).toBeNull();
   });
 
-  it('en Android el inicio con Google avisa que todavía no está disponible', async () => {
+  it('en Android sin el cliente web de Google, el inicio dice qué variable falta', async () => {
+    // La configuración de Firebase se valida al iniciar sesión: la app abre igual.
     await renderRouter('./app', { initialUrl: '/login' });
 
     await fireEvent.press(await screen.findByRole('button', { name: 'Continuar con Google' }));
 
-    expect(await screen.findByText(/todavía no está disponible/)).toBeOnTheScreen();
+    expect(await screen.findByText(/EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID/)).toBeOnTheScreen();
   });
 
   it('la muestra de componentes sigue disponible en su ruta', async () => {

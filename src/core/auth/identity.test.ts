@@ -6,7 +6,28 @@ const mockAuth = { name: 'auth-del-emulador' };
 const mockUser = { getIdToken: jest.fn(() => Promise.resolve('token-de-firebase')) };
 const mockGetFirebaseConfig = jest.fn<FirebaseConfig, []>();
 
-jest.mock('@/core/config', () => ({ getFirebaseConfig: () => mockGetFirebaseConfig() }));
+jest.mock('@/core/config', () => ({
+  ConfigError: class ConfigError extends Error {},
+  getFirebaseConfig: () => mockGetFirebaseConfig(),
+}));
+
+jest.mock('@react-native-google-signin/google-signin', () => ({
+  GoogleSignin: {
+    configure: jest.fn(),
+    hasPlayServices: jest.fn(() => Promise.resolve(true)),
+    signIn: jest.fn(() =>
+      Promise.resolve({ type: 'success', data: { idToken: 'token-de-google' } }),
+    ),
+    signOut: jest.fn(() => Promise.resolve(null)),
+  },
+  isCancelledResponse: (response: { type: string }) => response.type === 'cancelled',
+  isErrorWithCode: (error: unknown) => error instanceof Error && 'code' in error,
+  statusCodes: {
+    SIGN_IN_CANCELLED: 'SIGN_IN_CANCELLED',
+    IN_PROGRESS: 'IN_PROGRESS',
+    PLAY_SERVICES_NOT_AVAILABLE: 'PLAY_SERVICES_NOT_AVAILABLE',
+  },
+}));
 
 jest.mock('firebase/app', () => ({
   FirebaseError: class FirebaseError extends Error {},
@@ -24,6 +45,15 @@ jest.mock('firebase/auth', () => ({
   signOut: jest.fn(() => Promise.resolve()),
 }));
 
+interface GoogleSigninMock {
+  GoogleSignin: {
+    configure: jest.Mock;
+    hasPlayServices: jest.Mock;
+    signIn: jest.Mock;
+    signOut: jest.Mock;
+  };
+}
+
 interface FirebaseAuthMock {
   connectAuthEmulator: jest.Mock;
   GoogleAuthProvider: { credential: jest.Mock };
@@ -37,6 +67,12 @@ const BASE_CONFIG: FirebaseConfig = {
   authDomain: 'localhost',
   projectId: 'demo-companion',
 };
+const REAL_CONFIG: FirebaseConfig = {
+  apiKey: 'clave-publica',
+  authDomain: 'proyecto.firebaseapp.com',
+  projectId: 'proyecto',
+  googleWebClientId: '123-web.apps.googleusercontent.com',
+};
 const EMULATOR_CONFIG: FirebaseConfig = {
   ...BASE_CONFIG,
   emulatorUrl: 'http://127.0.0.1:9099',
@@ -45,7 +81,10 @@ const EMULATOR_CONFIG: FirebaseConfig = {
 
 let firebaseAuth: FirebaseAuthMock;
 let googleCredential: jest.Mock;
+let picker: GoogleSigninMock['GoogleSignin'];
+let SignInCancelledError: typeof import('./identity.types').SignInCancelledError;
 let SignInUnavailableError: typeof import('./identity.types').SignInUnavailableError;
+let ConfigError: new (message: string) => Error;
 
 /**
  * El módulo guarda su Auth de Firebase en memoria: cada prueba carga una copia
@@ -54,7 +93,11 @@ let SignInUnavailableError: typeof import('./identity.types').SignInUnavailableE
 function loadProvider(): IdentityProvider {
   firebaseAuth = jest.requireMock<FirebaseAuthMock>('firebase/auth');
   googleCredential = firebaseAuth.GoogleAuthProvider.credential;
-  ({ SignInUnavailableError } =
+  picker = jest.requireMock<GoogleSigninMock>(
+    '@react-native-google-signin/google-signin',
+  ).GoogleSignin;
+  ({ ConfigError } = jest.requireMock<{ ConfigError: typeof ConfigError }>('@/core/config'));
+  ({ SignInCancelledError, SignInUnavailableError } =
     jest.requireActual<typeof import('./identity.types')>('./identity.types'));
   return jest.requireActual<typeof import('./identity')>('./identity').createIdentityProvider();
 }
@@ -63,6 +106,10 @@ beforeEach(() => {
   jest.resetModules();
   jest.clearAllMocks();
 });
+
+function pickerError(code: string): Error {
+  return Object.assign(new Error(code), { code });
+}
 
 describe('inicio de sesión con Google en Android', () => {
   it('con el emulador entra con la cuenta de prueba y entrega el token de Firebase', async () => {
@@ -109,18 +156,20 @@ describe('inicio de sesión con Google en Android', () => {
     expect(firebaseAuth.initializeAuth).toHaveBeenCalledTimes(1);
   });
 
-  it.each([
-    ['sin emulador', BASE_CONFIG],
-    [
-      'con el emulador pero sin cuenta de prueba',
-      { ...BASE_CONFIG, emulatorUrl: 'http://127.0.0.1:9099' },
-    ],
-  ])('%s avisa que aún no está disponible y no toca Firebase', async (_case, config) => {
-    mockGetFirebaseConfig.mockReturnValue(config);
+  it('con el emulador pero sin cuenta de prueba avisa qué falta y no abre el selector', async () => {
+    mockGetFirebaseConfig.mockReturnValue({ ...BASE_CONFIG, emulatorUrl: 'http://127.0.0.1:9099' });
 
     await expect(loadProvider().signIn()).rejects.toBeInstanceOf(SignInUnavailableError);
-    expect(firebaseAuth.initializeAuth).not.toHaveBeenCalled();
+    expect(picker.signIn).not.toHaveBeenCalled();
     expect(firebaseAuth.signInWithCredential).not.toHaveBeenCalled();
+  });
+
+  it('el emulador no abre el selector de cuentas de Google', async () => {
+    mockGetFirebaseConfig.mockReturnValue(EMULATOR_CONFIG);
+
+    await loadProvider().signIn();
+
+    expect(picker.signIn).not.toHaveBeenCalled();
   });
 
   it('un error de configuración llega como promesa rechazada, también al salir', async () => {
@@ -131,5 +180,82 @@ describe('inicio de sesión con Google en Android', () => {
 
     await expect(provider.signOut()).rejects.toThrow('EXPO_PUBLIC_FIREBASE_API_KEY');
     await expect(provider.signIn()).rejects.toThrow('EXPO_PUBLIC_FIREBASE_API_KEY');
+  });
+});
+
+describe('selector de cuentas de Google en Android', () => {
+  it('cambia el token de la cuenta elegida por el de Firebase, sin el emulador', async () => {
+    mockGetFirebaseConfig.mockReturnValue(REAL_CONFIG);
+
+    await expect(loadProvider().signIn()).resolves.toBe('token-de-firebase');
+
+    expect(picker.configure).toHaveBeenCalledWith({
+      webClientId: '123-web.apps.googleusercontent.com',
+    });
+    expect(picker.hasPlayServices).toHaveBeenCalledWith({ showPlayServicesUpdateDialog: true });
+    expect(googleCredential).toHaveBeenCalledWith('token-de-google');
+    expect(firebaseAuth.signInWithCredential).toHaveBeenCalledWith(mockAuth, {
+      idToken: 'token-de-google',
+    });
+    expect(firebaseAuth.connectAuthEmulator).not.toHaveBeenCalled();
+  });
+
+  it('no conserva la sesión de Google ni la de Firebase', async () => {
+    mockGetFirebaseConfig.mockReturnValue(REAL_CONFIG);
+
+    await loadProvider().signIn();
+
+    expect(picker.signOut).toHaveBeenCalledTimes(1);
+    expect(firebaseAuth.signOut).toHaveBeenCalledWith(mockAuth);
+  });
+
+  it.each([
+    ['cierra el selector', () => Promise.resolve({ type: 'cancelled', data: null })],
+    ['Android avisa la cancelación', () => Promise.reject(pickerError('SIGN_IN_CANCELLED'))],
+    ['ya hay un selector abierto', () => Promise.reject(pickerError('IN_PROGRESS'))],
+  ])('si la persona %s no es un error que mostrar', async (_case, outcome) => {
+    mockGetFirebaseConfig.mockReturnValue(REAL_CONFIG);
+    const provider = loadProvider();
+    picker.signIn.mockImplementationOnce(outcome);
+
+    await expect(provider.signIn()).rejects.toBeInstanceOf(SignInCancelledError);
+    expect(firebaseAuth.signInWithCredential).not.toHaveBeenCalled();
+  });
+
+  it('sin servicios de Google Play explica qué falta', async () => {
+    mockGetFirebaseConfig.mockReturnValue(REAL_CONFIG);
+    const provider = loadProvider();
+    picker.hasPlayServices.mockRejectedValueOnce(pickerError('PLAY_SERVICES_NOT_AVAILABLE'));
+
+    await expect(provider.signIn()).rejects.toBeInstanceOf(SignInUnavailableError);
+    expect(picker.signIn).not.toHaveBeenCalled();
+  });
+
+  it('si Google no entrega el token de identidad no sigue con Firebase', async () => {
+    mockGetFirebaseConfig.mockReturnValue(REAL_CONFIG);
+    const provider = loadProvider();
+    picker.signIn.mockResolvedValueOnce({ type: 'success', data: { idToken: null } });
+
+    await expect(provider.signIn()).rejects.toBeInstanceOf(SignInUnavailableError);
+    expect(firebaseAuth.signInWithCredential).not.toHaveBeenCalled();
+  });
+
+  it('sin el cliente web falla nombrando la variable y no abre el selector', async () => {
+    mockGetFirebaseConfig.mockReturnValue(BASE_CONFIG);
+    const provider = loadProvider();
+
+    const signIn = provider.signIn();
+
+    await expect(signIn).rejects.toBeInstanceOf(ConfigError);
+    await expect(signIn).rejects.toThrow('EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID');
+    expect(picker.signIn).not.toHaveBeenCalled();
+  });
+
+  it('cualquier otro error del selector llega tal cual', async () => {
+    mockGetFirebaseConfig.mockReturnValue(REAL_CONFIG);
+    const provider = loadProvider();
+    picker.signIn.mockRejectedValueOnce(pickerError('DEVELOPER_ERROR'));
+
+    await expect(provider.signIn()).rejects.toThrow('DEVELOPER_ERROR');
   });
 });
