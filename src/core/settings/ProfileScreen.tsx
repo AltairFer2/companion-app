@@ -80,7 +80,7 @@ export function ProfileScreen() {
             name={user.name}
             size="xl"
           />
-          <Stack gap="xs">
+          <Stack gap="xs" grow>
             <Heading level={2} tone="onMedia">
               {user.name}
             </Heading>

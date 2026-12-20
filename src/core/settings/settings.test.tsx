@@ -72,6 +72,15 @@ describe('ProfileScreen', () => {
     expect(screen.getByDisplayValue('ana@example.com')).toBeDisabled();
   });
 
+  it('el texto de la portada ocupa el ancho libre para que un negocio largo salte de línea', async () => {
+    await renderProfile();
+
+    // Sin `flex-1`, en Android el subtítulo se corta en el borde de la portada.
+    let node = screen.getByText('Administrador en Papelería Luna').parent;
+    while (node && !String(node.props.className ?? '').includes('flex-col')) node = node.parent;
+    expect(String(node?.props.className).split(/\s+/)).toContain('flex-1');
+  });
+
   it('guarda el nombre nuevo y lo confirma', async () => {
     const api = await renderProfile();
     expect(screen.getByRole('button', { name: 'Guardar nombre' })).toBeDisabled();
