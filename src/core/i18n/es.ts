@@ -17,7 +17,7 @@ export const es = {
   'sync.offlineConfirm': 'Seguir trabajando',
   'sync.conflict':
     'Un cambio que hiciste sin conexión se descartó: otra persona cambió ese registro antes. Quedó guardada su versión.',
-  'sync.rejected': 'Un cambio que hiciste sin conexión no se guardó: {message}',
+  'sync.rejected': 'El servidor no guardó el cambio: {message}',
 
   'app.name': 'Companion Mitsu',
 

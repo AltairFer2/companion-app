@@ -82,7 +82,8 @@ const LOCAL_PRODUCTS: LocalTable = {
         name: NAME_COLUMN,
         sku: { column: 'sku', type: 'text' },
         price: { column: 'precio', type: 'text' },
-        cost: { column: 'costo', type: 'text' },
+        // Sin costo capturado no viaja: la API no acepta nulo y guarda 0.
+        cost: { column: 'costo', type: 'text', omitWhenNull: true },
       },
     },
   },

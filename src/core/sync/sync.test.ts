@@ -1,6 +1,8 @@
 import type { CrudEntry } from '@powersync/common';
 import { UpdateType } from '@powersync/common';
 
+import { findResource, modules } from '@/modules';
+
 import { deactivateRow, readPage, readRow, saveRow } from './localData';
 import { fromLocalRow, toApiPayload, toLocalColumns } from './rows';
 import { buildSchema } from './schema';
@@ -387,5 +389,47 @@ describe('subida de la cola', () => {
       db.read,
     );
     expect(operations).toEqual([]);
+  });
+
+  it('el costo de una presentación sin capturar no viaja, pero un costo 0 sí', async () => {
+    // Regresión: la API no acepta `cost: null` y rechazaba el alta de un producto sin costo.
+    const products = findResource('catalog', 'products')?.resource.local;
+    if (!products) {
+      throw new Error('El catálogo no declara su tabla local de productos.');
+    }
+    const tables = modules.flatMap((module) =>
+      module.resources.flatMap((resource) => (resource.local ? [resource.local] : [])),
+    );
+    const db = new TestDatabase(tables);
+    // El cuerpo que arma el formulario: un costo vacío no se envía.
+    const id = await saveRow(db.powerSync, products, {
+      body: {
+        name: 'Regla',
+        unit_id: 1,
+        variants: [
+          { price: '12.00', name: null, sku: null },
+          { price: '30.00', cost: '0.0000', name: 'Caja', sku: null },
+        ],
+      },
+    });
+    const variantIds = await db.read('SELECT id FROM ope_variante WHERE id_producto_fk = ?', [id]);
+    const operations = await buildOperations(
+      [
+        entry('ope_producto', id, UpdateType.PUT, { nombre: 'Regla' }, 1),
+        ...variantIds.map((row, index) =>
+          entry('ope_variante', String(row.id), UpdateType.PUT, { id_producto_fk: id }, index + 2),
+        ),
+      ],
+      tables,
+      CLIENT_ID,
+      db.read,
+    );
+
+    const sent = operations[0]?.payload?.variants as Record<string, unknown>[];
+    const withoutCost = sent.find((variant) => variant.price === '12.00');
+    const zeroCost = sent.find((variant) => variant.price === '30.00');
+    expect(withoutCost).not.toHaveProperty('cost');
+    expect(withoutCost).toMatchObject({ name: null, sku: null });
+    expect(zeroCost).toMatchObject({ cost: '0.0000', name: 'Caja', sku: null });
   });
 });

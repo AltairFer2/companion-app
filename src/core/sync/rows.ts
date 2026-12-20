@@ -71,8 +71,12 @@ export function toApiPayload(
 ): Record<string, unknown> {
   const payload: Record<string, unknown> = {};
   for (const [field, local] of Object.entries(fields)) {
-    if (local.column in columns) {
-      payload[field] = toApiValue(columns[local.column], local.type);
+    if (!(local.column in columns)) {
+      continue;
+    }
+    const value = toApiValue(columns[local.column], local.type);
+    if (value !== null || !local.omitWhenNull) {
+      payload[field] = value;
     }
   }
   return payload;

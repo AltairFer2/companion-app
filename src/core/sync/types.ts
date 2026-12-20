@@ -16,6 +16,11 @@ export interface LocalColumn {
   /** Nombre en la base, en español: `nombre`. */
   column: string;
   type: LocalColumnType;
+  /**
+   * La API no acepta `null` en este campo: sin valor local no se sube y la API
+   * aplica su valor por omisión, igual que cuando el formulario no lo envía.
+   */
+  omitWhenNull?: boolean;
 }
 
 /** Campo de la API → su columna local. */
