@@ -144,6 +144,11 @@ function useConnection(
     let retry: ReturnType<typeof setTimeout> | undefined;
     const connect = async () => {
       try {
+        // Si la app abrió sin conexión, primero se renueva la sesión: los permisos
+        // vigentes de la API llegan antes de pedir el token o subir la cola.
+        if (!(await store.renewIfOpenedOffline())) {
+          throw new Error('La sesión todavía no se renueva.');
+        }
         // La dirección de PowerSync llega con el token: la decide la API.
         const { endpoint } = await authenticator.token();
         if (!cancelled) {

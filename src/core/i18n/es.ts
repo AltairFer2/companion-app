@@ -50,6 +50,8 @@ export const es = {
   'auth.signInTitle': 'Inicia sesión',
   'auth.signInWithGoogle': 'Continuar con Google',
   'auth.signOut': 'Cerrar sesión',
+  'auth.storageFailed':
+    'El almacén seguro de este equipo no pudo guardar ni leer tu sesión. Inicia sesión de nuevo.',
   'auth.tagline': 'Inventario y punto de venta para tu negocio',
   'auth.useAnotherAccount': 'Usar otra cuenta',
 

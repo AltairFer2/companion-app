@@ -1,3 +1,6 @@
+import type { SessionSummary } from '@/core/api';
+import { t } from '@/core/i18n';
+
 /**
  * Cómo viaja el token de renovación entre la app y la API.
  *
@@ -6,15 +9,42 @@
  */
 export type SessionTransport = 'body' | 'cookie';
 
+/** La sesión guardada en Android: el token de renovación y, si lo hay, el resumen de esa misma sesión. */
+export interface SavedSession {
+  refreshToken: string;
+  /**
+   * El resumen con que se abre la app sin conexión. Es `null` si la sesión se
+   * guardó antes de la 5.6, con el token solo: se completa al renovarla con la API.
+   */
+  summary: SessionSummary | null;
+}
+
+/**
+ * Fallo del almacén seguro del equipo al leer, guardar o borrar la sesión. Se
+ * distingue de los de la API y de la red: nunca abre una sesión sin conexión.
+ */
+export class StorageError extends Error {
+  constructor(cause?: unknown) {
+    super(t('auth.storageFailed'), { cause });
+    this.name = 'StorageError';
+  }
+}
+
 /**
  * Dónde se guarda la sesión entre una apertura de la app y la siguiente. El
  * token de acceso nunca se guarda: vive en memoria y dura minutos.
  */
 export interface TokenStorage {
   readonly transport: SessionTransport;
-  /** El token de renovación guardado. Con `cookie` siempre es `null`: lo tiene el navegador. */
-  read(): Promise<string | null>;
-  write(refreshToken: string): Promise<void>;
+  /** La sesión guardada. Con `cookie` siempre es `null`: el token lo tiene el navegador. */
+  read(): Promise<SavedSession | null>;
+  /**
+   * Guarda el token de renovación y el resumen de su sesión como una sola
+   * unidad: nunca queda el token de una sesión con el resumen de otra. Con
+   * `cookie` no guarda nada: la web solo recuerda el tema.
+   */
+  write(refreshToken: string, summary: SessionSummary): Promise<void>;
+  /** Borra la sesión guardada. */
   clear(): Promise<void>;
   /**
    * Con `cookie`, la app no puede borrar la sesión por su cuenta: solo la API
@@ -25,12 +55,87 @@ export interface TokenStorage {
   setSignOutPending(pending: boolean): Promise<void>;
 }
 
-/** Llave única bajo la que se guarda el token. Lleva el entorno para no mezclar `dev` con `test`. */
+/**
+ * Llave del formato anterior a la 5.6, que guardaba solo el token. Se sigue
+ * leyendo para no sacar de su sesión a quien actualiza la app, y se borra al
+ * guardar la sesión en el formato nuevo.
+ */
 export function storageKey(env: string): string {
   return `companion_${env}_refresh_token`;
+}
+
+/** Llave única de la sesión guardada (token y resumen juntos). Lleva el entorno para no mezclar `dev` con `test`. */
+export function sessionKey(env: string): string {
+  return `companion_${env}_session`;
+}
+
+/**
+ * Llave de la marca de sesión cerrada en Android: se pone antes de borrar la
+ * sesión y se quita al terminar. Si el borrado falla, la marca impide volver a
+ * abrir esa sesión, con o sin red. No guarda ningún dato de la sesión.
+ */
+export function closedSessionKey(env: string): string {
+  return `companion_${env}_session_closed`;
 }
 
 /** Llave de la marca de cierre pendiente. No guarda ningún token ni dato de la sesión. */
 export function signOutPendingKey(env: string): string {
   return `companion_${env}_sign_out_pending`;
+}
+
+/** Lo que se guarda: el entorno, el token y el resumen, con la sesión, persona y negocio a los que pertenece. */
+interface StoredSession {
+  env: string;
+  refresh_token: string;
+  session_id: string;
+  user_id: string;
+  business_id: string;
+  summary: SessionSummary;
+}
+
+/**
+ * La sesión lista para guardarse en una sola escritura. Sin el correo de la
+ * persona: los correos y teléfonos de personas no se guardan en el dispositivo.
+ */
+export function serializeSession(
+  env: string,
+  refreshToken: string,
+  summary: SessionSummary,
+): string {
+  const stored: StoredSession = {
+    env,
+    refresh_token: refreshToken,
+    session_id: summary.session_id,
+    user_id: summary.user.id,
+    business_id: summary.business.id,
+    summary: { ...summary, user: { ...summary.user, email: null } },
+  };
+  return JSON.stringify(stored);
+}
+
+/**
+ * La sesión guardada, solo si es de este entorno, trae su token y su resumen es
+ * de la misma sesión, persona y negocio con que se guardó. Cualquier otra cosa
+ * se ignora, como si no hubiera sesión.
+ */
+export function parseSession(env: string, raw: string | null): SavedSession | null {
+  if (!raw) {
+    return null;
+  }
+  try {
+    const stored = JSON.parse(raw) as Partial<StoredSession>;
+    const summary = stored.summary;
+    const matches =
+      stored.env === env &&
+      typeof stored.refresh_token === 'string' &&
+      stored.refresh_token !== '' &&
+      summary !== undefined &&
+      Array.isArray(summary.permissions) &&
+      summary.session_id === stored.session_id &&
+      summary.user.id === stored.user_id &&
+      summary.business.id === stored.business_id;
+    return matches ? { refreshToken: stored.refresh_token as string, summary } : null;
+  } catch {
+    return null;
+  }
 }

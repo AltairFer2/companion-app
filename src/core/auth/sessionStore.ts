@@ -10,12 +10,13 @@ import type {
   SwitchBusinessRequest,
   TokenSource,
 } from '@/core/api';
-import { ApiError, createApiClient, errorMessage } from '@/core/api';
+import { ApiError, NetworkError, createApiClient, errorMessage } from '@/core/api';
 import { t } from '@/core/i18n';
 
 import type { IdentityProvider } from './identity.types';
 import { SignInCancelledError } from './identity.types';
-import type { TokenStorage } from './tokenStorage.types';
+import type { SavedSession, TokenStorage } from './tokenStorage.types';
+import { StorageError } from './tokenStorage.types';
 
 /** Códigos con los que la API pide un paso más antes de abrir la sesión. */
 const REGISTRATION_REQUIRED = 'registro_requerido';
@@ -60,6 +61,11 @@ function businessesOf(error: ApiError): NamedReference[] {
  * El token de acceso vive solo en memoria. El de renovación lo guarda el
  * almacén seguro en Android; en el navegador viaja en una cookie que este
  * código nunca ve.
+ *
+ * En Android el resumen de la sesión se guarda junto al token, como una sola
+ * unidad: si al abrir la app la API no contesta por falta de comunicación, se
+ * entra con él, sin token de acceso, y la sesión se renueva con la API en
+ * cuanto vuelve la red. Un fallo del almacén seguro nunca abre la sesión.
  */
 export class SessionStore implements TokenSource {
   /** Cliente de la API que usa los tokens de esta sesión. */
@@ -75,6 +81,15 @@ export class SessionStore implements TokenSource {
   private pendingIdToken: string | null = null;
   /** Renovación en curso: varias peticiones con el token vencido comparten una sola. */
   private renewal: Promise<boolean> | null = null;
+  /** Resumen guardado con el token, para abrir sin conexión. Solo en Android. */
+  private savedSummary: SessionSummary | null = null;
+  /**
+   * Turno de la sesión vigente: sube cada vez que se abre una sesión nueva o se
+   * cierra. Una renovación, o una apertura, que contesta cuando el turno ya
+   * cambió llega tarde y se descarta: nunca reabre una sesión cerrada ni pisa
+   * a la más reciente, que es también la que quedó guardada.
+   */
+  private turn = 0;
 
   constructor({ baseUrl, identity, storage, fetch: doFetch }: SessionStoreOptions) {
     this.identity = identity;
@@ -102,6 +117,15 @@ export class SessionStore implements TokenSource {
     return this.renewal;
   }
 
+  /**
+   * Si la sesión se abrió sin conexión, con el resumen guardado, la renueva con
+   * la API: la persona sigue con los permisos que la API tenga hoy, o sale si ya
+   * no reconoce la sesión. Devuelve si la sesión puede hablar con la API.
+   */
+  renewIfOpenedOffline(): Promise<boolean> {
+    return this.accessToken ? Promise.resolve(true) : this.refresh();
+  }
+
   /** Al abrir la app: recupera la sesión con el token de renovación guardado. */
   async restore(): Promise<void> {
     if (await this.storage.isSignOutPending()) {
@@ -110,7 +134,15 @@ export class SessionStore implements TokenSource {
       this.setState({ status: 'signedOut' });
       return;
     }
-    this.refreshToken = await this.storage.read();
+    let saved: SavedSession | null;
+    try {
+      saved = await this.storage.read();
+    } catch (error) {
+      await this.failStorage(error);
+      return;
+    }
+    this.refreshToken = saved?.refreshToken ?? null;
+    this.savedSummary = saved?.summary ?? null;
     if (!this.usesCookie && !this.refreshToken) {
       this.setState({ status: 'signedOut' });
       return;
@@ -196,7 +228,7 @@ export class SessionStore implements TokenSource {
     try {
       const grant = await this.api.post<SessionGrant>('/auth/exchange/', body, this.sessionRoute());
       this.pendingIdToken = null;
-      await this.open(grant);
+      await this.open(grant, ++this.turn);
     } catch (error) {
       if (error instanceof ApiError && error.code === REGISTRATION_REQUIRED) {
         this.setState({ status: 'registrationRequired' });
@@ -215,7 +247,7 @@ export class SessionStore implements TokenSource {
     const grant = await this.api.post<SessionGrant>('/auth/switch/', body, {
       sessionCookie: this.usesCookie,
     });
-    await this.open(grant);
+    await this.open(grant, ++this.turn);
   }
 
   private get usesCookie(): boolean {
@@ -251,50 +283,108 @@ export class SessionStore implements TokenSource {
       return false;
     }
     const wasRestoring = this.state.status === 'restoring';
+    // La renovación sigue a la sesión vigente: si mientras espera se cierra o se
+    // abre otra, su respuesta ya no cuenta.
+    const turn = this.turn;
     try {
       const grant = await this.api.post<SessionGrant>(
         '/auth/refresh/',
         this.usesCookie ? {} : { refresh_token: this.refreshToken },
         this.sessionRoute(),
       );
-      await this.open(grant);
-      return true;
+      // Un fallo del almacén seguro lo resuelve `open`: cierra la sesión y avisa.
+      return await this.open(grant, turn);
     } catch (error) {
-      if (error instanceof ApiError) {
-        // La API ya no reconoce la sesión: venció o se cerró desde otro lado. En
-        // el navegador, al abrir la app, lo normal es que nunca la hubo: no se avisa.
-        const neverSignedIn = this.usesCookie && wasRestoring;
-        await this.close(neverSignedIn ? undefined : t('auth.sessionExpired'));
-        return false;
-      }
-      // Sin red no se pierde la sesión guardada: se conserva para el siguiente intento.
-      if (this.state.status === 'restoring') {
-        this.setState({ status: 'signedOut', notice: errorMessage(error) });
+      if (turn === this.turn) {
+        await this.renewalFailed(error, wasRestoring);
       }
       return false;
     }
   }
 
-  private async open(grant: SessionGrant): Promise<void> {
+  private async renewalFailed(error: unknown, wasRestoring: boolean): Promise<void> {
+    if (error instanceof ApiError) {
+      // La API ya no reconoce la sesión: venció o se cerró desde otro lado. En
+      // el navegador, al abrir la app, lo normal es que nunca la hubo: no se avisa.
+      const neverSignedIn = this.usesCookie && wasRestoring;
+      await this.close(neverSignedIn ? undefined : t('auth.sessionExpired'));
+      return;
+    }
+    // Sin respuesta válida de la API, la sesión guardada se conserva para el siguiente intento.
+    if (this.state.status !== 'restoring') {
+      return;
+    }
+    // Solo un fallo de comunicación abre con el resumen guardado (Android); con
+    // cualquier otro error, o sin resumen, la app espera a iniciar sesión.
+    const summary = error instanceof NetworkError ? this.savedSummary : null;
+    this.setState(
+      summary
+        ? { status: 'signedIn', summary }
+        : { status: 'signedOut', notice: errorMessage(error) },
+    );
+  }
+
+  /**
+   * Abre la sesión que entregó la API, si su turno sigue vigente. Si el almacén
+   * seguro no la pudo guardar, no la abre: cierra todo y avisa. Devuelve si quedó
+   * abierta.
+   */
+  private async open(grant: SessionGrant, turn: number): Promise<boolean> {
+    if (turn !== this.turn) {
+      // Llegó tarde: la sesión se cerró o se abrió otra mientras la API contestaba.
+      return false;
+    }
     if (!this.usesCookie) {
-      await this.storage.write(grant.refresh_token);
+      try {
+        await this.storage.write(grant.refresh_token, grant.summary);
+      } catch (error) {
+        if (turn === this.turn) {
+          await this.failStorage(error);
+        }
+        return false;
+      }
     }
     await this.storage.setSignOutPending(false);
+    if (turn !== this.turn) {
+      // Otra sesión empezó a abrirse o a cerrarse mientras esta se guardaba: queda
+      // la más reciente, la misma que el almacén guardó al final.
+      return false;
+    }
     // El token y el resumen cambian en el mismo instante: nada sale con el token
     // de un negocio mientras la app todavía cree estar en otro.
     this.accessToken = grant.access_token;
     if (!this.usesCookie) {
       this.refreshToken = grant.refresh_token;
     }
+    this.savedSummary = null;
     this.setState({ status: 'signedIn', summary: grant.summary });
+    return true;
+  }
+
+  /** El almacén seguro falló: la sesión se cierra con su aviso. Cualquier otro error sigue su curso. */
+  private async failStorage(error: unknown): Promise<void> {
+    if (!(error instanceof StorageError)) {
+      throw error;
+    }
+    await this.close(t('auth.storageFailed'));
   }
 
   private async close(notice?: string): Promise<void> {
+    this.turn += 1;
     this.accessToken = null;
     this.refreshToken = null;
     this.pendingIdToken = null;
-    await this.storage.clear();
-    this.setState({ status: 'signedOut', notice });
+    this.savedSummary = null;
+    let closeNotice = notice;
+    try {
+      await this.storage.clear();
+    } catch (error) {
+      if (!(error instanceof StorageError)) {
+        throw error;
+      }
+      closeNotice = t('auth.storageFailed');
+    }
+    this.setState({ status: 'signedOut', notice: closeNotice });
   }
 
   private setState(state: SessionState): void {

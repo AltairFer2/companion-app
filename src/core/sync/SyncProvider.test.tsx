@@ -2,11 +2,18 @@ import type { CrudEntry } from '@powersync/common';
 import { UpdateType } from '@powersync/common';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 
-import type { SessionStore } from '@/core/auth';
-import { useSessionStore, useSessionSummary } from '@/core/auth';
+import { SessionStore, useSessionStore, useSessionSummary } from '@/core/auth';
 import { t } from '@/core/i18n';
 import type { FakeHandler, FakeResponse } from '@/core/testing';
-import { createGrant, createSignedInStore, renderWithApp } from '@/core/testing';
+import {
+  createFakeApi,
+  createFakeIdentity,
+  createGrant,
+  createMemoryStorage,
+  createSignedInStore,
+  renderWithApp,
+  TEST_API_URL,
+} from '@/core/testing';
 import { Text } from '@/ui';
 
 import { SyncProvider, useLocalSource, useSyncStatus } from './SyncProvider';
@@ -377,6 +384,66 @@ describe('SyncProvider', () => {
         await jest.advanceTimersByTimeAsync(10_000);
       });
       expect(db.connections).toHaveLength(2);
+    } finally {
+      jest.useRealTimers();
+    }
+  });
+
+  it('si la app abrió sin conexión, al volver la red renueva la sesión y aplica sus permisos antes de conectar y subir', async () => {
+    jest.useFakeTimers();
+    try {
+      const db = new TestDatabase([BRANDS]);
+      const storage = createMemoryStorage('refresh-0');
+      let online = true;
+      const api = createFakeApi({
+        'POST /auth/refresh/': () => ({ body: createGrant(['catalogo.marca.ver'], 2) }),
+        'POST /sync/token/': () => ({ body: TOKEN }),
+        'GET /catalogs/': () => ({ body: {} }),
+      });
+      const doFetch: typeof fetch = (input, init) =>
+        online ? api.fetch(input, init) : Promise.reject(new TypeError('Network request failed'));
+      // Una apertura con red guarda el token y el resumen; la siguiente es sin red.
+      await new SessionStore({
+        baseUrl: TEST_API_URL,
+        identity: createFakeIdentity(),
+        storage,
+        fetch: doFetch,
+      }).restore();
+      api.requests.length = 0;
+      online = false;
+      const store = new SessionStore({
+        baseUrl: TEST_API_URL,
+        identity: createFakeIdentity(),
+        storage,
+        fetch: doFetch,
+      });
+      await store.restore();
+      expect(store.getAccessToken()).toBeNull();
+
+      await renderWithApp(
+        <SyncProvider
+          dbName="prueba"
+          onLocalChange={jest.fn()}
+          open={() => db.powerSync}
+          resources={[['/brands/', BRANDS]]}
+        >
+          <Status />
+        </SyncProvider>,
+        store,
+      );
+      await screen.findByText('sin conexión');
+      expect(db.connections).toHaveLength(0);
+
+      online = true;
+      await act(async () => {
+        await jest.advanceTimersByTimeAsync(10_000);
+      });
+
+      expect(db.connections).toHaveLength(1);
+      const order = api.requests.map((request) => `${request.method} ${request.path}`);
+      expect(order.indexOf('POST /auth/refresh/')).toBeGreaterThanOrEqual(0);
+      expect(order.indexOf('POST /auth/refresh/')).toBeLessThan(order.indexOf('POST /sync/token/'));
+      expect(store.getState()).toMatchObject({ summary: { permissions: ['catalogo.marca.ver'] } });
     } finally {
       jest.useRealTimers();
     }

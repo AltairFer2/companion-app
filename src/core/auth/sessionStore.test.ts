@@ -1,4 +1,4 @@
-import type { FakeHandler } from '@/core/testing';
+import type { FakeHandler, MemoryStorage } from '@/core/testing';
 import {
   createFakeApi,
   createFakeIdentity,
@@ -10,6 +10,10 @@ import {
 
 import { SignInCancelledError } from './identity.types';
 import { SessionStore } from './sessionStore';
+import { StorageError } from './tokenStorage.types';
+
+const STORAGE_FAILED =
+  'El almacén seguro de este equipo no pudo guardar ni leer tu sesión. Inicia sesión de nuevo.';
 
 function setup(routes: Record<string, FakeHandler>, storedToken: string | null = null) {
   const api = createFakeApi(routes);
@@ -319,9 +323,9 @@ describe('SessionStore', () => {
       };
       const write = storage.write;
       const setPending = storage.setSignOutPending;
-      storage.write = async (token) => {
+      storage.write = async (token, summary) => {
         snapshot();
-        await write(token);
+        await write(token, summary);
       };
       storage.setSignOutPending = async (pending) => {
         snapshot();
@@ -515,6 +519,302 @@ describe('SessionStore', () => {
       expect(storage.signOutPending()).toBe(false);
       expect(api.requestsTo('POST /auth/refresh/')).toHaveLength(1);
       expect(api.requestsTo('POST /auth/logout/')).toHaveLength(2);
+    });
+  });
+
+  describe('sin conexión al abrir, en Android (5.6)', () => {
+    const NO_NETWORK = () => Promise.reject(new TypeError('Network request failed'));
+    const VIEW = ['catalogo.producto.ver'];
+
+    /** Una sesión que ya se abrió con red: el token y su resumen quedan guardados. */
+    async function savedSession(routes: Record<string, FakeHandler> = {}) {
+      const { storage, store } = setup(
+        { 'POST /auth/refresh/': () => ({ body: createGrant(VIEW, 2) }), ...routes },
+        'refresh-1',
+      );
+      await store.restore();
+      return { storage, store };
+    }
+
+    /** Vuelve a abrir la app con lo guardado y la red que se indique. */
+    function reopen(storage: MemoryStorage, doFetch: typeof fetch = NO_NETWORK) {
+      return new SessionStore({
+        baseUrl: TEST_API_URL,
+        identity: createFakeIdentity(),
+        storage,
+        fetch: doFetch,
+      });
+    }
+
+    it('entra con el resumen guardado de la sesión, sus permisos y sin token de acceso', async () => {
+      const { storage } = await savedSession();
+      const store = reopen(storage);
+
+      await store.restore();
+
+      expect(store.getState()).toMatchObject({
+        status: 'signedIn',
+        summary: {
+          session_id: 'session-1',
+          user: { id: 'user-1' },
+          business: { id: 'business-1' },
+          permissions: VIEW,
+        },
+      });
+      expect(store.getAccessToken()).toBeNull();
+      expect(storage.current()).toBe('refresh-2');
+    });
+
+    it('guarda el token con su resumen, sin el correo de la persona ni el token de acceso', async () => {
+      const { storage } = await savedSession();
+
+      expect(storage.savedSession()).toContain('Ana López');
+      expect(storage.savedSession()).toContain('refresh-2');
+      expect(storage.savedSession()).not.toContain('ana@example.com');
+      expect(storage.savedSession()).not.toMatch(/access-/);
+    });
+
+    it('con red no usa el resumen guardado: manda lo que diga la API', async () => {
+      const { storage } = await savedSession();
+      const api = createFakeApi({
+        'POST /auth/refresh/': () => ({ body: createGrant(['catalogo.marca.ver'], 3) }),
+      });
+
+      const store = reopen(storage, api.fetch);
+      await store.restore();
+
+      expect(store.getState()).toMatchObject({ summary: { permissions: ['catalogo.marca.ver'] } });
+      expect(store.getAccessToken()).toBe('access-3');
+    });
+
+    it('una instalación anterior, con solo el token, sin red queda sin sesión', async () => {
+      const store = reopen(createMemoryStorage('refresh-1'));
+
+      await store.restore();
+
+      expect(store.getState()).toMatchObject({ status: 'signedOut' });
+    });
+
+    it('una instalación anterior, con solo el token, renueva con red y pasa al formato nuevo', async () => {
+      const storage = createMemoryStorage('refresh-1');
+      const api = createFakeApi({ 'POST /auth/refresh/': () => ({ body: createGrant(VIEW, 2) }) });
+
+      await reopen(storage, api.fetch).restore();
+      expect(api.requests[0]?.body).toEqual({ refresh_token: 'refresh-1' });
+      const offline = reopen(storage);
+      await offline.restore();
+
+      expect(offline.getState()).toMatchObject({
+        status: 'signedIn',
+        summary: { permissions: VIEW },
+      });
+      await expect(storage.read()).resolves.toMatchObject({ refreshToken: 'refresh-2' });
+    });
+
+    it('solo un fallo de comunicación abre con el resumen guardado', async () => {
+      const { storage } = await savedSession();
+      // La API contesta 200 pero sin sesión: no es un fallo de comunicación.
+      const api = createFakeApi({ 'POST /auth/refresh/': () => ({ body: {} }) });
+      const store = reopen(storage, api.fetch);
+
+      await store.restore();
+
+      expect(store.getState()).toMatchObject({ status: 'signedOut' });
+      expect(store.getAccessToken()).toBeNull();
+    });
+
+    it('si el almacén seguro no puede guardar la sesión renovada, no la abre ni sin conexión', async () => {
+      const { storage } = await savedSession();
+      const failing: MemoryStorage = {
+        ...storage,
+        write: () => Promise.reject(new StorageError(new Error('Keystore no disponible'))),
+      };
+      const api = createFakeApi({
+        'POST /auth/refresh/': () => ({ body: createGrant(['catalogo.marca.ver'], 3) }),
+      });
+
+      const store = reopen(failing, api.fetch);
+      await store.restore();
+
+      expect(store.getState()).toEqual({ status: 'signedOut', notice: STORAGE_FAILED });
+      expect(store.getAccessToken()).toBeNull();
+      expect(storage.current()).toBeNull();
+      const offline = reopen(storage);
+      await offline.restore();
+      expect(offline.getState()).toMatchObject({ status: 'signedOut' });
+    });
+
+    it('si el almacén seguro no se puede leer, queda sin sesión y avisa', async () => {
+      const { storage } = await savedSession();
+      const failing: MemoryStorage = {
+        ...storage,
+        read: () => Promise.reject(new StorageError(new Error('Keystore no disponible'))),
+      };
+      const store = reopen(failing);
+
+      await store.restore();
+
+      expect(store.getState()).toEqual({ status: 'signedOut', notice: STORAGE_FAILED });
+    });
+
+    it('al reconectar renueva la sesión y aplica los permisos vigentes de la API', async () => {
+      const { storage } = await savedSession();
+      let online = false;
+      const api = createFakeApi({
+        'POST /auth/refresh/': () => ({ body: createGrant(['catalogo.marca.ver'], 3) }),
+      });
+      const store = reopen(storage, (input, init) =>
+        online ? api.fetch(input, init) : NO_NETWORK(),
+      );
+      await store.restore();
+
+      await expect(store.renewIfOpenedOffline()).resolves.toBe(false);
+      expect(store.getState()).toMatchObject({
+        status: 'signedIn',
+        summary: { permissions: VIEW },
+      });
+
+      online = true;
+      await expect(store.renewIfOpenedOffline()).resolves.toBe(true);
+
+      expect(store.getAccessToken()).toBe('access-3');
+      expect(store.getState()).toMatchObject({ summary: { permissions: ['catalogo.marca.ver'] } });
+      await expect(storage.read()).resolves.toMatchObject({
+        refreshToken: 'refresh-3',
+        summary: { permissions: ['catalogo.marca.ver'] },
+      });
+      // Ya renovada, no vuelve a pedir la sesión.
+      await expect(store.renewIfOpenedOffline()).resolves.toBe(true);
+      expect(api.requestsTo('POST /auth/refresh/')).toHaveLength(1);
+    });
+
+    it('si al reconectar la API rechaza la sesión, sale, avisa y borra el resumen', async () => {
+      const { storage } = await savedSession();
+      let online = false;
+      const api = createFakeApi({
+        'POST /auth/refresh/': () => ({
+          status: 401,
+          body: { code: 'authentication_failed', message: 'La sesión se cerró.' },
+        }),
+      });
+      const store = reopen(storage, (input, init) =>
+        online ? api.fetch(input, init) : NO_NETWORK(),
+      );
+      await store.restore();
+      online = true;
+
+      await expect(store.renewIfOpenedOffline()).resolves.toBe(false);
+
+      expect(store.getState()).toEqual({
+        status: 'signedOut',
+        notice: 'Tu sesión venció. Inicia sesión de nuevo.',
+      });
+      expect(storage.current()).toBeNull();
+      expect(storage.savedSession()).toBeNull();
+      await reopen(storage).restore();
+      expect(storage.savedSession()).toBeNull();
+    });
+
+    it('una renovación que responde después de cerrar sesión no la vuelve a abrir', async () => {
+      let answer: (() => void) | null = null;
+      const { storage } = await savedSession();
+      const api = createFakeApi({
+        'POST /auth/refresh/': () =>
+          new Promise((resolve) => {
+            answer = () => resolve({ body: createGrant(['catalogo.marca.ver'], 3) });
+          }),
+        'POST /auth/logout/': () => ({ status: 204 }),
+      });
+      const online = reopen(storage, api.fetch);
+      const restoring = online.restore();
+      while (!answer) {
+        await new Promise((resolve) => setImmediate(resolve));
+      }
+      expect(online.getState()).toEqual({ status: 'restoring' });
+
+      // La sesión se cierra mientras la API todavía no contesta la renovación.
+      await online.signOut();
+      (answer as () => void)();
+      await restoring;
+
+      expect(online.getState()).toEqual({ status: 'signedOut' });
+      expect(online.getAccessToken()).toBeNull();
+      expect(storage.current()).toBeNull();
+      expect(storage.savedSession()).toBeNull();
+      const offline = reopen(storage);
+      await offline.restore();
+      expect(offline.getState()).toMatchObject({ status: 'signedOut' });
+    });
+
+    it('al cerrar sesión borra el token y el resumen, aunque no haya red', async () => {
+      const { storage } = await savedSession();
+      const store = reopen(storage);
+      await store.restore();
+
+      await store.signOut();
+
+      expect(store.getState()).toEqual({ status: 'signedOut' });
+      expect(storage.current()).toBeNull();
+      expect(storage.savedSession()).toBeNull();
+      const again = reopen(storage);
+      await again.restore();
+      expect(again.getState()).toEqual({ status: 'signedOut' });
+    });
+
+    it('al cambiar de negocio, sin red se abre el negocio nuevo con sus permisos', async () => {
+      const other = createGrant(['ventas.venta.crear'], 3);
+      other.summary.business = { ...other.summary.business, id: 'business-2', name: 'Sol' };
+      other.summary.session_id = 'session-2';
+      const { storage, store } = await savedSession({
+        'POST /auth/switch/': () => ({ body: other }),
+      });
+
+      await store.switchBusiness('business-2');
+      const reopened = reopen(storage);
+      await reopened.restore();
+
+      expect(reopened.getState()).toMatchObject({
+        status: 'signedIn',
+        summary: {
+          session_id: 'session-2',
+          business: { id: 'business-2' },
+          permissions: ['ventas.venta.crear'],
+        },
+      });
+    });
+
+    it('si entra otra persona, sin red nunca se abre con el resumen de la anterior', async () => {
+      const next = createGrant(['catalogo.marca.ver'], 4);
+      next.summary.user = { ...next.summary.user, id: 'user-2', name: 'Beto Ruiz' };
+      next.summary.session_id = 'session-4';
+      const { storage, store } = await savedSession({
+        'POST /auth/logout/': () => ({ status: 204 }),
+        'POST /auth/exchange/': () => ({ body: next }),
+      });
+
+      await store.signOut();
+      await store.signInWithGoogle();
+      const reopened = reopen(storage);
+      await reopened.restore();
+
+      expect(reopened.getState()).toMatchObject({
+        status: 'signedIn',
+        summary: { user: { id: 'user-2' }, permissions: ['catalogo.marca.ver'] },
+      });
+      expect(storage.savedSession()).not.toContain('Ana López');
+    });
+
+    it('en el navegador nunca se abre sin conexión', async () => {
+      const storage = createMemoryStorage(null, 'cookie');
+      const online = createFakeApi({ 'POST /auth/refresh/': () => ({ body: createGrant(VIEW) }) });
+      await reopen(storage, online.fetch).restore();
+
+      const store = reopen(storage);
+      await store.restore();
+
+      expect(store.getState()).toMatchObject({ status: 'signedOut' });
+      await expect(storage.read()).resolves.toBeNull();
+      expect(storage.savedSession()).toBeNull();
     });
   });
 });

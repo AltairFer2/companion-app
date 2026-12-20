@@ -1,3 +1,5 @@
+import { createSummary } from '@/core/testing';
+
 import { createTokenStorage } from './tokenStorage.web';
 
 /** `localStorage` mínimo: en las pruebas no hay navegador. */
@@ -17,11 +19,11 @@ function installLocalStorage(): Map<string, string> {
 }
 
 describe('almacén de la sesión en el navegador', () => {
-  it('nunca guarda el token de renovación', async () => {
+  it('nunca guarda el token de renovación ni el resumen de la sesión', async () => {
     const items = installLocalStorage();
     const storage = createTokenStorage('dev');
 
-    await storage.write('refresh-secreto');
+    await storage.write('refresh-secreto', createSummary(['catalogo.producto.ver']));
 
     expect(storage.transport).toBe('cookie');
     await expect(storage.read()).resolves.toBeNull();

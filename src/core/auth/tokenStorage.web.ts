@@ -16,6 +16,7 @@ export function createTokenStorage(env: string): TokenStorage {
   return {
     transport: 'cookie',
     read: () => Promise.resolve(null),
+    // Ni el token ni el resumen: la web no abre sin conexión al recargar.
     write: () => Promise.resolve(),
     clear: () => Promise.resolve(),
     isSignOutPending: () => Promise.resolve(globalThis.localStorage.getItem(key) === PENDING),

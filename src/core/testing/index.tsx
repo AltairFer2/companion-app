@@ -9,6 +9,7 @@ import type { ReactElement } from 'react';
 import type { SessionGrant, SessionSummary } from '@/core/api';
 import type { IdentityProvider, SessionTransport, TokenStorage } from '@/core/auth';
 import { SessionStore } from '@/core/auth';
+import { parseSession, serializeSession } from '@/core/auth/tokenStorage.types';
 import { AppProviders } from '@/core/navigation';
 
 export const TEST_API_URL = 'http://api.test';
@@ -120,36 +121,51 @@ export function createGrant(permissions: readonly string[] = [], sequence = 1): 
 }
 
 export interface MemoryStorage extends TokenStorage {
-  /** Lo que hay guardado en este momento. */
+  /** El token de renovación guardado en este momento. */
   current(): string | null;
+  /** La sesión guardada tal como quedó, para revisar qué se guarda de la persona. */
+  savedSession(): string | null;
   /** Si quedó marcado un cierre de sesión por terminar. */
   signOutPending(): boolean;
 }
 
+/** Entorno del almacén en memoria. */
+const MEMORY_ENV = 'test';
+
 /**
- * Almacén en memoria. Con `cookie` se comporta como el del navegador: nunca
- * guarda el token, porque viaja en una cookie que la app no ve.
+ * Almacén en memoria. Con `body` guarda el token y el resumen juntos, como en
+ * Android; un token inicial sin resumen equivale a una instalación anterior a
+ * la 5.6. Con `cookie` se comporta como el del navegador: nunca guarda nada de
+ * la sesión, porque viaja en una cookie que la app no ve.
  */
 export function createMemoryStorage(
   initial: string | null = null,
   transport: SessionTransport = 'body',
 ): MemoryStorage {
-  let value = initial;
+  let legacyToken = initial;
+  let session: string | null = null;
   let pending = false;
   const keepsToken = transport === 'body';
+  const saved = () => parseSession(MEMORY_ENV, session);
   return {
     transport,
-    current: () => value,
+    current: () => saved()?.refreshToken ?? legacyToken,
+    savedSession: () => session,
     signOutPending: () => pending,
-    read: () => Promise.resolve(value),
-    write: (refreshToken) => {
+    read: () =>
+      Promise.resolve(
+        saved() ?? (legacyToken ? { refreshToken: legacyToken, summary: null } : null),
+      ),
+    write: (refreshToken, summary) => {
       if (keepsToken) {
-        value = refreshToken;
+        session = serializeSession(MEMORY_ENV, refreshToken, summary);
+        legacyToken = null;
       }
       return Promise.resolve();
     },
     clear: () => {
-      value = null;
+      legacyToken = null;
+      session = null;
       return Promise.resolve();
     },
     isSignOutPending: () => Promise.resolve(pending),
