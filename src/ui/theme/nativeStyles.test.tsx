@@ -17,6 +17,7 @@ import {
 
 import { Button } from '../actions/Button';
 import { Icon } from '../icons/Icon';
+import { Tile } from '../data/Tile';
 import { Columns } from '../layout/Columns';
 import { NeonDivider } from '../neon/NeonDivider';
 import { tailwindTheme as theme, THEME_NAMES, themeColor } from '../testing/tailwindTheme';
@@ -43,6 +44,10 @@ function compileProjectCssForAndroid(): string {
 const nativeColor = (hex: string) => `rgba(${hexToChannels(hex).split(' ').join(', ')}, 1)`;
 
 const pixels = (value: string) => Number.parseInt(value, 10);
+
+/** Alto de diseño del mosaico de catálogo: 144 px en teléfono y 160 px en pantalla grande. */
+const TILE_HEIGHT_COMPACT = 144;
+const TILE_HEIGHT_EXPANDED = 160;
 
 describe('estilos nativos del tema', () => {
   let projectCss: string;
@@ -172,5 +177,28 @@ describe('estilos nativos del tema', () => {
     });
 
     expect(screen.getByTestId('columns')).toHaveStyle({ flexDirection: 'row' });
+  });
+
+  it('el mosaico de catálogo tiene alto fijo en teléfono y en pantalla grande', async () => {
+    // Sin `h-36` en la escala, en Android el mosaico quedaba sin alto y algunos se
+    // colapsaban hasta mostrar solo el precio.
+    native.vw[INTERNAL_SET](COMPACT_TEST_WIDTH);
+    await render(
+      <Tile
+        colorSeed="Cuadernos"
+        icon="package-variant"
+        onPress={jest.fn()}
+        subtitle="$8.00"
+        testID="tile"
+        title="Lápiz"
+      />,
+    );
+    expect(screen.getByTestId('tile')).toHaveStyle({ height: TILE_HEIGHT_COMPACT });
+
+    await act(async () => {
+      native.vw[INTERNAL_SET](EXPANDED_TEST_WIDTH);
+    });
+
+    expect(screen.getByTestId('tile')).toHaveStyle({ height: TILE_HEIGHT_EXPANDED });
   });
 });

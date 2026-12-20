@@ -153,6 +153,7 @@ module.exports = {
       20: '80px',
       24: '96px',
       32: '128px',
+      36: '144px',
       40: '160px',
       // Objetivos táctiles mínimos para uso en mostrador.
       'touch-sm': '40px',
