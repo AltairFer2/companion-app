@@ -3,6 +3,7 @@ import { Redirect, Slot, usePathname, useRouter } from 'expo-router';
 import { useCallback, useMemo } from 'react';
 
 import { useSession, useSessionStore } from '@/core/auth';
+import { useCatalogs } from '@/core/catalogs';
 import { getConfig } from '@/core/config';
 import { t } from '@/core/i18n';
 import { useMediaUrl } from '@/core/media';
@@ -24,6 +25,17 @@ export const LOCAL_RESOURCES: LocalResources = modules.flatMap((module) =>
     resource.local ? [[resource.path, resource.local] as const] : [],
   ),
 );
+
+/**
+ * Pide los catálogos fijos al entrar, sin esperar a que una pantalla los use:
+ * así las unidades ya quedaron guardadas si la app se abre después sin conexión.
+ * Va dentro de `SyncProvider` para enterarse de que la conexión volvió: si la
+ * petición falló por abrir sin red, se repite aunque la persona siga en Inicio.
+ */
+function PreloadCatalogs() {
+  useCatalogs();
+  return null;
+}
 
 /**
  * Marco de las pantallas con sesión: menú según permisos, negocio y persona.
@@ -85,6 +97,7 @@ export function ProtectedLayout() {
         onLocalChange={refreshLocal}
         resources={LOCAL_RESOURCES}
       >
+        <PreloadCatalogs />
         <Slot />
       </SyncProvider>
     </AppShell>

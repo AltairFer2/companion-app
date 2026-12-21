@@ -6,10 +6,11 @@ import { QueryClient } from '@tanstack/react-query';
 import { render } from '@testing-library/react-native';
 import type { ReactElement } from 'react';
 
-import type { SessionGrant, SessionSummary } from '@/core/api';
+import type { CatalogRow, SessionGrant, SessionSummary } from '@/core/api';
 import type { IdentityProvider, SessionTransport, TokenStorage } from '@/core/auth';
 import { SessionStore } from '@/core/auth';
 import { parseSession, serializeSession } from '@/core/auth/tokenStorage.types';
+import type { UnitStorage } from '@/core/catalogs';
 import { AppProviders } from '@/core/navigation';
 
 export const TEST_API_URL = 'http://api.test';
@@ -203,7 +204,24 @@ export async function createSignedInStore(
   return { store, api };
 }
 
-/** Dibuja una pantalla con los proveedores de la app y una sesión dada. */
+export interface MemoryUnitStorage extends UnitStorage {
+  /** Las unidades guardadas en este momento. */
+  current(): CatalogRow[] | null;
+}
+
+/** Copia de las unidades en memoria. Con unidades iniciales equivale a un equipo que ya las bajó. */
+export function createMemoryUnitStorage(initial: CatalogRow[] | null = null): MemoryUnitStorage {
+  let units = initial;
+  return {
+    current: () => units,
+    read: () => Promise.resolve(units),
+    write: (next) => {
+      units = [...next];
+      return Promise.resolve();
+    },
+  };
+}
+
 /** Caché de las pruebas: sin reintentos, para que un error se vea al primer intento. */
 function createTestQueryClient(): QueryClient {
   return new QueryClient({
@@ -211,9 +229,17 @@ function createTestQueryClient(): QueryClient {
   });
 }
 
-export function renderWithApp(ui: ReactElement, store: SessionStore) {
+/**
+ * Dibuja una pantalla con los proveedores de la app y una sesión dada. Sin
+ * `unitStorage`, el equipo empieza sin copia de las unidades.
+ */
+export function renderWithApp(
+  ui: ReactElement,
+  store: SessionStore,
+  unitStorage: UnitStorage = createMemoryUnitStorage(),
+) {
   return render(
-    <AppProviders createClient={createTestQueryClient} store={store}>
+    <AppProviders createClient={createTestQueryClient} store={store} unitStorage={unitStorage}>
       {ui}
     </AppProviders>,
   );

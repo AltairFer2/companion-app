@@ -8,6 +8,8 @@ import { useEffect, useMemo } from 'react';
 import { ApiError } from '@/core/api';
 import type { SessionState, SessionStore } from '@/core/auth';
 import { SessionProvider, useSession } from '@/core/auth';
+import type { UnitStorage } from '@/core/catalogs';
+import { UnitStorageContext } from '@/core/catalogs';
 import { ProfileThemeProvider, SaveThemeToProfile } from '@/core/settings';
 import { ToastProvider } from '@/ui';
 
@@ -57,9 +59,10 @@ function SessionQueryClient({
 
 export interface AppProvidersProps {
   children: ReactNode;
-  /** Las pruebas pasan su propia sesión y cómo crear su caché. */
+  /** Las pruebas pasan su propia sesión, cómo crear su caché y dónde guardar las unidades. */
   store?: SessionStore;
   createClient?: () => QueryClient;
+  unitStorage?: UnitStorage;
 }
 
 /**
@@ -71,16 +74,19 @@ export function AppProviders({
   children,
   store,
   createClient = createQueryClient,
+  unitStorage,
 }: AppProvidersProps) {
   return (
     <SessionProvider store={store}>
       <SessionQueryClient createClient={createClient}>
-        <ProfileThemeProvider>
-          <ToastProvider>
-            <SaveThemeToProfile />
-            {children}
-          </ToastProvider>
-        </ProfileThemeProvider>
+        <UnitStorageContext.Provider value={unitStorage ?? null}>
+          <ProfileThemeProvider>
+            <ToastProvider>
+              <SaveThemeToProfile />
+              {children}
+            </ToastProvider>
+          </ProfileThemeProvider>
+        </UnitStorageContext.Provider>
       </SessionQueryClient>
     </SessionProvider>
   );
