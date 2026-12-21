@@ -166,6 +166,7 @@ describe('un error de acceso al abrir la base (regresión)', () => {
     });
     expect(randomBytes).toHaveBeenCalledTimes(1);
     expect(secureStore.setItemAsync).toHaveBeenCalledTimes(1);
-    await expect(SecureStore.getItemAsync(KEY_NAME)).resolves.toHaveLength(64);
+    // Una base nueva guarda su llave cruda: `x'<64 hex>'`.
+    await expect(SecureStore.getItemAsync(KEY_NAME)).resolves.toMatch(/^x'[0-9a-f]{64}'$/);
   });
 });

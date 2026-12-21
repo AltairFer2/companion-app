@@ -19,6 +19,7 @@ const FILE = 'companion_dev_negocio-1_persona-1.db';
 const KEY_NAME = 'companion_dev_negocio-1_persona-1_key';
 const BYTES = Uint8Array.from({ length: DATABASE_KEY_BYTES }, (_, index) => index);
 const HEX_KEY = Array.from(BYTES, (byte) => byte.toString(16).padStart(2, '0')).join('');
+const RAW_KEY = `x'${HEX_KEY}'`;
 
 /** Lo que hay en el archivo; cuenta cuántas veces se miró. */
 function fileWith(state: DatabaseFile) {
@@ -38,23 +39,52 @@ describe('databaseKeyName', () => {
 });
 
 describe('resolveEncryption', () => {
-  it('una base nueva recibe 32 bytes del generador seguro, guardados en SecureStore', async () => {
+  it('una base nueva recibe 32 bytes del generador seguro, guardados como llave cruda', async () => {
     const result = await resolveEncryption(FILE, fileWith('absent'));
     expect(randomBytes).toHaveBeenCalledWith(DATABASE_KEY_BYTES);
-    expect(result).toEqual({ kind: 'encrypted', key: HEX_KEY });
+    expect(result).toEqual({ kind: 'encrypted', key: RAW_KEY });
     expect(HEX_KEY).toHaveLength(DATABASE_KEY_BYTES * 2);
-    await expect(SecureStore.getItemAsync(KEY_NAME)).resolves.toBe(HEX_KEY);
+    // Una sola entrada, con el valor exacto que recibe SQLCipher.
+    await expect(SecureStore.getItemAsync(KEY_NAME)).resolves.toBe(RAW_KEY);
+    expect(secureStore.setItemAsync).toHaveBeenCalledTimes(1);
   });
 
-  it('con su llave guardada, la usa sin mirar el archivo ni crear otra', async () => {
-    await SecureStore.setItemAsync(KEY_NAME, 'llave-guardada');
+  it.each([
+    ['cruda', RAW_KEY],
+    ['del formato anterior', HEX_KEY],
+  ])(
+    'con su llave %s guardada, la usa tal cual sin mirar el archivo ni crear otra',
+    async (_format, saved) => {
+      await SecureStore.setItemAsync(KEY_NAME, saved);
+      const inspect = fileWith('encrypted');
+      await expect(resolveEncryption(FILE, inspect)).resolves.toEqual({
+        kind: 'encrypted',
+        key: saved,
+      });
+      expect(inspect).not.toHaveBeenCalled();
+      expect(randomBytes).not.toHaveBeenCalled();
+    },
+  );
+
+  it.each([
+    ['vacía', ''],
+    ['con otro texto', 'llave-guardada'],
+    ['corta', HEX_KEY.slice(2)],
+    ['en mayúsculas', HEX_KEY.toUpperCase()],
+    ['cruda sin cerrar', `x'${HEX_KEY}`],
+    ['cruda con la X mayúscula', `X'${HEX_KEY}'`],
+  ])('una entrada %s no abre la base ni se reemplaza', async (_case, saved) => {
+    await SecureStore.setItemAsync(KEY_NAME, saved);
+    secureStore.setItemAsync.mockClear();
     const inspect = fileWith('encrypted');
     await expect(resolveEncryption(FILE, inspect)).resolves.toEqual({
-      kind: 'encrypted',
-      key: 'llave-guardada',
+      kind: 'locked',
+      reason: 'failed',
     });
     expect(inspect).not.toHaveBeenCalled();
     expect(randomBytes).not.toHaveBeenCalled();
+    expect(secureStore.setItemAsync).not.toHaveBeenCalled();
+    await expect(SecureStore.getItemAsync(KEY_NAME)).resolves.toBe(saved);
   });
 
   it('una base que ya existía en claro sigue en claro: no se migra ni recibe llave', async () => {

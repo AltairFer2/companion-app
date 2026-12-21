@@ -21,13 +21,30 @@ export function databaseKeyName(dbFilename: string): string {
   return `${dbFilename.replace(/\.db$/, '')}_key`;
 }
 
+/**
+ * La entrada de SecureStore es el valor exacto que recibe SQLCipher, en uno de
+ * dos formatos, y se usa tal como se guardó:
+ * - llave cruda `x'<64 hex>'`: la de toda base nueva. SQLCipher la usa sin
+ *   derivarla, porque ya son 32 bytes aleatorios;
+ * - 64 hex sin más: el formato anterior. SQLCipher la toma como contraseña y la
+ *   deriva con PBKDF2. Las bases que ya existen la conservan: los dos formatos
+ *   dan llaves distintas, así que cambiarla dejaría la base sin abrir.
+ */
+const RAW_KEY_ENTRY = /^x'[0-9a-f]{64}'$/;
+const PASSPHRASE_KEY_ENTRY = /^[0-9a-f]{64}$/;
+
+/** Si una entrada guardada tiene uno de los dos formatos que abren una base. */
+export function isKeyEntry(entry: string): boolean {
+  return RAW_KEY_ENTRY.test(entry) || PASSPHRASE_KEY_ENTRY.test(entry);
+}
+
 function toHex(bytes: Uint8Array): string {
   return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
 }
 
 /** Crea la llave con el generador seguro del sistema y confirma que quedó guardada. */
 async function createKey(name: string): Promise<DatabaseEncryption> {
-  const key = toHex(await getRandomBytesAsync(DATABASE_KEY_BYTES));
+  const key = `x'${toHex(await getRandomBytesAsync(DATABASE_KEY_BYTES))}'`;
   try {
     await SecureStore.setItemAsync(name, key);
     if ((await SecureStore.getItemAsync(name)) === key) {
@@ -56,8 +73,12 @@ export async function resolveEncryption(
   } catch {
     return { kind: 'locked', reason: 'failed' };
   }
-  if (saved) {
-    return { kind: 'encrypted', key: saved };
+  if (saved !== null) {
+    // Una entrada que no es llave no abre la base, pero tampoco se reemplaza:
+    // la base y su cola se conservan y la app muestra el error.
+    return isKeyEntry(saved)
+      ? { kind: 'encrypted', key: saved }
+      : { kind: 'locked', reason: 'failed' };
   }
   let file: DatabaseFile;
   try {
