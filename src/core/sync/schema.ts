@@ -55,12 +55,35 @@ function collectColumns(tables: readonly LocalTable[]): Map<string, Columns> {
 }
 
 /**
+ * Lo que la cola necesita para seguir después de cerrar la app. Son tablas solo del
+ * dispositivo (`localOnly`): no bajan, no suben y no pasan por la cola.
+ *
+ * - `SENT_TABLE`: las operaciones de una transacción tal como se mandaron la
+ *   primera vez, para repetirlas idénticas (misma llave, mismo contenido).
+ * - `ACCEPTED_TABLE`: por registro, la versión que se capturó y la que se mandó en
+ *   el último guardado que la API aceptó.
+ */
+export const SENT_TABLE = 'local_envio_pendiente';
+export const ACCEPTED_TABLE = 'local_version_aceptada';
+
+const DEVICE_TABLES: Record<string, Table> = {
+  [SENT_TABLE]: new Table(
+    { operaciones: column.text, versiones_capturadas: column.text },
+    { localOnly: true },
+  ),
+  [ACCEPTED_TABLE]: new Table(
+    { version_capturada: column.integer, version_enviada: column.integer },
+    { localOnly: true },
+  ),
+};
+
+/**
  * El esquema local con lo que declaran los recursos. Cada tabla guarda en sus
  * cambios la versión que conocía la app (`trackMetadata`), para que el servidor
  * detecte si otra persona la cambió antes.
  */
 export function buildSchema(tables: readonly LocalTable[]): Schema {
-  const definitions: Record<string, Table> = {};
+  const definitions: Record<string, Table> = { ...DEVICE_TABLES };
   for (const [name, columns] of collectColumns(tables)) {
     const shape = Object.fromEntries(
       [...columns].map(([columnName, type]) => [columnName, columnType(type)]),

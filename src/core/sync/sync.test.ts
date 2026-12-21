@@ -125,11 +125,17 @@ describe('esquema local', () => {
     const schema = buildSchema(TABLES);
     const byName = new Map(schema.tables.map((table) => [table.name, table]));
     expect([...byName.keys()].sort()).toEqual([
+      'local_envio_pendiente',
+      'local_version_aceptada',
       'ope_marca',
       'ope_producto',
       'ope_producto_impuesto',
       'ope_variante',
     ]);
+    // Lo que la cola guarda para sí no baja ni sube.
+    expect(byName.get('local_envio_pendiente')?.localOnly).toBe(true);
+    expect(byName.get('local_version_aceptada')?.localOnly).toBe(true);
+    expect(byName.get('ope_producto')?.localOnly).toBe(false);
     const products = byName.get('ope_producto');
     expect(products?.trackMetadata).toBe(true);
     expect(products?.columns.map((column) => column.name)).toEqual(

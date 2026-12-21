@@ -241,7 +241,11 @@ function useLocalChanges(database: CommonPowerSyncDatabase, schema: Schema, onCh
     () =>
       database.onChange(
         { onChange: () => changed() },
-        { tables: schema.tables.map((table) => table.name), throttleMs: CHANGE_THROTTLE_MS },
+        {
+          // Lo que la cola guarda para sí no cambia nada en pantalla.
+          tables: schema.tables.filter((table) => !table.localOnly).map((table) => table.name),
+          throttleMs: CHANGE_THROTTLE_MS,
+        },
       ),
     [database, schema],
   );

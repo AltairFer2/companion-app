@@ -8,6 +8,7 @@ import { SessionChangedError } from './authenticator';
 import { childPayload } from './localData';
 import type { LocalRow } from './rows';
 import { STATUS_ACTIVE, STATUS_COLUMN, STATUS_INACTIVE, toApiPayload } from './rows';
+import { ACCEPTED_TABLE, SENT_TABLE } from './schema';
 import type { LocalChild, LocalTable, RejectedChange } from './types';
 
 /**
@@ -17,6 +18,13 @@ import type { LocalChild, LocalTable, RejectedChange } from './types';
  * en español. Aquí se agrupan por registro y se convierten en las operaciones
  * de la API, con los mismos campos que usa el formulario. Un producto viaja
  * completo, con sus presentaciones y sus impuestos, como lo recibe la API.
+ *
+ * Varios guardados sin conexión del mismo registro capturan la misma versión. La
+ * API sube la versión exactamente una vez por cambio aceptado, así que, cuando
+ * acepta uno, el siguiente de esa cadena sale con la versión que mandó el
+ * anterior más uno. Eso se apunta en la base local y sobrevive a cerrar la app.
+ * Nunca se toma la versión vigente del servidor: si otro dispositivo cambió el
+ * registro entre los dos envíos, el servidor va más adelante y el conflicto sale.
  */
 
 export type SyncOperation = Schemas['UploadOperationRequest'];
@@ -136,7 +144,8 @@ function versionFrom(metadata: string | undefined): number | null {
   }
 }
 
-async function currentVersion(group: Group, read: ReadLocal): Promise<number | null> {
+/** La versión que conocía la app al guardar, o la de la fila si solo cambiaron hijas. */
+async function capturedVersion(group: Group, read: ReadLocal): Promise<number | null> {
   const fromEntry = versionFrom(group.entry?.metadata);
   if (fromEntry !== null) {
     return fromEntry;
@@ -145,11 +154,38 @@ async function currentVersion(group: Group, read: ReadLocal): Promise<number | n
   return typeof row?.version === 'number' ? row.version : null;
 }
 
+function chainId(table: string, id: string): string {
+  return `${table}:${id}`;
+}
+
+/**
+ * Si la API ya aceptó un guardado de este dispositivo hecho sobre la misma versión,
+ * ese guardado la subió exactamente una vez: este sale con la que mandó más uno.
+ */
+async function versionToSend(
+  table: string,
+  id: string,
+  captured: number,
+  read: ReadLocal,
+): Promise<number> {
+  const [accepted] = await read(
+    `SELECT version_enviada FROM "${ACCEPTED_TABLE}" WHERE id = ? AND version_capturada = ?`,
+    [chainId(table, id), captured],
+  );
+  return typeof accepted?.version_enviada === 'number' ? accepted.version_enviada + 1 : captured;
+}
+
+/** Una operación lista para mandarse, con la versión que se capturó al guardar. */
+interface Planned {
+  operation: SyncOperation;
+  captured: number | null;
+}
+
 async function toOperation(
   group: Group,
   clientId: string,
   read: ReadLocal,
-): Promise<SyncOperation | null> {
+): Promise<Planned | null> {
   const { root, entry } = group;
   if (entry?.op === UpdateType.DELETE) {
     // La app nunca borra: inactiva. Un borrado no tiene a dónde ir.
@@ -165,16 +201,32 @@ async function toOperation(
       payload[field] = await childrenPayload(child, group.id, read);
     }
   }
+  const captured = creates ? null : await capturedVersion(group, read);
   if (!creates) {
-    payload.version = await currentVersion(group, read);
+    payload.version =
+      captured === null ? null : await versionToSend(root.table, group.id, captured, read);
   }
   return {
-    key: `${clientId}:${group.firstClientId}`,
-    table: root.table,
-    action: creates ? 'create' : deactivates ? 'deactivate' : 'update',
-    id: group.id,
-    payload: deactivates ? { version: payload.version } : payload,
+    operation: {
+      key: `${clientId}:${group.firstClientId}`,
+      table: root.table,
+      action: creates ? 'create' : deactivates ? 'deactivate' : 'update',
+      id: group.id,
+      payload: deactivates ? { version: payload.version } : payload,
+    },
+    captured,
   };
+}
+
+async function planOperations(
+  entries: readonly CrudEntry[],
+  tables: readonly LocalTable[],
+  clientId: string,
+  read: ReadLocal,
+): Promise<Planned[]> {
+  const groups = await groupEntries(entries, tables, read);
+  const planned = await Promise.all(groups.map((group) => toOperation(group, clientId, read)));
+  return planned.filter((item): item is Planned => item !== null);
 }
 
 /** Las operaciones de `/sync/upload/` que corresponden a una transacción local. */
@@ -184,9 +236,8 @@ export async function buildOperations(
   clientId: string,
   read: ReadLocal,
 ): Promise<SyncOperation[]> {
-  const groups = await groupEntries(entries, tables, read);
-  const operations = await Promise.all(groups.map((group) => toOperation(group, clientId, read)));
-  return operations.filter((operation): operation is SyncOperation => operation !== null);
+  const planned = await planOperations(entries, tables, clientId, read);
+  return planned.map((item) => item.operation);
 }
 
 /**
@@ -240,6 +291,81 @@ function rejectionOf(operation: SyncOperation, result: UploadResult): RejectedCh
   };
 }
 
+/** La transacción se reconoce por su primera entrada: PowerSync nunca repite ese número. */
+function sentId(crud: readonly CrudEntry[]): string {
+  return String(crud[0]?.clientId ?? '');
+}
+
+/**
+ * Las operaciones de la transacción. Si ya se mandaron una vez, se repiten tal
+ * cual: la llave y el contenido no cambian aunque después cambien las filas
+ * locales o se acepten otros guardados. Si no, se arman y se guardan antes de
+ * mandarlas.
+ */
+async function operationsToSend(
+  database: CommonPowerSyncDatabase,
+  crud: readonly CrudEntry[],
+  tables: readonly LocalTable[],
+  clientId: string,
+  read: ReadLocal,
+): Promise<Planned[]> {
+  const id = sentId(crud);
+  const [sent] = await read(
+    `SELECT operaciones, versiones_capturadas FROM "${SENT_TABLE}" WHERE id = ?`,
+    [id],
+  );
+  if (typeof sent?.operaciones === 'string' && typeof sent.versiones_capturadas === 'string') {
+    const operations = JSON.parse(sent.operaciones) as SyncOperation[];
+    const captured = JSON.parse(sent.versiones_capturadas) as (number | null)[];
+    return operations.map((operation, index) => ({
+      operation,
+      captured: captured[index] ?? null,
+    }));
+  }
+  const planned = await planOperations(crud, tables, clientId, read);
+  if (planned.length > 0) {
+    await database.execute(
+      `INSERT INTO "${SENT_TABLE}" (id, operaciones, versiones_capturadas) VALUES (?, ?, ?)`,
+      [
+        id,
+        JSON.stringify(planned.map((item) => item.operation)),
+        JSON.stringify(planned.map((item) => item.captured)),
+      ],
+    );
+  }
+  return planned;
+}
+
+/**
+ * Apunta, por registro, lo que la API aceptó: la versión capturada y la mandada.
+ * Un rechazo no apunta nada, así que nunca hace avanzar la versión.
+ */
+async function rememberAccepted(
+  database: CommonPowerSyncDatabase,
+  planned: readonly Planned[],
+  results: readonly UploadResult[],
+): Promise<void> {
+  const accepted = planned.filter(
+    ({ operation, captured }, index) =>
+      results[index]?.status === 'accepted' &&
+      captured !== null &&
+      typeof operation.payload?.version === 'number',
+  );
+  if (accepted.length === 0) {
+    return;
+  }
+  await database.writeTransaction(async (tx) => {
+    for (const { operation, captured } of accepted) {
+      const id = chainId(operation.table, operation.id);
+      await tx.execute(`DELETE FROM "${ACCEPTED_TABLE}" WHERE id = ?`, [id]);
+      await tx.execute(
+        `INSERT INTO "${ACCEPTED_TABLE}" (id, version_capturada, version_enviada) VALUES (?, ?, ?)`,
+        [id, captured, operation.payload?.version],
+      );
+    }
+  });
+}
+
 /**
  * Sube lo pendiente, transacción por transacción y en orden. Lo rechazado se
  * informa y se da por atendido: al bajar, el dispositivo recibe lo que quedó
@@ -248,6 +374,9 @@ function rejectionOf(operation: SyncOperation, result: UploadResult): RejectedCh
  * Justo antes de cada envío se confirma que la sesión sigue siendo del dueño
  * de la base (`ownsSession`): si cambió de negocio, nada sale con el token
  * nuevo y la transacción sigue en la cola, sin darse por atendida.
+ *
+ * Si la app se cierra a la mitad (incluso con la API ya habiendo aceptado), al
+ * volver se repite el mismo envío y la API lo reconoce por su llave.
  */
 export async function uploadPending(
   database: CommonPowerSyncDatabase,
@@ -261,16 +390,20 @@ export async function uploadPending(
   for (;;) {
     const transaction = await database.getNextCrudTransaction();
     if (!transaction) {
+      // Con la cola vacía no queda envío que repetir.
+      await database.execute(`DELETE FROM "${SENT_TABLE}"`);
       return;
     }
-    const operations = await buildOperations(transaction.crud, tables, clientId, read);
-    if (operations.length > 0) {
+    const planned = await operationsToSend(database, transaction.crud, tables, clientId, read);
+    if (planned.length > 0) {
       // Sin espera entre la revisión y el envío: el cliente toma el token en el
       // mismo instante, y la sesión cambia token y negocio a la vez.
       if (!ownsSession()) {
         throw new SessionChangedError();
       }
+      const operations = planned.map((item) => item.operation);
       const results = await send(api, operations, ownsSession);
+      await rememberAccepted(database, planned, results);
       results.forEach((result, index) => {
         if (result.status === 'rejected' && operations[index]) {
           onRejected(rejectionOf(operations[index], result));
@@ -278,5 +411,6 @@ export async function uploadPending(
       });
     }
     await transaction.complete();
+    await database.execute(`DELETE FROM "${SENT_TABLE}" WHERE id = ?`, [sentId(transaction.crud)]);
   }
 }

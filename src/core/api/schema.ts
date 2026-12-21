@@ -3215,7 +3215,8 @@ export interface components {
         UploadOperationActionEnum: "create" | "update" | "deactivate";
         /**
          * @description Un cambio hecho sin conexión. `payload` lleva los mismos campos que la API
-         *     recibe para ese recurso; al editar, también la `version` que la app conoce.
+         *     recibe para ese recurso; al editar, también la `version` que la app conoce. Al
+         *     inactivar solo cuenta esa `version`: si se manda y ya no es la vigente, se rechaza.
          */
         UploadOperationRequest: {
             key: string;
