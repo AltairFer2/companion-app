@@ -40,7 +40,11 @@ async function openSection(title: string) {
 }
 
 beforeEach(() => {
-  mockGetConfig.mockReturnValue({ env: 'dev', apiUrl: 'http://localhost:8000' });
+  mockGetConfig.mockReturnValue({
+    env: 'dev',
+    apiUrl: 'http://localhost:8000',
+    localDbEncryption: false,
+  });
 });
 
 describe('ShowcaseScreen en expandido', () => {

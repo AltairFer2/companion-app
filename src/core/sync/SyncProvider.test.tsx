@@ -47,7 +47,7 @@ async function renderSync(upload?: FakeHandler) {
     <SyncProvider
       dbName="prueba"
       onLocalChange={jest.fn()}
-      open={() => db.powerSync}
+      open={() => db.opened()}
       resources={[['/brands/', BRANDS]]}
     >
       <Status />
@@ -159,13 +159,116 @@ describe('SyncProvider', () => {
     expect(complete).not.toHaveBeenCalled();
   });
 
+  describe('base cifrada (5.7, solo la compilación de prueba)', () => {
+    async function renderEncrypted(
+      transactions: CrudEntry[][],
+      remove: jest.Mock<Promise<void>, []> = jest.fn(async () => undefined),
+    ) {
+      const db = new TestDatabase([BRANDS]);
+      for (const crud of transactions) {
+        db.enqueue(crud);
+      }
+      const { store } = await createSignedInStore([], {
+        'POST /sync/token/': () => ({ body: TOKEN }),
+        'POST /auth/logout/': () => ({ status: 204 }),
+      });
+      await renderWithApp(
+        <SyncProvider
+          dbName="prueba"
+          onLocalChange={jest.fn()}
+          open={() => db.opened(remove)}
+          resources={[['/brands/', BRANDS]]}
+        >
+          <Status />
+        </SyncProvider>,
+        store,
+      );
+      await screen.findByText('sin conexión');
+      return { db, remove, store };
+    }
+
+    it('al cerrar sesión con la cola vacía borra los datos y después el archivo y su llave', async () => {
+      const remove = jest.fn(async () => {
+        // El archivo se borra con la base ya vacía y cerrada.
+        expect(db.cleared).toBe(true);
+        expect(db.closed).toBe(true);
+      });
+      const { db, store } = await renderEncrypted([], remove);
+      await act(() => store.signOut());
+      await waitFor(() => expect(remove).toHaveBeenCalledTimes(1));
+    });
+
+    it('al cerrar sesión con cambios sin subir conserva el archivo y su llave, y avisa cuántos son', async () => {
+      // Un guardado con dos filas (un producto y su presentación) cuenta como un cambio.
+      const { db, remove, store } = await renderEncrypted([
+        [...deactivation(), ...deactivation()],
+        deactivation(),
+      ]);
+      await act(() => store.signOut());
+      expect(await screen.findByText(t('sync.keptOnSignOut', { count: 2 }))).toBeTruthy();
+      expect(db.closed).toBe(true);
+      expect(db.cleared).toBe(false);
+      expect(remove).not.toHaveBeenCalled();
+    });
+
+    it('si el archivo no se pudo borrar, cerrar sesión termina igual', async () => {
+      const remove = jest.fn(async () => {
+        throw new Error('disco');
+      });
+      const { store } = await renderEncrypted([], remove);
+      await act(() => store.signOut());
+      await waitFor(() => expect(remove).toHaveBeenCalled());
+      expect(store.getState().status).toBe('signedOut');
+    });
+
+    it.each([
+      ['missingKey', 'sync.missingKey'],
+      ['failed', 'sync.openFailed'],
+    ] as const)(
+      'si la base no abre (%s), muestra el estado y no entrega la base ni se conecta',
+      async (reason, message) => {
+        const open = jest.fn(async () => ({ status: 'locked', reason }) as const);
+        const { store, api } = await createSignedInStore([]);
+        await renderWithApp(
+          <SyncProvider
+            dbName="prueba"
+            onLocalChange={jest.fn()}
+            open={open}
+            resources={[['/brands/', BRANDS]]}
+          >
+            <Status />
+          </SyncProvider>,
+          store,
+        );
+        expect(await screen.findByText(t(message))).toBeTruthy();
+        expect(screen.getByText(t('sync.lockedTitle'))).toBeTruthy();
+        expect(screen.queryByText('sin conexión')).toBeNull();
+        expect(api.requestsTo('POST /sync/token/')).toHaveLength(0);
+      },
+    );
+
+    it('si abrir la base lanza un error, muestra que no abrió', async () => {
+      const open = jest.fn(async () => {
+        throw new Error('op-sqlite');
+      });
+      const { store } = await createSignedInStore([]);
+      await renderWithApp(
+        <SyncProvider dbName="prueba" onLocalChange={jest.fn()} open={open} resources={[]}>
+          <Status />
+        </SyncProvider>,
+        store,
+      );
+      expect(await screen.findByText(t('sync.openFailed'))).toBeTruthy();
+    });
+  });
+
   describe('de quién es la base', () => {
     async function renderOwned() {
       const opened = new Map<string, TestDatabase>();
       const open = jest.fn((_schema: unknown, filename: string) => {
         const db = new TestDatabase([BRANDS]);
         opened.set(filename, db);
-        return db.powerSync;
+        return db.opened();
       });
       const otherBusiness = createGrant([], 2);
       otherBusiness.summary.business = { ...otherBusiness.summary.business, id: 'business-2' };
@@ -221,7 +324,7 @@ describe('SyncProvider', () => {
     const open = (_schema: unknown, filename: string) => {
       const db = files.get(filename) ?? new TestDatabase([BRANDS], filename);
       files.set(filename, db);
-      return db.powerSync;
+      return db.opened();
     };
     const secondBusiness = createGrant([], 2);
     secondBusiness.summary.business = { ...secondBusiness.summary.business, id: 'business-2' };
@@ -311,7 +414,7 @@ describe('SyncProvider', () => {
     const open = (_schema: unknown, filename: string) => {
       const db = files.get(filename) ?? new TestDatabase([BRANDS], filename);
       files.set(filename, db);
-      return db.powerSync;
+      return db.opened();
     };
     const secondBusiness = createGrant([], 2);
     secondBusiness.summary.business = { ...secondBusiness.summary.business, id: 'business-2' };
@@ -371,7 +474,7 @@ describe('SyncProvider', () => {
         <SyncProvider
           dbName="prueba"
           onLocalChange={jest.fn()}
-          open={() => db.powerSync}
+          open={() => db.opened()}
           resources={[['/brands/', BRANDS]]}
         >
           <Status />
@@ -424,7 +527,7 @@ describe('SyncProvider', () => {
         <SyncProvider
           dbName="prueba"
           onLocalChange={jest.fn()}
-          open={() => db.powerSync}
+          open={() => db.opened()}
           resources={[['/brands/', BRANDS]]}
         >
           <Status />

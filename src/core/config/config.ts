@@ -9,12 +9,19 @@ export interface AppConfig {
   env: CompanionEnv;
   /** URL base de companion-api, sin diagonal final. */
   apiUrl: string;
+  /**
+   * Cifrar con SQLCipher las bases locales nuevas de Android (5.7). Solo en
+   * `dev` y en una compilación de prueba que traiga SQLCipher: la instalación
+   * principal no la activa y una base que ya existe no se migra.
+   */
+  localDbEncryption: boolean;
 }
 
 /** Variables tal como llegan del entorno, antes de validarlas. */
 export interface RawEnv {
   EXPO_PUBLIC_COMPANION_ENV?: string;
   EXPO_PUBLIC_API_URL?: string;
+  EXPO_PUBLIC_LOCAL_DB_ENCRYPTION?: string;
 }
 
 /** La configuración de entorno falta o no es válida. El mensaje dice qué corregir. */
@@ -27,6 +34,8 @@ export class ConfigError extends Error {
 
 const HTTP_URL_PATTERN = /^https?:\/\/[^\s/?#]+[^\s]*$/i;
 const TRAILING_SLASHES_PATTERN = /\/+$/;
+/** El único valor que activa el cifrado de la base local. */
+const LOCAL_DB_CIPHER = 'sqlcipher';
 
 function requireValue(name: keyof RawEnv, value: string | undefined): string {
   const trimmed = value?.trim();
@@ -38,6 +47,21 @@ function requireValue(name: keyof RawEnv, value: string | undefined): string {
 
 function isCompanionEnv(value: string): value is CompanionEnv {
   return (COMPANION_ENVS as readonly string[]).includes(value);
+}
+
+/** Vacía, la base local va en claro. Solo `dev` acepta cifrarla. */
+function parseLocalDbEncryption(value: string | undefined, env: CompanionEnv): boolean {
+  const trimmed = value?.trim();
+  if (!trimmed) {
+    return false;
+  }
+  if (trimmed !== LOCAL_DB_CIPHER) {
+    throw new ConfigError(t('config.invalidLocalDbEncryption', { value: trimmed }));
+  }
+  if (env !== 'dev') {
+    throw new ConfigError(t('config.localDbEncryptionOnlyInDev'));
+  }
+  return true;
 }
 
 /** Valida las variables de entorno y devuelve la configuración. Lanza `ConfigError` si algo falta. */
@@ -52,7 +76,11 @@ export function parseConfig(raw: RawEnv): AppConfig {
     throw new ConfigError(t('config.invalidApiUrl', { value: apiUrl }));
   }
 
-  return { env, apiUrl: apiUrl.replace(TRAILING_SLASHES_PATTERN, '') };
+  return {
+    env,
+    apiUrl: apiUrl.replace(TRAILING_SLASHES_PATTERN, ''),
+    localDbEncryption: parseLocalDbEncryption(raw.EXPO_PUBLIC_LOCAL_DB_ENCRYPTION, env),
+  };
 }
 
 let cachedConfig: AppConfig | undefined;
@@ -67,6 +95,7 @@ export function getConfig(): AppConfig {
   cachedConfig ??= parseConfig({
     EXPO_PUBLIC_COMPANION_ENV: process.env.EXPO_PUBLIC_COMPANION_ENV,
     EXPO_PUBLIC_API_URL: process.env.EXPO_PUBLIC_API_URL,
+    EXPO_PUBLIC_LOCAL_DB_ENCRYPTION: process.env.EXPO_PUBLIC_LOCAL_DB_ENCRYPTION,
   });
   return cachedConfig;
 }

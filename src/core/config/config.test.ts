@@ -7,7 +7,11 @@ const VALID_ENV = {
 
 describe('parseConfig', () => {
   it('devuelve la configuración cuando las variables son válidas', () => {
-    expect(parseConfig(VALID_ENV)).toEqual({ env: 'dev', apiUrl: 'http://localhost:8000' });
+    expect(parseConfig(VALID_ENV)).toEqual({
+      env: 'dev',
+      apiUrl: 'http://localhost:8000',
+      localDbEncryption: false,
+    });
   });
 
   it('acepta el entorno test y una URL https con ruta', () => {
@@ -16,7 +20,11 @@ describe('parseConfig', () => {
       EXPO_PUBLIC_API_URL: 'https://api.example.com/v1',
     });
 
-    expect(config).toEqual({ env: 'test', apiUrl: 'https://api.example.com/v1' });
+    expect(config).toEqual({
+      env: 'test',
+      apiUrl: 'https://api.example.com/v1',
+      localDbEncryption: false,
+    });
   });
 
   it('quita espacios y la diagonal final de la URL', () => {
@@ -56,6 +64,36 @@ describe('parseConfig', () => {
   );
 });
 
+describe('cifrado de la base local', () => {
+  it('se activa con «sqlcipher» en dev', () => {
+    const config = parseConfig({ ...VALID_ENV, EXPO_PUBLIC_LOCAL_DB_ENCRYPTION: ' sqlcipher ' });
+    expect(config.localDbEncryption).toBe(true);
+  });
+
+  it('vacía, la base va en claro', () => {
+    expect(
+      parseConfig({ ...VALID_ENV, EXPO_PUBLIC_LOCAL_DB_ENCRYPTION: '  ' }).localDbEncryption,
+    ).toBe(false);
+  });
+
+  it('fuera de dev no se permite', () => {
+    const parse = () =>
+      parseConfig({
+        EXPO_PUBLIC_COMPANION_ENV: 'test',
+        EXPO_PUBLIC_API_URL: 'https://api.example.com',
+        EXPO_PUBLIC_LOCAL_DB_ENCRYPTION: 'sqlcipher',
+      });
+    expect(parse).toThrow(ConfigError);
+    expect(parse).toThrow('solo se permite en dev');
+  });
+
+  it('rechaza otro valor', () => {
+    const parse = () => parseConfig({ ...VALID_ENV, EXPO_PUBLIC_LOCAL_DB_ENCRYPTION: 'si' });
+    expect(parse).toThrow(ConfigError);
+    expect(parse).toThrow('«si»');
+  });
+});
+
 describe('getConfig', () => {
   const originalEnv = { ...process.env };
 
@@ -75,7 +113,11 @@ describe('getConfig', () => {
     process.env.EXPO_PUBLIC_API_URL = 'https://api.example.com';
     const { getConfig } = loadConfigModule();
 
-    expect(getConfig()).toEqual({ env: 'test', apiUrl: 'https://api.example.com' });
+    expect(getConfig()).toEqual({
+      env: 'test',
+      apiUrl: 'https://api.example.com',
+      localDbEncryption: false,
+    });
   });
 
   it('valida una sola vez y devuelve siempre la misma configuración', () => {

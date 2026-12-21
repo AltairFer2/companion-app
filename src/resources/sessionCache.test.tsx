@@ -86,7 +86,7 @@ it('al cambiar de negocio con la lista en caché, nunca se ve un producto del ne
       <SyncProvider
         dbName="prueba"
         onLocalChange={jest.fn()}
-        open={(_schema, filename) => byFile[filename].powerSync}
+        open={(_schema, filename) => byFile[filename].opened()}
         resources={LOCAL_RESOURCES}
       >
         <ResourceListScreen basePath={basePath} config={resource} />

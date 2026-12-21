@@ -15,11 +15,11 @@ import type { SessionSummary } from '@/core/api';
 import type { SessionState } from '@/core/auth';
 import { useApi, useSessionStore, useSessionSummary } from '@/core/auth';
 import { t } from '@/core/i18n';
-import { ConfirmDialog, useToast } from '@/ui';
+import { ConfirmDialog, ErrorState, useToast } from '@/ui';
 
 import { ApiAuthenticator } from './authenticator';
 import { openDatabase } from './database';
-import type { OpenDatabase } from './database.types';
+import type { LockReason, OpenDatabase, OpenedDatabase } from './database.types';
 import { buildSchema } from './schema';
 import type { LocalTable, RejectedChange } from './types';
 import { uploadPending } from './upload';
@@ -29,6 +29,7 @@ const RECONNECT_DELAY_MS = 10_000;
 /** Junta los cambios locales seguidos antes de refrescar las pantallas. */
 const CHANGE_THROTTLE_MS = 300;
 const REJECTION_TOAST_MS = 8000;
+const KEPT_ON_SIGN_OUT_TOAST_MS = 10_000;
 const VERSION_CONFLICT = 'conflicto_version';
 
 interface SyncContextValue {
@@ -69,48 +70,108 @@ function isOwnedBy(state: SessionState, owner: string): boolean {
   return state.status === 'signedIn' && ownerOf(state.summary) === owner;
 }
 
-interface OpenedDatabase {
-  filename: string;
-  database: CommonPowerSyncDatabase;
+type ReadyDatabase = Extract<OpenedDatabase, { status: 'ready' }>;
+
+/**
+ * Cuántos guardados quedan sin subir. Se cuentan transacciones, no filas de la
+ * cola: guardar un producto con su presentación es un cambio, aunque sean dos filas.
+ */
+async function pendingSaves(database: CommonPowerSyncDatabase): Promise<number> {
+  const { count } = await database.get<{ count: number }>(
+    'SELECT count(DISTINCT tx_id) AS count FROM ps_crud',
+  );
+  return count;
 }
 
 /**
- * Abre la base de la sesión y la entrega cuando está lista. Al desmontar, si la
- * sesión terminó, borra los datos y la cola: en el dispositivo no queda nada del
- * negocio. Si la persona solo cambió de negocio (o se recargó el código), la
- * cierra y conserva su cola hasta que vuelva a ese negocio.
+ * Suelta la base al desmontar. Si la sesión solo cambió de negocio (o se recargó
+ * el código), la cierra y conserva su cola hasta que su dueño vuelva. Si la
+ * sesión terminó:
+ * - en claro, borra los datos y la cola: en el dispositivo no queda nada del negocio;
+ * - cifrada y con cambios sin subir, la cierra y conserva el archivo y su llave,
+ *   y avisa cuántos cambios quedaron;
+ * - cifrada y con la cola vacía, borra los datos, el archivo y su llave.
  */
+async function release(
+  { database, remove }: ReadyDatabase,
+  signedOut: boolean,
+  onKept: (pending: number) => void,
+): Promise<void> {
+  if (!signedOut) {
+    await database.close();
+    return;
+  }
+  if (!remove) {
+    await database.disconnectAndClear().finally(() => database.close());
+    return;
+  }
+  const pending = await pendingSaves(database);
+  if (pending > 0) {
+    await database.close();
+    onKept(pending);
+    return;
+  }
+  await database.disconnectAndClear();
+  await database.close();
+  await remove();
+}
+
+const FAILED_TO_OPEN: OpenedDatabase = { status: 'locked', reason: 'failed' };
+
+type LocalDatabaseState =
+  | { status: 'ready'; database: CommonPowerSyncDatabase }
+  | { status: 'locked'; reason: LockReason }
+  | { status: 'opening' };
+
+/** Abre la base de la sesión y la entrega cuando está lista; ver `release` para el cierre. */
 function useLocalDatabase(
   open: OpenDatabase,
   schema: Schema,
   filename: string | null,
-): CommonPowerSyncDatabase | null {
+): LocalDatabaseState {
   const store = useSessionStore();
-  const [opened, setOpened] = useState<OpenedDatabase | null>(null);
+  const { showToast } = useToast();
+  const [opened, setOpened] = useState<{ filename: string; result: OpenedDatabase } | null>(null);
+  const onKept = useEffectEvent((pending: number) =>
+    showToast({
+      tone: 'warning',
+      durationMs: KEPT_ON_SIGN_OUT_TOAST_MS,
+      message: t('sync.keptOnSignOut', { count: pending }),
+    }),
+  );
   useEffect(() => {
     if (!filename) {
       return undefined;
     }
-    const database = open(schema, filename);
+    const opening = open(schema, filename).catch(() => FAILED_TO_OPEN);
     let active = true;
-    void database.init().then(() => {
+    void opening.then((result) => {
       if (active) {
-        setOpened({ filename, database });
+        setOpened({ filename, result });
       }
     });
     return () => {
       active = false;
-      if (store.getState().status === 'signedOut') {
-        void database.disconnectAndClear().finally(() => void database.close());
-      } else {
-        void database.close();
-      }
+      const signedOut = store.getState().status === 'signedOut';
+      void opening.then((result) =>
+        result.status === 'ready'
+          ? release(result, signedOut, (pending) => onKept(pending)).catch(() => undefined)
+          : undefined,
+      );
     };
   }, [open, schema, filename, store]);
   // En cuanto la sesión cambia de dueño, la base anterior deja de entregarse,
   // aunque la nueva todavía no termine de abrir.
-  const current = opened?.filename === filename ? opened.database : null;
-  return current && !current.closed ? current : null;
+  const result = opened?.filename === filename ? opened.result : null;
+  if (!result) {
+    return { status: 'opening' };
+  }
+  if (result.status === 'locked') {
+    return result;
+  }
+  return result.database.closed
+    ? { status: 'opening' }
+    : { status: 'ready', database: result.database };
 }
 
 /**
@@ -214,11 +275,22 @@ export function SyncProvider({
   const schema = useMemo(() => buildSchema(tables), [tables]);
   const owner = summary ? ownerOf(summary) : null;
   const filename = owner ? `${dbName}_${owner}.db` : null;
-  const database = useLocalDatabase(open, schema, filename);
+  const local = useLocalDatabase(open, schema, filename);
+  const database = local.status === 'ready' ? local.database : null;
   const value = useMemo(
     () => (database ? { database, localByPath: new Map(resources) } : null),
     [database, resources],
   );
+  if (local.status === 'locked') {
+    // El archivo se conserva: la persona ve por qué no están sus datos.
+    return (
+      <ErrorState
+        message={t(local.reason === 'missingKey' ? 'sync.missingKey' : 'sync.openFailed')}
+        testID="sync-locked"
+        title={t('sync.lockedTitle')}
+      />
+    );
+  }
   if (!value || !owner) {
     return null;
   }

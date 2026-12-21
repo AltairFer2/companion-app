@@ -44,7 +44,7 @@ describe('recursos sin conexión', () => {
       <SyncProvider
         dbName="prueba"
         onLocalChange={jest.fn()}
-        open={() => db.powerSync}
+        open={() => db.opened()}
         resources={[['/brands/', BRANDS]]}
       >
         <Brands />

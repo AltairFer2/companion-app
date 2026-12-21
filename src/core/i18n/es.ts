@@ -18,6 +18,13 @@ export const es = {
   'sync.conflict':
     'Un cambio que hiciste sin conexión se descartó: otra persona cambió ese registro antes. Quedó guardada su versión.',
   'sync.rejected': 'El servidor no guardó el cambio: {message}',
+  'sync.lockedTitle': 'No se pudieron abrir tus datos en este dispositivo',
+  'sync.missingKey':
+    'Falta la llave de la base cifrada de esta cuenta en este dispositivo. El archivo se conserva sin cambios, pero sin su llave no se puede leer ni subir lo que tenga pendiente.',
+  'sync.openFailed':
+    'La base de esta cuenta en este dispositivo no abrió. El archivo se conserva sin cambios.',
+  'sync.keptOnSignOut':
+    'Cerraste sesión con cambios sin subir ({count}). Se conservan cifrados en este dispositivo y se subirán cuando vuelvas a entrar con esta cuenta en este negocio.',
 
   'app.name': 'Companion Mitsu',
 
@@ -134,6 +141,10 @@ export const es = {
     'La variable EXPO_PUBLIC_API_URL no es una URL http o https válida: «{value}». Revisa tu archivo .env.',
   'config.invalidEnv':
     'La variable EXPO_PUBLIC_COMPANION_ENV debe ser «dev» o «test» y llegó «{value}». Revisa tu archivo .env.',
+  'config.invalidLocalDbEncryption':
+    'La variable EXPO_PUBLIC_LOCAL_DB_ENCRYPTION solo acepta «sqlcipher» o quedar vacía, y llegó «{value}». Revisa tu archivo .env.',
+  'config.localDbEncryptionOnlyInDev':
+    'El cifrado de la base local todavía es una prueba y solo se permite en dev. Quita EXPO_PUBLIC_LOCAL_DB_ENCRYPTION de tu archivo .env.',
   'config.missingVariable':
     'Falta la variable de entorno {name}. Copia .env.dev.example a .env.dev, o .env.test.example a .env.test, y vuelve a levantar la app.',
 

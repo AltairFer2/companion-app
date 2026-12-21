@@ -1,0 +1,81 @@
+import { getRandomBytesAsync } from 'expo-crypto';
+import * as SecureStore from 'expo-secure-store';
+
+import type { LockReason } from './database.types';
+
+/** 256 bits, el tamaño de llave de SQLCipher. */
+export const DATABASE_KEY_BYTES = 32;
+
+/** Qué hay en el archivo de una base, visto sin crearlo ni cambiarlo. */
+export type DatabaseFile = 'absent' | 'plain' | 'encrypted';
+
+/** Cómo abrir una base con el cifrado activo. */
+export type DatabaseEncryption =
+  | { kind: 'encrypted'; key: string }
+  /** Una base que ya existía en claro: se abre igual, sin migrarla. */
+  | { kind: 'plain' }
+  | { kind: 'locked'; reason: LockReason };
+
+/** Una llave por base: `companion_dev_<negocio>_<persona>.db` → `companion_dev_<negocio>_<persona>_key`. */
+export function databaseKeyName(dbFilename: string): string {
+  return `${dbFilename.replace(/\.db$/, '')}_key`;
+}
+
+function toHex(bytes: Uint8Array): string {
+  return Array.from(bytes, (byte) => byte.toString(16).padStart(2, '0')).join('');
+}
+
+/** Crea la llave con el generador seguro del sistema y confirma que quedó guardada. */
+async function createKey(name: string): Promise<DatabaseEncryption> {
+  const key = toHex(await getRandomBytesAsync(DATABASE_KEY_BYTES));
+  try {
+    await SecureStore.setItemAsync(name, key);
+    if ((await SecureStore.getItemAsync(name)) === key) {
+      return { kind: 'encrypted', key };
+    }
+  } catch {
+    // Sin poder guardarla, una base cifrada con ella no volvería a abrir.
+  }
+  return { kind: 'locked', reason: 'failed' };
+}
+
+/**
+ * Decide cómo abrir una base cuando el cifrado está activo. Solo una base nueva
+ * recibe llave: la que ya existe en claro sigue en claro, y la que está cifrada
+ * sin su llave no se abre ni se borra. `inspect` mira el archivo sin crearlo, y
+ * lanza si no puede asegurar qué hay: entonces la base no se abre ni recibe llave.
+ */
+export async function resolveEncryption(
+  dbFilename: string,
+  inspect: (dbFilename: string) => Promise<DatabaseFile>,
+): Promise<DatabaseEncryption> {
+  const name = databaseKeyName(dbFilename);
+  let saved: string | null;
+  try {
+    saved = await SecureStore.getItemAsync(name);
+  } catch {
+    return { kind: 'locked', reason: 'failed' };
+  }
+  if (saved) {
+    return { kind: 'encrypted', key: saved };
+  }
+  let file: DatabaseFile;
+  try {
+    file = await inspect(dbFilename);
+  } catch {
+    // Solo una base que seguro no existe recibe llave: lo demás se conserva.
+    return { kind: 'locked', reason: 'failed' };
+  }
+  if (file === 'plain') {
+    return { kind: 'plain' };
+  }
+  if (file === 'encrypted') {
+    return { kind: 'locked', reason: 'missingKey' };
+  }
+  return createKey(name);
+}
+
+/** Borra la llave de una base. Solo después de borrar su archivo. */
+export function forgetDatabaseKey(dbFilename: string): Promise<void> {
+  return SecureStore.deleteItemAsync(databaseKeyName(dbFilename));
+}

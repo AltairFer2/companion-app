@@ -8,6 +8,7 @@ import type {
   SyncStatus,
 } from '@powersync/common';
 
+import type { OpenedDatabase } from './database.types';
 import { buildSchema } from './schema';
 import type { LocalTable } from './types';
 import type { ReadLocal } from './upload';
@@ -37,6 +38,7 @@ export class TestDatabase {
   private readonly sqlite = new DatabaseSync(':memory:');
   private readonly listeners = new Set<Partial<PowerSyncDBListener>>();
   private readonly pending: PendingTransaction[] = [];
+  private lastTransaction = 0;
   /** Mientras exista, las lecturas esperan: así se ve qué hay en pantalla antes de que lleguen. */
   private gate: Promise<void> | null = null;
 
@@ -61,6 +63,8 @@ export class TestDatabase {
         `CREATE TABLE "${table.name}" (id TEXT PRIMARY KEY, ${[...columns, '_metadata'].join(', ')})`,
       );
     }
+    // La cola de PowerSync: una fila por cambio, agrupadas por transacción.
+    this.sqlite.exec('CREATE TABLE ps_crud (id INTEGER PRIMARY KEY, tx_id INTEGER, data TEXT)');
   }
 
   /** Detiene las lecturas hasta llamar a la función que devuelve. */
@@ -131,6 +135,17 @@ export class TestDatabase {
     this.closed = false;
   }
 
+  /**
+   * Lo que entrega `openDatabase`: la base ya iniciada. Con `remove`, se comporta
+   * como una base cifrada al cerrar sesión.
+   */
+  async opened(remove?: () => Promise<void>): Promise<OpenedDatabase> {
+    await this.init();
+    return remove
+      ? { status: 'ready', database: this.powerSync, remove }
+      : { status: 'ready', database: this.powerSync };
+  }
+
   async close(): Promise<void> {
     this.closed = true;
   }
@@ -169,7 +184,15 @@ export class TestDatabase {
 
   /** Agrega una transacción a la cola y devuelve con qué se marca como atendida. */
   enqueue(crud: CrudEntry[]): jest.Mock<Promise<void>, []> {
+    this.lastTransaction += 1;
+    const transaction = this.lastTransaction;
+    for (const entry of crud) {
+      this.sqlite
+        .prepare('INSERT INTO ps_crud (tx_id, data) VALUES (?, ?)')
+        .run(transaction, JSON.stringify(entry));
+    }
     const complete = jest.fn(async () => {
+      this.sqlite.prepare('DELETE FROM ps_crud WHERE tx_id = ?').run(transaction);
       this.pending.shift();
     });
     this.pending.push({ crud, complete });
