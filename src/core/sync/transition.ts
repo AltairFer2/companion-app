@@ -104,7 +104,8 @@ export async function isVerified(database: CommonPowerSyncDatabase): Promise<boo
 }
 
 /**
- * Cómo terminó el paso:
+ * Cómo terminó el paso. Si no pudo cerrar o descartar la base cifrada a medias,
+ * no termina: rechaza, y quien lo corre no da por retirado lo que quedó.
  * - `kept`: no empezó; la base en claro sigue abierta y conectada, sin tocar.
  * - `reconnect`: se canceló con la base en claro ya desconectada; hay que
  *   volver a conectarla. La base cifrada, si llegó a existir, se descartó.
@@ -311,6 +312,9 @@ async function verify(encrypted: CommonPowerSyncDatabase, owner: string): Promis
  *
  * La base en claro sigue abierta hasta que la marca dice `cifrada`: así, si la
  * sesión termina a medias, se le aplica la regla de cierre de siempre.
+ *
+ * Cancelarlo no lo termina: sigue hasta cerrar y descartar la base cifrada, y
+ * hasta entonces nadie más debe abrir esos archivos.
  */
 export async function moveToEncrypted(context: MoveContext): Promise<MoveOutcome> {
   const { plain, target } = context;
@@ -335,8 +339,10 @@ export async function moveToEncrypted(context: MoveContext): Promise<MoveOutcome
     ensure(!isCancelled(context));
     await target.activate();
   } catch {
-    await encrypted?.close().catch(() => undefined);
-    await target.discard().catch(() => undefined);
+    // Sin el cierre confirmado no se descarta: el archivo, su llave y la marca se
+    // quedan. Si cerrar o descartar falla, se rechaza.
+    await encrypted?.close();
+    await target.discard();
     return 'reconnect';
   }
   await Promise.allSettled([plain.close(), encrypted.close()]);

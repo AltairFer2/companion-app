@@ -68,11 +68,30 @@ interface PendingTransaction {
   complete: jest.Mock<Promise<void>, []>;
 }
 
+/** Lo que vive en el archivo: lo comparten todas las instancias abiertas sobre él. */
+interface TestFile {
+  sqlite: DatabaseSync;
+  pending: PendingTransaction[];
+  lastTransaction: number;
+}
+
+function createFile(tables: readonly LocalTable[]): TestFile {
+  const sqlite = new DatabaseSync(':memory:');
+  sqlite.function('uuid', () => randomUUID());
+  for (const table of buildSchema(tables).tables) {
+    const columns = table.columns.map((column) => `"${column.name}"`);
+    sqlite.exec(
+      `CREATE TABLE "${table.name}" (id TEXT PRIMARY KEY, ${[...columns, '_metadata'].join(', ')})`,
+    );
+  }
+  // La cola de PowerSync: una fila por cambio, agrupadas por transacción.
+  sqlite.exec('CREATE TABLE ps_crud (id INTEGER PRIMARY KEY, tx_id INTEGER, data TEXT)');
+  return { sqlite, pending: [], lastTransaction: 0 };
+}
+
 export class TestDatabase {
-  private readonly sqlite = new DatabaseSync(':memory:');
+  private readonly file: TestFile;
   private readonly listeners = new Set<Partial<PowerSyncDBListener>>();
-  private readonly pending: PendingTransaction[] = [];
-  private lastTransaction = 0;
   /** Mientras exista, las lecturas esperan: así se ve qué hay en pantalla antes de que lleguen. */
   private gate: Promise<void> | null = null;
 
@@ -107,20 +126,18 @@ export class TestDatabase {
   /** Con esto, la espera de un punto de control queda pendiente hasta `confirmCheckpoints`. */
   holdsCheckpoints = false;
 
-  /** `label`: con qué nombre se abrió, para saber qué base expone la app. */
+  /**
+   * `label`: con qué nombre se abrió, para saber qué base expone la app.
+   * `sameFileAs`: otra instancia sobre el mismo archivo, como un segundo
+   * `PowerSyncDatabase` con el mismo nombre. Comparten datos y cola; la conexión
+   * y el estado de abierta o cerrada son de cada una.
+   */
   constructor(
     tables: readonly LocalTable[],
     readonly label = '',
+    sameFileAs?: TestDatabase,
   ) {
-    this.sqlite.function('uuid', () => randomUUID());
-    for (const table of buildSchema(tables).tables) {
-      const columns = table.columns.map((column) => `"${column.name}"`);
-      this.sqlite.exec(
-        `CREATE TABLE "${table.name}" (id TEXT PRIMARY KEY, ${[...columns, '_metadata'].join(', ')})`,
-      );
-    }
-    // La cola de PowerSync: una fila por cambio, agrupadas por transacción.
-    this.sqlite.exec('CREATE TABLE ps_crud (id INTEGER PRIMARY KEY, tx_id INTEGER, data TEXT)');
+    this.file = sameFileAs?.file ?? createFile(tables);
   }
 
   /** Detiene las lecturas hasta llamar a la función que devuelve. */
@@ -137,12 +154,12 @@ export class TestDatabase {
 
   async getAll<T>(sql: string, params: Params = []): Promise<T[]> {
     await this.gate;
-    return this.sqlite.prepare(sql).all(...(params as SqlValue[])) as T[];
+    return this.file.sqlite.prepare(sql).all(...(params as SqlValue[])) as T[];
   }
 
   async getOptional<T>(sql: string, params: Params = []): Promise<T | null> {
     await this.gate;
-    return (this.sqlite.prepare(sql).get(...(params as SqlValue[])) as T | undefined) ?? null;
+    return (this.file.sqlite.prepare(sql).get(...(params as SqlValue[])) as T | undefined) ?? null;
   }
 
   async get<T>(sql: string, params: Params = []): Promise<T> {
@@ -154,18 +171,18 @@ export class TestDatabase {
   }
 
   async execute(sql: string, params: Params = []): Promise<{ rowsAffected: number }> {
-    const result = this.sqlite.prepare(sql).run(...(params as SqlValue[]));
+    const result = this.file.sqlite.prepare(sql).run(...(params as SqlValue[]));
     return { rowsAffected: Number(result.changes) };
   }
 
   async writeTransaction<T>(callback: (tx: TestDatabase) => Promise<T>): Promise<T> {
-    this.sqlite.exec('BEGIN');
+    this.file.sqlite.exec('BEGIN');
     try {
       const result = await callback(this);
-      this.sqlite.exec('COMMIT');
+      this.file.sqlite.exec('COMMIT');
       return result;
     } catch (error) {
-      this.sqlite.exec('ROLLBACK');
+      this.file.sqlite.exec('ROLLBACK');
       throw error;
     }
   }
@@ -175,7 +192,7 @@ export class TestDatabase {
   /** Lo que baja del servidor: se escribe directo, sin pasar por la cola. */
   seed(table: string, row: Record<string, SqlValue>): void {
     const columns = Object.keys(row);
-    this.sqlite
+    this.file.sqlite
       .prepare(
         `INSERT INTO "${table}" (${columns.map((column) => `"${column}"`).join(', ')}) VALUES (${columns
           .map(() => '?')
@@ -207,9 +224,18 @@ export class TestDatabase {
     this.linked = false;
   }
 
+  /** Como el SDK: primero desconecta, con su espera, y después vacía el archivo. */
   async disconnectAndClear(): Promise<void> {
-    this.cleared = true;
+    await this.disconnecting;
     this.linked = false;
+    const tables = this.file.sqlite
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .all() as { name: string }[];
+    for (const { name } of tables) {
+      this.file.sqlite.exec(`DELETE FROM "${name}"`);
+    }
+    this.file.pending.length = 0;
+    this.cleared = true;
   }
 
   async connect(options: TestConnection): Promise<void> {
@@ -305,23 +331,23 @@ export class TestDatabase {
 
   /** Agrega una transacción a la cola y devuelve con qué se marca como atendida. */
   enqueue(crud: CrudEntry[]): jest.Mock<Promise<void>, []> {
-    this.lastTransaction += 1;
-    const transaction = this.lastTransaction;
+    this.file.lastTransaction += 1;
+    const transaction = this.file.lastTransaction;
     for (const entry of crud) {
-      this.sqlite
+      this.file.sqlite
         .prepare('INSERT INTO ps_crud (tx_id, data) VALUES (?, ?)')
         .run(transaction, JSON.stringify(entry));
     }
     const complete = jest.fn(async () => {
-      this.sqlite.prepare('DELETE FROM ps_crud WHERE tx_id = ?').run(transaction);
-      this.pending.shift();
+      this.file.sqlite.prepare('DELETE FROM ps_crud WHERE tx_id = ?').run(transaction);
+      this.file.pending.shift();
     });
-    this.pending.push({ crud, complete });
+    this.file.pending.push({ crud, complete });
     return complete;
   }
 
   async getNextCrudTransaction(): Promise<PendingTransaction | null> {
-    return this.pending[0] ?? null;
+    return this.file.pending[0] ?? null;
   }
 
   get powerSync(): CommonPowerSyncDatabase {
@@ -413,7 +439,7 @@ export class TestDevice {
   };
 
   /** Lo que hace `openDatabase` con este dispositivo, con el paso ofrecido. */
-  readonly open: OpenDatabase = async () => {
+  private readonly choose: OpenDatabase = async () => {
     const choice = chooseDatabase(
       this.mark,
       this.plain ? 'plain' : 'absent',
@@ -440,8 +466,20 @@ export class TestDevice {
     return { status: 'ready', database: this.plain.powerSync, transition: this.target };
   };
 
+  private openerOfThisRun(): OpenDatabase {
+    return (schema, filename) => this.choose(schema, filename);
+  }
+
+  /**
+   * Con qué abre la app en esta ejecución. Cada ejecución tiene la suya, como su
+   * propio JavaScript: lo que la app recordaba de las aperturas anteriores se va
+   * con ella.
+   */
+  open: OpenDatabase = this.openerOfThisRun();
+
   /** La app se cerró y volvió a abrir: lo que estaba en memoria se pierde, los archivos no. */
   restart(): void {
+    this.open = this.openerOfThisRun();
     this.stopsAt = null;
     this.holdsDownload = false;
     this.holdsCheckpoints = false;

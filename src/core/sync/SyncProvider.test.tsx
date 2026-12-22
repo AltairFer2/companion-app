@@ -1,6 +1,7 @@
 import type { CrudEntry } from '@powersync/common';
 import { UpdateType } from '@powersync/common';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
+import type { ReactNode } from 'react';
 
 import { SessionStore, useSessionStore, useSessionSummary } from '@/core/auth';
 import { t } from '@/core/i18n';
@@ -16,9 +17,11 @@ import {
 } from '@/core/testing';
 import { Text } from '@/ui';
 
+import type { OpenDatabase } from './database.types';
 import { SyncProvider, useLocalSource, useSyncStatus } from './SyncProvider';
 import { TestDatabase } from './testDatabase';
 import type { LocalTable } from './types';
+import { pendingSaves } from './upload';
 
 const BRANDS: LocalTable = {
   table: 'ope_marca',
@@ -472,6 +475,387 @@ describe('SyncProvider', () => {
     ).toEqual(['Bearer access-1']);
     expect(store.getAccessToken()).toBe('access-2');
     expect(complete).not.toHaveBeenCalled();
+  });
+
+  describe('volver a entrar mientras la sesión anterior todavía suelta su base', () => {
+    const FILE = 'prueba_business-1_user-1.db';
+    const OTHER_FILE = 'prueba_business-2_user-1.db';
+
+    /** Como `ProtectedLayout`: sin sesión, `SyncProvider` se desmonta. */
+    function Protected({ open, children }: { open: OpenDatabase; children: ReactNode }) {
+      return useSessionSummary() ? (
+        <SyncProvider
+          dbName="prueba"
+          onLocalChange={jest.fn()}
+          open={open}
+          resources={[['/brands/', BRANDS]]}
+        >
+          {children}
+        </SyncProvider>
+      ) : null;
+    }
+
+    /** Deja correr lo que ya no espera a nadie: aquí nada depende de un plazo. */
+    async function settle() {
+      for (let turn = 0; turn < 5; turn += 1) {
+        await act(async () => {
+          await new Promise((resolve) => setTimeout(resolve, 0));
+        });
+      }
+    }
+
+    /** La misma persona en otro de sus negocios. */
+    function grantIn(businessId: string, sequence: number) {
+      const grant = createGrant([], sequence);
+      grant.summary.business = { ...grant.summary.business, id: businessId };
+      return grant;
+    }
+
+    interface Opening {
+      filename: string;
+      db: TestDatabase;
+      /** Cómo estaba, al abrir, la instancia anterior del mismo archivo. */
+      previous?: { cleared: boolean; closed: boolean };
+    }
+
+    interface Scenario {
+      /** La sesión que entrega cada nueva entrada, en orden. */
+      grants?: ReturnType<typeof createGrant>[];
+      /** Prepara cada instancia recién creada; `index` cuenta todas las aperturas. */
+      onOpen?: (db: TestDatabase, index: number) => void;
+      /** Con esto las bases se sueltan como cifradas. */
+      remove?: () => Promise<void>;
+      upload?: FakeHandler;
+    }
+
+    const filenames = (opened: readonly Opening[]) => opened.map((item) => item.filename);
+
+    /**
+     * La app con la sesión de siempre abierta. Cada apertura es una instancia nueva
+     * sobre el archivo de su nombre, como `PowerSyncDatabase`. `delivered` dice, en
+     * orden, qué aperturas llegaron a las pantallas.
+     */
+    async function openApp({ grants = [], onOpen, remove, upload }: Scenario = {}) {
+      const opened: Opening[] = [];
+      const delivered: number[] = [];
+      const open: OpenDatabase = (_schema, filename) => {
+        const previous = opened.filter((item) => item.filename === filename).at(-1)?.db;
+        const db = new TestDatabase([BRANDS], filename, previous);
+        onOpen?.(db, opened.length);
+        opened.push({
+          filename,
+          db,
+          previous: previous && { cleared: previous.cleared, closed: previous.closed },
+        });
+        return db.opened(remove);
+      };
+      function Delivered() {
+        const database = useLocalSource('/brands/')?.database as unknown;
+        const index = opened.findIndex((item) => item.db === database);
+        if (index >= 0 && delivered.at(-1) !== index) {
+          delivered.push(index);
+        }
+        return null;
+      }
+      const sessions = [...grants];
+      const routes: Record<string, FakeHandler> = {
+        'POST /sync/token/': () => ({ body: TOKEN }),
+        'POST /auth/logout/': () => ({ status: 204 }),
+        'POST /auth/exchange/': () => ({ body: sessions.shift() }),
+        'POST /auth/switch/': (request) => ({
+          body: grantIn((request.body as { tenant_id: string }).tenant_id, 9),
+        }),
+        ...(upload ? { 'POST /sync/upload/': upload } : {}),
+      };
+      const tree = (
+        <Protected open={open}>
+          <Status />
+          <Delivered />
+        </Protected>
+      );
+      const { store, api } = await createSignedInStore([], routes);
+      const view = await renderWithApp(tree, store);
+      await screen.findByText('sin conexión');
+      /**
+       * Como cuando Android recrea la actividad sin reiniciar el JavaScript: se
+       * desmonta el árbol y se monta otro, con otro almacén de sesión que recupera
+       * la sesión de siempre. La función que abre las bases es la misma.
+       */
+      const recreate = async () => {
+        await view.unmount();
+        const next = await createSignedInStore([], routes);
+        await renderWithApp(tree, next.store);
+        return next.store;
+      };
+      return { opened, delivered, store, api, recreate };
+    }
+
+    /**
+     * La sesión de siempre con un envío viajando, y cerrada así: la limpieza de su
+     * base queda esperando. `reply` decide cómo termina el envío al soltarlo.
+     */
+    async function signedOutWhileUploading(reply: 'accepted' | 'failed', scenario: Scenario = {}) {
+      let releaseUpload = () => undefined as void;
+      const held = new Promise<void>((resolve) => {
+        releaseUpload = resolve;
+      });
+      const app = await openApp({
+        grants: [createGrant([], 2)],
+        ...scenario,
+        upload: async () => {
+          await held;
+          if (reply === 'failed') {
+            throw new TypeError('Network request failed');
+          }
+          return { body: { results: [{ key: 'cliente-1:1', id: BRAND_ID, status: 'accepted' }] } };
+        },
+      });
+      const first = app.opened[0].db;
+      await waitFor(() => expect(first.connections).toHaveLength(1));
+      first.seed('ope_marca', { id: BRAND_ID, nombre: 'Norma', id_estatus_fk: 1, version: 3 });
+      first.enqueue(deactivation());
+      // El SDK no regresa de `disconnect()` mientras un envío viaja.
+      const uploaded = first.holdDisconnect();
+      await act(async () => {
+        void first.runUpload().then(uploaded);
+      });
+      await waitFor(() => expect(app.api.requestsTo('POST /sync/upload/')).toHaveLength(1));
+
+      await act(() => app.store.signOut());
+      await settle();
+      // La limpieza de la sesión cerrada sigue esperando a su envío.
+      expect(first.cleared).toBe(false);
+      expect(first.closed).toBe(false);
+      return { ...app, first, releaseUpload };
+    }
+
+    it.each(['failed', 'accepted'] as const)(
+      'la misma cuenta no abre su base hasta que la anterior terminó de vaciarse, y lo que guarda después se conserva (envío anterior: %s)',
+      async (reply) => {
+        const { opened, first, store, api, releaseUpload } = await signedOutWhileUploading(reply);
+
+        await act(() => store.signInWithGoogle());
+        await settle();
+        expect(store.getState().status).toBe('signedIn');
+        // Con la limpieza pendiente no hay otra instancia ni base entregada.
+        expect(filenames(opened)).toEqual([FILE]);
+        expect(screen.queryByText('sin conexión')).toBeNull();
+        expect(first.cleared).toBe(false);
+
+        releaseUpload();
+        expect(await screen.findByText('sin conexión')).toBeTruthy();
+        expect(filenames(opened)).toEqual([FILE, FILE]);
+        // La instancia nueva se abrió con la anterior ya vacía y cerrada.
+        expect(opened[1].previous).toEqual({ cleared: true, closed: true });
+
+        const second = opened[1].db;
+        second.seed('ope_marca', { id: 'marca-2', nombre: 'Nueva', id_estatus_fk: 1, version: 1 });
+        second.enqueue(deactivation());
+        await settle();
+        expect(await second.getAll('SELECT id FROM "ope_marca"')).toEqual([{ id: 'marca-2' }]);
+        expect(await pendingSaves(second.powerSync)).toBe(1);
+        expect(second.cleared).toBe(false);
+        expect(second.closed).toBe(false);
+        // El envío anterior no se repite ni arrastra lo de la sesión nueva.
+        expect(api.requestsTo('POST /sync/upload/')).toHaveLength(1);
+      },
+    );
+
+    it('otra base no espera: quien entra a otro negocio abre la suya de inmediato', async () => {
+      const { opened, first, store, releaseUpload } = await signedOutWhileUploading('failed', {
+        grants: [grantIn('business-2', 2)],
+      });
+
+      await act(() => store.signInWithGoogle());
+      expect(await screen.findByText('sin conexión')).toBeTruthy();
+      expect(filenames(opened)).toEqual([FILE, OTHER_FILE]);
+      expect(first.cleared).toBe(false);
+
+      releaseUpload();
+      await waitFor(() => expect(first.cleared).toBe(true));
+      expect(opened[1].db.cleared).toBe(false);
+    });
+
+    it('con dos liberaciones seguidas del mismo archivo, la apertura siguiente espera a la última', async () => {
+      let releaseSecond = () => undefined as void;
+      const { opened, delivered, first, store, releaseUpload } = await signedOutWhileUploading(
+        'failed',
+        {
+          grants: [createGrant([], 2), createGrant([], 3)],
+          onOpen: (db, index) => {
+            if (index === 1) {
+              releaseSecond = db.holdDisconnect();
+            }
+          },
+        },
+      );
+      // Entra y sale otra vez sin que la primera liberación haya terminado.
+      await act(() => store.signInWithGoogle());
+      await settle();
+      await act(() => store.signOut());
+      await settle();
+      expect(filenames(opened)).toEqual([FILE]);
+
+      // Termina la primera. La apertura que esperaba abre sin que nadie la reciba,
+      // y su propia liberación queda pendiente.
+      releaseUpload();
+      await waitFor(() => expect(first.cleared).toBe(true));
+      await waitFor(() => expect(filenames(opened)).toEqual([FILE, FILE]));
+      await settle();
+      expect(opened[1].db.cleared).toBe(false);
+
+      await act(() => store.signInWithGoogle());
+      await settle();
+      expect(filenames(opened)).toEqual([FILE, FILE]);
+      expect(screen.queryByText('sin conexión')).toBeNull();
+
+      releaseSecond();
+      expect(await screen.findByText('sin conexión')).toBeTruthy();
+      expect(filenames(opened)).toEqual([FILE, FILE, FILE]);
+      expect(opened[2].previous).toEqual({ cleared: true, closed: true });
+      expect(delivered).toEqual([0, 2]);
+    });
+
+    it('si cambia de negocio durante la espera, la apertura que esperaba no entrega su base y la suelta', async () => {
+      let closeAbandoned = () => undefined as void;
+      const { opened, delivered, store, releaseUpload } = await signedOutWhileUploading('failed', {
+        onOpen: (db, index) => {
+          if (index === 2) {
+            // Como en el SDK, cerrar tarda: aquí, hasta que la prueba lo suelta.
+            const closing = new Promise<void>((resolve) => {
+              closeAbandoned = resolve;
+            });
+            const close = db.close.bind(db);
+            jest.spyOn(db, 'close').mockImplementation(async () => {
+              await closing;
+              await close();
+            });
+          }
+        },
+      });
+      await act(() => store.signInWithGoogle());
+      await settle();
+      expect(filenames(opened)).toEqual([FILE]);
+
+      // Se va a otro negocio, que abre de inmediato, y vuelve: todo durante la espera.
+      await act(() => store.switchBusiness('business-2'));
+      expect(await screen.findByText('sin conexión')).toBeTruthy();
+      expect(filenames(opened)).toEqual([FILE, OTHER_FILE]);
+      await act(() => store.switchBusiness('business-1'));
+      await settle();
+      expect(filenames(opened)).toEqual([FILE, OTHER_FILE]);
+
+      // La apertura que esperaba abre tarde: nadie la recibe y se suelta.
+      releaseUpload();
+      await waitFor(() => expect(filenames(opened)).toEqual([FILE, OTHER_FILE, FILE]));
+      await settle();
+      const abandoned = opened[2].db;
+      expect(delivered).toEqual([0, 1]);
+      expect(screen.queryByText('sin conexión')).toBeNull();
+      expect(abandoned.close).toHaveBeenCalledTimes(1);
+      expect(abandoned.connections).toHaveLength(0);
+
+      // La base de la sesión vigente se abre con esa ya cerrada.
+      closeAbandoned();
+      expect(await screen.findByText('sin conexión')).toBeTruthy();
+      expect(filenames(opened)).toEqual([FILE, OTHER_FILE, FILE, FILE]);
+      expect(opened[3].previous).toEqual({ cleared: false, closed: true });
+      expect(delivered).toEqual([0, 1, 3]);
+    });
+
+    describe('si la base anterior no terminó de soltarse, su archivo queda bloqueado', () => {
+      const grants = () => [createGrant([], 2), createGrant([], 3), grantIn('business-2', 4)];
+
+      /** Ni esta entrada ni la siguiente abren el archivo; la de otro negocio abre el suyo. */
+      async function expectBlocked(store: SessionStore, opened: readonly Opening[]) {
+        expect(await screen.findByText(t('sync.openFailed'))).toBeTruthy();
+        expect(filenames(opened)).toEqual([FILE]);
+
+        await act(() => store.signOut());
+        expect(screen.queryByText(t('sync.openFailed'))).toBeNull();
+        await act(() => store.signInWithGoogle());
+        expect(await screen.findByText(t('sync.openFailed'))).toBeTruthy();
+        expect(filenames(opened)).toEqual([FILE]);
+
+        await act(() => store.signOut());
+        await act(() => store.signInWithGoogle());
+        expect(await screen.findByText('sin conexión')).toBeTruthy();
+        expect(filenames(opened)).toEqual([FILE, OTHER_FILE]);
+      }
+
+      it('no se pudo borrar el archivo: no se abre otra vez, tampoco al reintentar, y otro negocio sí abre', async () => {
+        const remove = jest.fn(async () => {
+          throw new Error('disco');
+        });
+        const { opened, store } = await openApp({ grants: grants(), remove });
+        await act(() => store.signOut());
+        await waitFor(() => expect(remove).toHaveBeenCalledTimes(1));
+
+        await act(() => store.signInWithGoogle());
+        await expectBlocked(store, opened);
+        expect(remove).toHaveBeenCalledTimes(1);
+      });
+
+      it('el vaciado falla después de esperar a un envío: quien ya esperaba tampoco la abre, y lo que había se conserva', async () => {
+        const { opened, first, store, releaseUpload } = await signedOutWhileUploading('failed', {
+          grants: grants(),
+          onOpen: (db, index) => {
+            if (index === 0) {
+              // Ya desconectada, el vaciado falla: los datos y la cola se quedan.
+              jest.spyOn(db, 'disconnectAndClear').mockImplementation(async () => {
+                await db.disconnect();
+                throw new Error('disco');
+              });
+            }
+          },
+        });
+        await act(() => store.signInWithGoogle());
+        await settle();
+        expect(filenames(opened)).toEqual([FILE]);
+        expect(screen.queryByText(t('sync.openFailed'))).toBeNull();
+
+        releaseUpload();
+        await expectBlocked(store, opened);
+        expect(await first.getAll('SELECT id FROM "ope_marca"')).toEqual([{ id: BRAND_ID }]);
+        expect(await pendingSaves(first.powerSync)).toBe(1);
+      });
+    });
+
+    describe('con otro árbol y otro almacén de sesión, sobre la misma función de apertura', () => {
+      it('el segundo árbol espera la liberación pendiente del primero', async () => {
+        const { opened, first, store, recreate, releaseUpload } =
+          await signedOutWhileUploading('failed');
+
+        const next = await recreate();
+        await settle();
+        expect(next).not.toBe(store);
+        expect(next.getState().status).toBe('signedIn');
+        expect(filenames(opened)).toEqual([FILE]);
+        expect(screen.queryByText('sin conexión')).toBeNull();
+        expect(first.cleared).toBe(false);
+
+        releaseUpload();
+        expect(await screen.findByText('sin conexión')).toBeTruthy();
+        expect(filenames(opened)).toEqual([FILE, FILE]);
+        expect(opened[1].previous).toEqual({ cleared: true, closed: true });
+      });
+
+      it('el segundo árbol respeta el bloqueo que dejó una liberación fallida', async () => {
+        const remove = jest.fn(async () => {
+          throw new Error('disco');
+        });
+        const { opened, store, recreate } = await openApp({ remove });
+        await act(() => store.signOut());
+        await waitFor(() => expect(remove).toHaveBeenCalledTimes(1));
+
+        const next = await recreate();
+        expect(next).not.toBe(store);
+        expect(await screen.findByText(t('sync.openFailed'))).toBeTruthy();
+        expect(next.getState().status).toBe('signedIn');
+        expect(filenames(opened)).toEqual([FILE]);
+        expect(remove).toHaveBeenCalledTimes(1);
+      });
+    });
   });
 
   it('si no pudo conectarse, reintenta solo', async () => {

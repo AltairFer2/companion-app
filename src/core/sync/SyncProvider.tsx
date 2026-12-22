@@ -135,6 +135,44 @@ async function release(
 
 const FAILED_TO_OPEN: OpenedDatabase = { status: 'locked', reason: 'failed' };
 
+/**
+ * Lo que una ejecución de la app sabe de cómo se soltaron sus bases, por archivo.
+ * Va con la función que las abre, que en la app es una sola mientras corre su
+ * JavaScript. No va en el componente, que se desmonta al cerrar sesión, ni con el
+ * almacén de sesión: Android puede recrear la pantalla, y con ella el almacén, sin
+ * reiniciar el JavaScript, y la base anterior puede seguir soltándose.
+ */
+interface Releases {
+  /**
+   * La liberación en curso. Nadie espera a `release` al cerrar sesión, y puede
+   * tardar: `disconnect()` no regresa mientras un envío viaja. Si la misma persona
+   * vuelve a entrar antes, su base se abre cuando termina; si no, la limpieza
+   * anterior vaciaría el archivo que la sesión nueva ya está usando.
+   *
+   * Incluye el paso a cifrada que esa apertura haya empezado: cancelarlo no lo
+   * termina, y al acabar descarta la base cifrada con el nombre que la apertura
+   * siguiente volvería a usar.
+   */
+  pending: Map<string, Promise<void>>;
+  /**
+   * Los archivos cuya liberación falló. No se sabe cómo quedaron: no se vuelven a
+   * abrir en esta ejecución y se conservan como están.
+   */
+  failed: Set<string>;
+}
+
+const releasesByOpener = new WeakMap<OpenDatabase, Releases>();
+
+function releasesOf(open: OpenDatabase): Releases {
+  const known = releasesByOpener.get(open);
+  if (known) {
+    return known;
+  }
+  const releases: Releases = { pending: new Map(), failed: new Set() };
+  releasesByOpener.set(open, releases);
+  return releases;
+}
+
 type LocalDatabaseState =
   | {
       status: 'ready';
@@ -143,6 +181,11 @@ type LocalDatabaseState =
       transition?: EncryptedTarget;
       /** Suelta esta base y abre de nuevo la de la sesión. */
       reopen: () => void;
+      /**
+       * Anota un trabajo que usa los archivos de esta base además de ella: soltarla
+       * no termina hasta que acabe, y si falla, tampoco se da por suelta.
+       */
+      holdUntil: (work: Promise<unknown>) => void;
     }
   | { status: 'locked'; reason: LockReason }
   | { status: 'opening' };
@@ -151,6 +194,7 @@ interface Opened {
   filename: string;
   attempt: number;
   result: OpenedDatabase;
+  holdUntil: (work: Promise<unknown>) => void;
 }
 
 /** Abre la base de la sesión y la entrega cuando está lista; ver `release` para el cierre. */
@@ -175,36 +219,66 @@ function useLocalDatabase(
     if (!filename) {
       return undefined;
     }
-    const opening = open(schema, filename).catch(() => FAILED_TO_OPEN);
+    const releases = releasesOf(open);
+    const previous = releases.pending.get(filename);
+    // Se revisa con la liberación anterior ya terminada: es la que puede fallar.
+    const openReleased = async () =>
+      releases.failed.has(filename) ? FAILED_TO_OPEN : open(schema, filename);
+    const opening = (previous ? previous.then(openReleased) : openReleased()).catch(
+      () => FAILED_TO_OPEN,
+    );
+    const working: Promise<unknown>[] = [];
+    const holdUntil = (work: Promise<unknown>) => void working.push(work);
     let active = true;
     void opening.then((result) => {
       if (active) {
-        setOpened({ filename, attempt, result });
+        setOpened({ filename, attempt, result, holdUntil });
       }
     });
     return () => {
       active = false;
       const signedOut = store.getState().status === 'signedOut';
-      void opening.then((result) =>
-        result.status === 'ready'
-          ? release(result, signedOut, (pending) => onKept(pending)).catch(() => undefined)
-          : undefined,
-      );
+      const released = opening.then(async (result) => {
+        if (result.status !== 'ready') {
+          return;
+        }
+        // La base se suelta ya, sin esperar a ese trabajo; lo que espera a los dos
+        // es la apertura siguiente. Ninguno de los dos espera a esa apertura.
+        const ended = await Promise.allSettled([
+          release(result, signedOut, (pending) => onKept(pending)),
+          ...working,
+        ]);
+        if (ended.some(({ status }) => status === 'rejected')) {
+          releases.failed.add(filename);
+        }
+      });
+      releases.pending.set(filename, released);
+      void released.then(() => {
+        if (releases.pending.get(filename) === released) {
+          releases.pending.delete(filename);
+        }
+      });
     };
   }, [open, schema, filename, store, attempt]);
   // En cuanto la sesión cambia de dueño, la base anterior deja de entregarse,
   // aunque la nueva todavía no termine de abrir. Lo mismo al abrir de nuevo.
-  const isCurrent = opened?.filename === filename && opened.attempt === attempt;
-  const result = isCurrent ? opened.result : null;
-  if (!result) {
+  const current = opened?.filename === filename && opened.attempt === attempt ? opened : null;
+  if (!current) {
     return { status: 'opening' };
   }
+  const { result, holdUntil } = current;
   if (result.status === 'locked') {
     return result;
   }
   return result.database.closed
     ? { status: 'opening' }
-    : { status: 'ready', database: result.database, transition: result.transition, reopen };
+    : {
+        status: 'ready',
+        database: result.database,
+        transition: result.transition,
+        reopen,
+        holdUntil,
+      };
 }
 
 interface ConnectionOptions {
@@ -333,6 +407,8 @@ interface MoveProps {
   tables: readonly LocalTable[];
   /** La base en claro no pudo conectarse: el paso queda para otra apertura. */
   offline: boolean;
+  /** Quien suelta la base en claro espera también a que el paso termine. */
+  holdUntil: (work: Promise<unknown>) => void;
   onDone: (outcome: MoveOutcome) => void;
 }
 
@@ -348,6 +424,7 @@ function MoveToEncrypted({
   owner,
   tables,
   offline,
+  holdUntil,
   onDone,
 }: MoveProps) {
   const api = useApi();
@@ -355,7 +432,7 @@ function MoveToEncrypted({
   const cancel = useRef<AbortController | null>(null);
   const start = useEffectEvent((signal: AbortSignal) => {
     const ownsSession = () => isOwnedBy(store.getState(), owner);
-    return moveToEncrypted({
+    const moving = moveToEncrypted({
       plain: database,
       target,
       owner: filename,
@@ -375,6 +452,8 @@ function MoveToEncrypted({
         });
       },
     });
+    holdUntil(moving);
+    return moving;
   });
   const done = useEffectEvent(onDone);
 
@@ -382,11 +461,15 @@ function MoveToEncrypted({
     const controller = new AbortController();
     cancel.current = controller;
     let mounted = true;
-    void start(controller.signal).then((outcome) => {
-      if (mounted) {
-        done(outcome);
-      }
-    });
+    void start(controller.signal)
+      // No pudo retirar la base cifrada a medias. Las pantallas siguen con la base
+      // en claro, como en cualquier cancelación; el archivo queda anotado al soltarla.
+      .catch((): MoveOutcome => 'reconnect')
+      .then((outcome) => {
+        if (mounted) {
+          done(outcome);
+        }
+      });
     return () => {
       mounted = false;
       controller.abort();
@@ -501,6 +584,7 @@ export function SyncProvider({
         <MoveToEncrypted
           database={value.database}
           filename={filename}
+          holdUntil={ready.holdUntil}
           offline={offline === value.database}
           onDone={onMoved}
           owner={owner}

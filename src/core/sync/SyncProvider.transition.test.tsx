@@ -373,6 +373,133 @@ describe('paso de la base en claro a la cifrada', () => {
     });
   });
 
+  describe('la sesión se pierde con la base cifrada a medias y su cierre tarda', () => {
+    const SHOWN_OTHER = 'base: prueba_business-2_user-1.db';
+
+    /**
+     * El paso en `preparando`, con el cierre de su base cifrada detenido hasta
+     * soltarlo: cancelarlo no lo termina. `events` anota, en orden, cada apertura
+     * del archivo de la sesión y cuándo terminan el cierre y el descarte.
+     */
+    async function preparingWithSlowClose(
+      routes: Record<string, FakeHandler> = {},
+      elsewhere?: TestDatabase,
+    ) {
+      const { device } = deviceWithQueue();
+      device.holdsDownload = true;
+      const events: string[] = [];
+      const open: OpenDatabase = (schema, filename) => {
+        if (filename !== TEST_DB_FILE && elsewhere) {
+          return elsewhere.opened();
+        }
+        events.push('abre');
+        return device.open(schema, filename);
+      };
+      const { discard } = device.target;
+      device.target.discard = async () => {
+        await discard();
+        events.push('descarta');
+      };
+      const sameAccount = { 'POST /auth/exchange/': () => ({ body: createGrant([], 2) }) };
+      const app = await openApp(device, createServer(), { ...sameAccount, ...routes }, open);
+      await advance(1000);
+      const encrypted = device.encrypted as TestDatabase;
+      expect(device.mark).toBe('preparando');
+      expect(encrypted.connections).toHaveLength(1);
+
+      let finishClose = () => undefined as void;
+      const closing = new Promise<void>((resolve) => {
+        finishClose = resolve;
+      });
+      const close = encrypted.close.bind(encrypted);
+      jest.spyOn(encrypted, 'close').mockImplementation(async () => {
+        await closing;
+        await close();
+        events.push('cierra la cifrada');
+      });
+      return { ...app, device, encrypted, events, finishClose };
+    }
+
+    it('la misma cuenta no abre su base hasta que el paso anterior cerró y descartó la suya, y el paso nuevo conserva su base, su llave y su marca', async () => {
+      const { store, device, encrypted, events, finishClose } = await preparingWithSlowClose();
+      await act(() => store.signOut());
+      await advance(1000);
+      // El paso anterior ya se canceló, pero no ha terminado: su base sigue sin cerrar.
+      expect(encrypted.close).toHaveBeenCalledTimes(1);
+      expect(encrypted.closed).toBe(false);
+
+      device.holdsDownload = false;
+      await act(() => store.signInWithGoogle());
+      await advance(2000);
+      expect(store.getState().status).toBe('signedIn');
+      // Con esa limpieza pendiente nadie vuelve a abrir el archivo ni toca lo del paso anterior.
+      expect(events).toEqual(['abre']);
+      expect(device.encrypted).toBe(encrypted);
+      expect(device.mark).toBe('preparando');
+      expect(device.hasKey).toBe(true);
+
+      await act(async () => finishClose());
+      await advance(2000);
+      expect(await screen.findByText(SHOWN_ENCRYPTED)).toBeTruthy();
+      // El cierre y el descarte anteriores terminaron antes de la apertura nueva; la
+      // última apertura es la de la base ya cifrada.
+      expect(events).toEqual(['abre', 'cierra la cifrada', 'descarta', 'abre', 'abre']);
+      // El paso nuevo terminó con lo suyo intacto.
+      expect(device.encrypted).not.toBeNull();
+      expect(device.encrypted).not.toBe(encrypted);
+      expect(device.hasKey).toBe(true);
+      expect(device.mark).toBe('cifrada');
+    });
+
+    it('si el paso anterior no pudo descartar su base cifrada, el archivo queda bloqueado y todo se conserva', async () => {
+      const { store, device, encrypted, events, finishClose } = await preparingWithSlowClose();
+      device.target.discard = async () => {
+        throw new Error('disco');
+      };
+      await act(() => store.signOut());
+      await act(async () => finishClose());
+      await advance(1000);
+
+      await act(() => store.signInWithGoogle());
+      await advance(2000);
+      expect(screen.getByText(t('sync.openFailed'))).toBeTruthy();
+      expect(events).toEqual(['abre', 'cierra la cifrada']);
+      expect(device.encrypted).toBe(encrypted);
+      expect(device.mark).toBe('preparando');
+      expect(device.hasKey).toBe(true);
+    });
+
+    it('si el paso anterior no pudo cerrar su base cifrada, no la descarta: el archivo queda bloqueado y todo se conserva', async () => {
+      const { store, device, encrypted, events } = await preparingWithSlowClose();
+      jest.spyOn(encrypted, 'close').mockRejectedValue(new Error('disco'));
+      const discard = jest.spyOn(device.target, 'discard');
+      await act(() => store.signOut());
+      await advance(1000);
+      expect(encrypted.close).toHaveBeenCalledTimes(1);
+
+      await act(() => store.signInWithGoogle());
+      await advance(2000);
+      expect(screen.getByText(t('sync.openFailed'))).toBeTruthy();
+      expect(discard).not.toHaveBeenCalled();
+      expect(events).toEqual(['abre']);
+      expect(device.encrypted).toBe(encrypted);
+      expect(device.mark).toBe('preparando');
+      expect(device.hasKey).toBe(true);
+    });
+
+    it('otro negocio no espera a esa limpieza: abre su base de inmediato', async () => {
+      const { other, switchRoute } = secondBusiness();
+      const { store, encrypted, events } = await preparingWithSlowClose(switchRoute, other);
+      await act(() => store.switchBusiness('business-2'));
+      await advance(1000);
+
+      expect(screen.getByText(SHOWN_OTHER)).toBeTruthy();
+      expect(encrypted.close).toHaveBeenCalledTimes(1);
+      expect(encrypted.closed).toBe(false);
+      expect(events).toEqual(['abre']);
+    });
+  });
+
   describe('plazos', () => {
     it('vencido antes de desconectar: entrega la base en claro conectada y la operación se aplica una vez', async () => {
       const { device, plain, complete } = deviceWithQueue();
