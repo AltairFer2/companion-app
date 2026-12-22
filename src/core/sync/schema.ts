@@ -61,7 +61,8 @@ function collectColumns(tables: readonly LocalTable[]): Map<string, Columns> {
  * - `SENT_TABLE`: las operaciones de una transacción tal como se mandaron la
  *   primera vez, para repetirlas idénticas (misma llave, mismo contenido).
  * - `ACCEPTED_TABLE`: por registro, la versión que se capturó y la que se mandó en
- *   el último guardado que la API aceptó.
+ *   el último guardado que la API aceptó. De un alta, que no captura ni manda
+ *   versión, queda sin capturada y con la anterior a la inicial.
  */
 export const SENT_TABLE = 'local_envio_pendiente';
 export const ACCEPTED_TABLE = 'local_version_aceptada';

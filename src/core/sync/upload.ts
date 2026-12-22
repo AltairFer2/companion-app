@@ -25,12 +25,22 @@ import type { LocalChild, LocalTable, RejectedChange } from './types';
  * anterior más uno. Eso se apunta en la base local y sobrevive a cerrar la app.
  * Nunca se toma la versión vigente del servidor: si otro dispositivo cambió el
  * registro entre los dos envíos, el servidor va más adelante y el conflicto sale.
+ *
+ * Un registro dado de alta en el dispositivo no tiene versión hasta que baja la
+ * del servidor. La cadena empieza entonces en el alta que la API aceptó: lo que
+ * se guarde antes de recibirla sale con la versión en que la API deja un alta.
  */
 
 export type SyncOperation = Schemas['UploadOperationRequest'];
 type UploadResult = Schemas['UploadResult'];
 
 const UPLOAD_PATH = '/sync/upload/';
+
+/**
+ * La versión con que la API deja un registro recién creado. La pone la base al
+ * insertarlo, y ningún alta que sube la app vuelve a guardar el registro.
+ */
+const INITIAL_VERSION = 1;
 
 /** Lee filas de la base local. */
 export type ReadLocal = (sql: string, params: unknown[]) => Promise<LocalRow[]>;
@@ -132,22 +142,32 @@ async function childrenPayload(
   return rows.map((row) => childPayload(child, row));
 }
 
-function versionFrom(metadata: string | undefined): number | null {
+/**
+ * La versión que la app apuntó al guardar: un número, `null` si la fila aún no
+ * tenía (nació aquí y no ha bajado la del servidor) o `undefined` si la entrada
+ * no lo dice.
+ */
+function versionFrom(metadata: string | undefined): number | null | undefined {
   if (!metadata) {
-    return null;
+    return undefined;
   }
   try {
-    const parsed = JSON.parse(metadata) as { version?: unknown };
-    return typeof parsed.version === 'number' ? parsed.version : null;
+    const { version } = JSON.parse(metadata) as { version?: unknown };
+    return typeof version === 'number' || version === null ? version : undefined;
   } catch {
-    return null;
+    return undefined;
   }
 }
 
-/** La versión que conocía la app al guardar, o la de la fila si solo cambiaron hijas. */
+/**
+ * La versión que conocía la app al guardar. Si la entrada no lo dice (solo
+ * cambiaron hijas, o no trae metadatos), es la de la fila. Si dice que no había,
+ * no se toma la de la fila: pudo bajar después con el cambio de otro dispositivo,
+ * y mandarla lo pisaría sin conflicto.
+ */
 async function capturedVersion(group: Group, read: ReadLocal): Promise<number | null> {
   const fromEntry = versionFrom(group.entry?.metadata);
-  if (fromEntry !== null) {
+  if (fromEntry !== undefined) {
     return fromEntry;
   }
   const [row] = await read(`SELECT version FROM "${group.root.table}" WHERE id = ?`, [group.id]);
@@ -161,18 +181,33 @@ function chainId(table: string, id: string): string {
 /**
  * Si la API ya aceptó un guardado de este dispositivo hecho sobre la misma versión,
  * ese guardado la subió exactamente una vez: este sale con la que mandó más uno.
+ * Sin versión capturada (el registro nació aquí y aún no baja), el guardado
+ * anterior es su alta. Si la API no ha aceptado ninguno, sale lo capturado.
  */
 async function versionToSend(
   table: string,
   id: string,
-  captured: number,
+  captured: number | null,
   read: ReadLocal,
-): Promise<number> {
+): Promise<number | null> {
   const [accepted] = await read(
-    `SELECT version_enviada FROM "${ACCEPTED_TABLE}" WHERE id = ? AND version_capturada = ?`,
+    `SELECT version_enviada FROM "${ACCEPTED_TABLE}" WHERE id = ? AND version_capturada IS ?`,
     [chainId(table, id), captured],
   );
   return typeof accepted?.version_enviada === 'number' ? accepted.version_enviada + 1 : captured;
+}
+
+/**
+ * La versión que cuenta como mandada en un envío aceptado, o `null` si no deja
+ * cadena. Un alta no manda versión: se apunta la anterior a la inicial, y así lo
+ * siguiente que se guarde de ese registro sale con la inicial.
+ */
+function chainedVersion(operation: SyncOperation): number | null {
+  if (operation.action === 'create') {
+    return INITIAL_VERSION - 1;
+  }
+  const sent = operation.payload?.version;
+  return typeof sent === 'number' ? sent : null;
 }
 
 /** Una operación lista para mandarse, con la versión que se capturó al guardar. */
@@ -203,8 +238,7 @@ async function toOperation(
   }
   const captured = creates ? null : await capturedVersion(group, read);
   if (!creates) {
-    payload.version =
-      captured === null ? null : await versionToSend(root.table, group.id, captured, read);
+    payload.version = await versionToSend(root.table, group.id, captured, read);
   }
   return {
     operation: {
@@ -338,29 +372,28 @@ async function operationsToSend(
 
 /**
  * Apunta, por registro, lo que la API aceptó: la versión capturada y la mandada.
- * Un rechazo no apunta nada, así que nunca hace avanzar la versión.
+ * Un rechazo no apunta nada, así que nunca hace avanzar la versión ni, si era un
+ * alta, empieza la cadena.
  */
 async function rememberAccepted(
   database: CommonPowerSyncDatabase,
   planned: readonly Planned[],
   results: readonly UploadResult[],
 ): Promise<void> {
-  const accepted = planned.filter(
-    ({ operation, captured }, index) =>
-      results[index]?.status === 'accepted' &&
-      captured !== null &&
-      typeof operation.payload?.version === 'number',
-  );
+  const accepted = planned
+    .filter((_item, index) => results[index]?.status === 'accepted')
+    .map(({ operation, captured }) => ({ operation, captured, sent: chainedVersion(operation) }))
+    .filter(({ sent }) => sent !== null);
   if (accepted.length === 0) {
     return;
   }
   await database.writeTransaction(async (tx) => {
-    for (const { operation, captured } of accepted) {
+    for (const { operation, captured, sent } of accepted) {
       const id = chainId(operation.table, operation.id);
       await tx.execute(`DELETE FROM "${ACCEPTED_TABLE}" WHERE id = ?`, [id]);
       await tx.execute(
         `INSERT INTO "${ACCEPTED_TABLE}" (id, version_capturada, version_enviada) VALUES (?, ?, ?)`,
-        [id, captured, operation.payload?.version],
+        [id, captured, sent],
       );
     }
   });
