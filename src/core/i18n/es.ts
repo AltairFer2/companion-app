@@ -18,6 +18,8 @@ export const es = {
   'sync.conflict':
     'Un cambio que hiciste sin conexión se descartó: otra persona cambió ese registro antes. Quedó guardada su versión.',
   'sync.rejected': 'El servidor no guardó el cambio: {message}',
+  'sync.unverified':
+    'No se inactivó un registro: este dispositivo no tenía confirmada su versión y pudo haber cambiado. Revisa cómo quedó y, si todavía corresponde, inactívalo de nuevo.',
   'sync.lockedTitle': 'No se pudieron abrir tus datos en este dispositivo',
   'sync.missingKey':
     'Falta la llave de la base cifrada de esta cuenta en este dispositivo. El archivo se conserva sin cambios, pero sin su llave no se puede leer ni subir lo que tenga pendiente.',

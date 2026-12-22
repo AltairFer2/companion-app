@@ -5,11 +5,12 @@ import type { ApiClient, Schemas } from '@/core/api';
 
 import { deactivateRow, METADATA_COLUMN, saveRow } from './localData';
 import type { LocalRow } from './rows';
+import { STATUS_ACTIVE, STATUS_COLUMN } from './rows';
 import { ACCEPTED_TABLE, SENT_TABLE } from './schema';
 import { TestDatabase } from './testDatabase';
 import type { LocalTable, RejectedChange } from './types';
 import type { SyncOperation } from './upload';
-import { uploadPending } from './upload';
+import { UNVERIFIED_VERSION, uploadPending } from './upload';
 
 // Un registro que se da de alta en el dispositivo y se cambia antes de que baje su
 // primera versión. Las filas las escriben `saveRow` y `deactivateRow`, como las
@@ -588,5 +589,113 @@ describe('la versión que baja de otro dispositivo antes de subir lo guardado si
       active: true,
       data: { name: 'PRUEBA ALTA EDITADA' },
     });
+  });
+});
+
+describe('una inactivación sin versión comprobada, con la cola que dejó la versión publicada', () => {
+  const OTHER_VERSION = INITIAL_VERSION + 1;
+
+  /**
+   * La versión publicada subía el alta sin apuntarla. La inactivación se guardó
+   * antes de que bajara la versión, así que quedó en la cola diciendo que no había.
+   */
+  async function queueFromPublishedVersion(db: TestDatabase, server: FakeApi): Promise<string> {
+    const id = await createBrand(db, 'PRUEBA ALTA');
+    await upload(db, server, jest.fn());
+    await db.execute(`DELETE FROM ${ACCEPTED_TABLE}`);
+    await offline(db, BRANDS, () => deactivateRow(db.powerSync, BRANDS, id));
+    expect(await db.read(`SELECT ${METADATA_COLUMN} FROM ope_marca WHERE id = ?`, [id])).toEqual([
+      { [METADATA_COLUMN]: JSON.stringify({ version: null }) },
+    ]);
+    return id;
+  }
+
+  it('no se prepara ni se manda: se avisa y queda el registro como está en el servidor', async () => {
+    const db = new TestDatabase(TABLES);
+    const server = new FakeApi();
+    const onRejected = jest.fn();
+    const id = await queueFromPublishedVersion(db, server);
+    server.editElsewhere(id, { name: 'PRUEBA ALTA DE OTRO' });
+    await receiveBrand(db, id, 'PRUEBA ALTA DE OTRO', OTHER_VERSION);
+    const prepared = jest.spyOn(db.powerSync, 'execute');
+
+    await upload(db, server, onRejected);
+
+    // La API inactiva sin comprobar nada si no recibe versión: habría pisado al otro.
+    expect(sent(server).map((operation) => operation.action)).toEqual(['create']);
+    expect(prepared).not.toHaveBeenCalledWith(
+      expect.stringContaining(`INSERT INTO "${SENT_TABLE}"`),
+      expect.anything(),
+    );
+    expect(onRejected).toHaveBeenCalledTimes(1);
+    expect(onRejected).toHaveBeenCalledWith({
+      table: 'ope_marca',
+      id,
+      code: UNVERIFIED_VERSION,
+      message: '',
+    });
+    expect(server.records.get(id)).toEqual({
+      version: OTHER_VERSION,
+      active: true,
+      data: { name: 'PRUEBA ALTA DE OTRO' },
+    });
+    // Atendida: la cola no se detiene y la persona puede repetir la acción.
+    expect(await db.getNextCrudTransaction()).toBeNull();
+  });
+
+  it('al repetirla con la versión que ya bajó, se manda y se aplica', async () => {
+    const db = new TestDatabase(TABLES);
+    const server = new FakeApi();
+    const onRejected = jest.fn();
+    const id = await queueFromPublishedVersion(db, server);
+    await receiveBrand(db, id, 'PRUEBA ALTA', INITIAL_VERSION);
+    await upload(db, server, onRejected);
+    // Al bajar el servidor, la fila vuelve a estar activa y con su versión.
+    await db.execute(`UPDATE ope_marca SET ${STATUS_COLUMN} = ? WHERE id = ?`, [STATUS_ACTIVE, id]);
+
+    await offline(db, BRANDS, () => deactivateRow(db.powerSync, BRANDS, id));
+    await upload(db, server, onRejected);
+
+    expect(sent(server).map((operation) => [operation.action, operation.payload?.version])).toEqual(
+      [
+        ['create', undefined],
+        ['deactivate', INITIAL_VERSION],
+      ],
+    );
+    expect(onRejected.mock.calls.map(([change]) => change.code)).toEqual([UNVERIFIED_VERSION]);
+    expect(server.records.get(id)).toMatchObject({ version: INITIAL_VERSION + 1, active: false });
+  });
+
+  it('la que ya estaba preparada sin versión no se repite: se descarta con el mismo aviso', async () => {
+    const db = new TestDatabase(TABLES);
+    const server = new FakeApi();
+    const onRejected = jest.fn();
+    const id = await queueFromPublishedVersion(db, server);
+    // La versión publicada la preparó y la mandó así; su respuesta nunca llegó.
+    const prepared: SyncOperation = {
+      key: 'cliente-1:2',
+      table: 'ope_marca',
+      action: 'deactivate',
+      id,
+      payload: { version: null },
+    };
+    await db.execute(
+      `INSERT INTO ${SENT_TABLE} (id, operaciones, versiones_capturadas) VALUES (?, ?, ?)`,
+      ['2', JSON.stringify([prepared]), JSON.stringify([null])],
+    );
+
+    await upload(db, server, onRejected);
+
+    expect(sent(server).map((operation) => operation.action)).toEqual(['create']);
+    expect(onRejected).toHaveBeenCalledTimes(1);
+    expect(onRejected).toHaveBeenCalledWith({
+      table: 'ope_marca',
+      id,
+      code: UNVERIFIED_VERSION,
+      message: '',
+    });
+    expect(server.records.get(id)).toMatchObject({ version: INITIAL_VERSION, active: true });
+    expect(await db.read(`SELECT id FROM ${SENT_TABLE}`, [])).toEqual([]);
+    expect(await db.getNextCrudTransaction()).toBeNull();
   });
 });

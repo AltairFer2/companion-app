@@ -22,7 +22,7 @@ import { openDatabase } from './database';
 import type { LockReason, OpenDatabase, OpenedDatabase } from './database.types';
 import { buildSchema } from './schema';
 import type { LocalTable, RejectedChange } from './types';
-import { uploadPending } from './upload';
+import { UNVERIFIED_VERSION, uploadPending } from './upload';
 
 /** Si al abrir no hay conexión, cada cuánto se vuelve a intentar. */
 const RECONNECT_DELAY_MS = 10_000;
@@ -31,6 +31,17 @@ const CHANGE_THROTTLE_MS = 300;
 const REJECTION_TOAST_MS = 8000;
 const KEPT_ON_SIGN_OUT_TOAST_MS = 10_000;
 const VERSION_CONFLICT = 'conflicto_version';
+
+/** Lo que se le dice a la persona de un cambio que no quedó guardado. */
+function rejectionMessage(change: RejectedChange): string {
+  if (change.code === VERSION_CONFLICT) {
+    return t('sync.conflict');
+  }
+  if (change.code === UNVERIFIED_VERSION) {
+    return t('sync.unverified');
+  }
+  return t('sync.rejected', { message: change.message });
+}
 
 interface SyncContextValue {
   database: CommonPowerSyncDatabase;
@@ -191,10 +202,7 @@ function useConnection(
     showToast({
       tone: 'warning',
       durationMs: REJECTION_TOAST_MS,
-      message:
-        change.code === VERSION_CONFLICT
-          ? t('sync.conflict')
-          : t('sync.rejected', { message: change.message }),
+      message: rejectionMessage(change),
     }),
   );
 

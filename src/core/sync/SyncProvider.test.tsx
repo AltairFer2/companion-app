@@ -137,6 +137,18 @@ describe('SyncProvider', () => {
     expect(await screen.findByText(t('sync.conflict'))).toBeTruthy();
   });
 
+  it('no manda una inactivación sin versión comprobada y avisa para repetirla', async () => {
+    const { db, api } = await renderSync();
+    await waitFor(() => expect(db.connections).toHaveLength(1));
+    const [entry] = deactivation();
+    const complete = db.enqueue([{ ...entry, metadata: '{"version":null}' } as CrudEntry]);
+    await uploadWith(db);
+
+    expect(api.requestsTo('POST /sync/upload/')).toHaveLength(0);
+    expect(complete).toHaveBeenCalled();
+    expect(await screen.findByText(t('sync.unverified'))).toBeTruthy();
+  });
+
   it('avisa con el motivo de otro rechazo', async () => {
     const { db } = await renderSync(() => rejected('validacion', 'El nombre ya existe.'));
     await waitFor(() => expect(db.connections).toHaveLength(1));

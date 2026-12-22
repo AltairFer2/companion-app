@@ -42,6 +42,12 @@ const UPLOAD_PATH = '/sync/upload/';
  */
 const INITIAL_VERSION = 1;
 
+/**
+ * Motivo de aviso que pone la app, no la API: una inactivación que no salió porque
+ * el dispositivo no tenía una versión comprobada del registro.
+ */
+export const UNVERIFIED_VERSION = 'version_sin_comprobar';
+
 /** Lee filas de la base local. */
 export type ReadLocal = (sql: string, params: unknown[]) => Promise<LocalRow[]>;
 
@@ -252,15 +258,38 @@ async function toOperation(
   };
 }
 
+/** Lo que sale de una transacción y lo que se queda sin mandar. */
+interface Plan {
+  planned: Planned[];
+  withheld: SyncOperation[];
+}
+
+/**
+ * La API inactiva sin comprobar nada cuando no recibe versión, para los clientes
+ * que no la mandan. Aquí eso pisaría lo que otro dispositivo haya cambiado, así
+ * que una inactivación sin versión no sale: se avisa y la persona la repite sobre
+ * el registro vigente.
+ */
+function isUnverified({ operation }: Planned): boolean {
+  return operation.action === 'deactivate' && typeof operation.payload?.version !== 'number';
+}
+
+function withoutUnverified(all: readonly Planned[]): Plan {
+  return {
+    planned: all.filter((item) => !isUnverified(item)),
+    withheld: all.filter(isUnverified).map((item) => item.operation),
+  };
+}
+
 async function planOperations(
   entries: readonly CrudEntry[],
   tables: readonly LocalTable[],
   clientId: string,
   read: ReadLocal,
-): Promise<Planned[]> {
+): Promise<Plan> {
   const groups = await groupEntries(entries, tables, read);
-  const planned = await Promise.all(groups.map((group) => toOperation(group, clientId, read)));
-  return planned.filter((item): item is Planned => item !== null);
+  const built = await Promise.all(groups.map((group) => toOperation(group, clientId, read)));
+  return withoutUnverified(built.filter((item): item is Planned => item !== null));
 }
 
 /** Las operaciones de `/sync/upload/` que corresponden a una transacción local. */
@@ -270,7 +299,7 @@ export async function buildOperations(
   clientId: string,
   read: ReadLocal,
 ): Promise<SyncOperation[]> {
-  const planned = await planOperations(entries, tables, clientId, read);
+  const { planned } = await planOperations(entries, tables, clientId, read);
   return planned.map((item) => item.operation);
 }
 
@@ -334,7 +363,11 @@ function sentId(crud: readonly CrudEntry[]): string {
  * Las operaciones de la transacción. Si ya se mandaron una vez, se repiten tal
  * cual: la llave y el contenido no cambian aunque después cambien las filas
  * locales o se acepten otros guardados. Si no, se arman y se guardan antes de
- * mandarlas.
+ * mandarlas; lo que se queda sin mandar no se guarda.
+ *
+ * La excepción es una inactivación sin versión que dejó preparada una versión
+ * anterior de la app: no se repite. Si la API ya la había aplicado, al bajar llega
+ * así; si no, la persona la repite sobre el registro vigente.
  */
 async function operationsToSend(
   database: CommonPowerSyncDatabase,
@@ -342,7 +375,7 @@ async function operationsToSend(
   tables: readonly LocalTable[],
   clientId: string,
   read: ReadLocal,
-): Promise<Planned[]> {
+): Promise<Plan> {
   const id = sentId(crud);
   const [sent] = await read(
     `SELECT operaciones, versiones_capturadas FROM "${SENT_TABLE}" WHERE id = ?`,
@@ -351,12 +384,12 @@ async function operationsToSend(
   if (typeof sent?.operaciones === 'string' && typeof sent.versiones_capturadas === 'string') {
     const operations = JSON.parse(sent.operaciones) as SyncOperation[];
     const captured = JSON.parse(sent.versiones_capturadas) as (number | null)[];
-    return operations.map((operation, index) => ({
-      operation,
-      captured: captured[index] ?? null,
-    }));
+    return withoutUnverified(
+      operations.map((operation, index) => ({ operation, captured: captured[index] ?? null })),
+    );
   }
-  const planned = await planOperations(crud, tables, clientId, read);
+  const plan = await planOperations(crud, tables, clientId, read);
+  const { planned } = plan;
   if (planned.length > 0) {
     await database.execute(
       `INSERT INTO "${SENT_TABLE}" (id, operaciones, versiones_capturadas) VALUES (?, ?, ?)`,
@@ -367,7 +400,7 @@ async function operationsToSend(
       ],
     );
   }
-  return planned;
+  return plan;
 }
 
 /**
@@ -402,7 +435,7 @@ async function rememberAccepted(
 /**
  * Sube lo pendiente, transacción por transacción y en orden. Lo rechazado se
  * informa y se da por atendido: al bajar, el dispositivo recibe lo que quedó
- * en el servidor.
+ * en el servidor. Lo mismo lo que la app no mandó por no tener versión comprobada.
  *
  * Justo antes de cada envío se confirma que la sesión sigue siendo del dueño
  * de la base (`ownsSession`): si cambió de negocio, nada sale con el token
@@ -427,7 +460,13 @@ export async function uploadPending(
       await database.execute(`DELETE FROM "${SENT_TABLE}"`);
       return;
     }
-    const planned = await operationsToSend(database, transaction.crud, tables, clientId, read);
+    const { planned, withheld } = await operationsToSend(
+      database,
+      transaction.crud,
+      tables,
+      clientId,
+      read,
+    );
     if (planned.length > 0) {
       // Sin espera entre la revisión y el envío: el cliente toma el token en el
       // mismo instante, y la sesión cambia token y negocio a la vez.
@@ -443,6 +482,9 @@ export async function uploadPending(
         }
       });
     }
+    withheld.forEach(({ table, id }) =>
+      onRejected({ table, id, code: UNVERIFIED_VERSION, message: '' }),
+    );
     await transaction.complete();
     await database.execute(`DELETE FROM "${SENT_TABLE}" WHERE id = ?`, [sentId(transaction.crud)]);
   }
