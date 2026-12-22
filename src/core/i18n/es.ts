@@ -25,6 +25,13 @@ export const es = {
     'Falta la llave de la base cifrada de esta cuenta en este dispositivo. El archivo se conserva sin cambios, pero sin su llave no se puede leer ni subir lo que tenga pendiente.',
   'sync.openFailed':
     'La base de esta cuenta en este dispositivo no abrió. El archivo se conserva sin cambios.',
+  'sync.ambiguous':
+    'En este dispositivo hay dos copias de los datos de esta cuenta y no se puede saber cuál es la vigente. Las dos se conservan sin cambios y ninguna se abre hasta que se decida cuál usar.',
+  'sync.unmarked':
+    'Los datos cifrados de esta cuenta siguen completos en este dispositivo, pero se perdió el registro que los señala como vigentes. Se conservan sin cambios y no se abren hasta que se decida recuperarlos.',
+  'sync.encrypting': 'Protegiendo los datos de este dispositivo. Puede tardar un momento.',
+  'sync.rejectedTitle': 'Cambios que no se guardaron',
+  'sync.rejectedConfirm': 'Entendido',
   'sync.keptOnSignOut':
     'Cerraste sesión con cambios sin subir ({count}). Se conservan cifrados en este dispositivo y se subirán cuando vuelvas a entrar con esta cuenta en este negocio.',
 
@@ -145,6 +152,10 @@ export const es = {
     'La variable EXPO_PUBLIC_COMPANION_ENV debe ser «dev» o «test» y llegó «{value}». Revisa tu archivo .env.',
   'config.invalidLocalDbEncryption':
     'La variable EXPO_PUBLIC_LOCAL_DB_ENCRYPTION solo acepta «sqlcipher» o quedar vacía, y llegó «{value}». Revisa tu archivo .env.',
+  'config.invalidLocalDbTransition':
+    'La variable EXPO_PUBLIC_LOCAL_DB_TRANSITION solo acepta «requests» o quedar vacía, y llegó «{value}». Revisa tu archivo .env.',
+  'config.localDbTransitionNeedsEncryption':
+    'El paso a la base cifrada necesita el cifrado activo. Agrega EXPO_PUBLIC_LOCAL_DB_ENCRYPTION=sqlcipher o quita EXPO_PUBLIC_LOCAL_DB_TRANSITION de tu archivo .env.',
   'config.localDbEncryptionOnlyInDev':
     'El cifrado de la base local todavía es una prueba y solo se permite en dev. Quita EXPO_PUBLIC_LOCAL_DB_ENCRYPTION de tu archivo .env.',
   'config.missingVariable':

@@ -1,9 +1,10 @@
 import { open } from '@op-engineering/op-sqlite';
 import { getRandomBytesAsync } from 'expo-crypto';
+import { File } from 'expo-file-system';
 import { readDirectoryAsync } from 'expo-file-system/legacy';
 import * as SecureStore from 'expo-secure-store';
 
-import { inspectFile } from './databaseFile';
+import { inspectFile, removeFiles } from './databaseFile';
 import { resolveEncryption } from './databaseKey';
 
 // SQLite y el sistema de archivos son nativos: las pruebas deciden qué responden.
@@ -11,6 +12,7 @@ jest.mock('@op-engineering/op-sqlite', () => ({
   ANDROID_DATABASE_PATH: '/data/user/0/com.mitsu.companion/databases/',
   open: jest.fn(),
 }));
+jest.mock('expo-file-system', () => ({ File: jest.fn() }));
 jest.mock('expo-file-system/legacy', () => ({ readDirectoryAsync: jest.fn() }));
 jest.mock('expo-crypto', () => ({ getRandomBytesAsync: jest.fn() }));
 
@@ -56,6 +58,65 @@ beforeEach(async () => {
   jest.clearAllMocks();
   randomBytes.mockResolvedValue(new Uint8Array(32));
   await SecureStore.deleteItemAsync(KEY_NAME);
+});
+
+describe('removeFiles', () => {
+  const FOLDER = 'file:///data/user/0/com.mitsu.companion/databases/';
+  const FileMock = jest.mocked(File);
+
+  /** Los archivos que hay en la carpeta; borrar uno lo quita, salvo los de `stuck`. */
+  function disk(names: string[], stuck: string[] = []) {
+    const present = new Set(names);
+    const deleted: string[] = [];
+    FileMock.mockImplementation((uri) => {
+      const name = String(uri).slice(FOLDER.length);
+      return {
+        get exists() {
+          return present.has(name);
+        },
+        delete: () => {
+          if (stuck.includes(name)) {
+            throw new Error('disco');
+          }
+          present.delete(name);
+          deleted.push(name);
+        },
+      } as unknown as File;
+    });
+    readDirectory.mockImplementation(async () => [...present]);
+    return { present, deleted };
+  }
+
+  it('borra los diarios primero y el archivo principal al final', async () => {
+    const { present, deleted } = disk([FILE, `${FILE}-wal`, `${FILE}-shm`, 'otra_base.db']);
+    await removeFiles(FILE);
+    expect(deleted).toEqual([`${FILE}-wal`, `${FILE}-shm`, FILE]);
+    expect([...present]).toEqual(['otra_base.db']);
+  });
+
+  it('lo que no existe no cuenta como falla: se puede repetir', async () => {
+    const { deleted } = disk(['otra_base.db']);
+    await expect(removeFiles(FILE)).resolves.toBeUndefined();
+    expect(deleted).toEqual([]);
+  });
+
+  it('si un borrado falla, se detiene con el archivo principal intacto', async () => {
+    const { present } = disk([FILE, `${FILE}-wal`, `${FILE}-shm`], [`${FILE}-shm`]);
+    await expect(removeFiles(FILE)).rejects.toThrow('disco');
+    expect([...present]).toEqual([FILE, `${FILE}-shm`]);
+  });
+
+  it('si el sistema dice que no existe pero sigue en la carpeta, falla', async () => {
+    disk([]);
+    folderWith(FILE);
+    await expect(removeFiles(FILE)).rejects.toThrow('sin borrar');
+  });
+
+  it('si no se puede listar la carpeta, el borrado no se da por hecho', async () => {
+    disk([FILE]);
+    folderUnreadable();
+    await expect(removeFiles(FILE)).rejects.toBe(LIST_FAILED);
+  });
 });
 
 describe('inspectFile', () => {

@@ -8,8 +8,14 @@ import type {
   SyncStatus,
 } from '@powersync/common';
 
-import type { OpenedDatabase } from './database.types';
+import type {
+  EncryptedTarget,
+  OpenDatabase,
+  OpenedDatabase,
+  TransitionMark,
+} from './database.types';
 import { buildSchema } from './schema';
+import { chooseDatabase } from './transition';
 import type { LocalTable } from './types';
 import type { ReadLocal } from './upload';
 
@@ -27,6 +33,34 @@ export interface TestConnection {
   powerSyncEndpoint: string;
   authenticator: { resolveCredentials(): Promise<string> };
   upload: (options: { database: CommonPowerSyncDatabase }) => Promise<void>;
+  checkpointMode?: string;
+}
+
+/** Lo que las pruebas deciden del estado de la conexión. */
+interface TestStatus {
+  connected: boolean;
+  hasSynced: boolean;
+  uploading: boolean;
+  /** Operaciones bajadas: su avance es lo que cuenta como actividad de la descarga. */
+  downloaded: number;
+}
+
+function toSyncStatus({ connected, hasSynced, uploading, downloaded }: TestStatus): SyncStatus {
+  return {
+    connected,
+    hasSynced,
+    dataFlowStatus: { uploading },
+    downloadProgress: { downloadedOperations: downloaded },
+  } as unknown as SyncStatus;
+}
+
+/** Una promesa que las pruebas sueltan cuando quieren. */
+function gate(): { held: Promise<void>; release: () => void } {
+  let release = () => undefined as void;
+  const held = new Promise<void>((resolve) => {
+    release = resolve;
+  });
+  return { held, release };
 }
 
 interface PendingTransaction {
@@ -42,14 +76,36 @@ export class TestDatabase {
   /** Mientras exista, las lecturas esperan: así se ve qué hay en pantalla antes de que lleguen. */
   private gate: Promise<void> | null = null;
 
+  private status: TestStatus = {
+    connected: false,
+    hasSynced: false,
+    uploading: false,
+    downloaded: 0,
+  };
+  private disconnecting: Promise<void> | null = null;
+  private readonly checkpointWaits: (() => void)[] = [];
+
   closed = false;
   /** Si se borraron sus datos y su cola, como al cerrar sesión. */
   cleared = false;
-  currentStatus = { connected: false } as SyncStatus;
+  currentStatus = toSyncStatus(this.status);
   /** Cada llamada a `connect`, en orden. */
   readonly connections: TestConnection[] = [];
   /** Si se pone, `connect` falla con este error, como sin conexión. */
   connectError: Error | null = null;
+  /** Si hay una conexión abierta: `connect` la abre y `disconnect` o `close` la cierran. */
+  linked = false;
+  /** Cuántas veces se llamó a `disconnect`. */
+  disconnects = 0;
+  /**
+   * Como el servicio de verdad: al conectar queda en línea, con la descarga
+   * inicial hecha, y sube su cola. Apagado, las pruebas deciden cada cosa.
+   */
+  syncsOnConnect = false;
+  /** Cuántos puntos de control se pidieron. */
+  checkpointRequests = 0;
+  /** Con esto, la espera de un punto de control queda pendiente hasta `confirmCheckpoints`. */
+  holdsCheckpoints = false;
 
   /** `label`: con qué nombre se abrió, para saber qué base expone la app. */
   constructor(
@@ -148,10 +204,12 @@ export class TestDatabase {
 
   async close(): Promise<void> {
     this.closed = true;
+    this.linked = false;
   }
 
   async disconnectAndClear(): Promise<void> {
     this.cleared = true;
+    this.linked = false;
   }
 
   async connect(options: TestConnection): Promise<void> {
@@ -159,6 +217,68 @@ export class TestDatabase {
     if (this.connectError) {
       throw this.connectError;
     }
+    this.linked = true;
+    if (this.syncsOnConnect) {
+      this.emitStatus({ connected: true, hasSynced: true });
+      void this.runUpload(options);
+    }
+  }
+
+  /** Sube la cola como lo hace PowerSync al conectar: sola y avisando en su estado. */
+  async runUpload(connection = this.connections.at(-1)): Promise<void> {
+    this.emitStatus({ uploading: true });
+    await connection?.upload({ database: this.powerSync }).catch(() => undefined);
+    this.emitStatus({ uploading: false });
+  }
+
+  /** Detiene `disconnect` hasta llamar a la función que devuelve, como con un envío viajando. */
+  holdDisconnect(): () => void {
+    const { held, release } = gate();
+    this.disconnecting = held;
+    return release;
+  }
+
+  async disconnect(): Promise<void> {
+    this.disconnects += 1;
+    await this.disconnecting;
+    this.linked = false;
+    this.emitStatus({ connected: false });
+  }
+
+  /** Solo el modo de peticiones deja pedir un punto de control, como en el SDK. */
+  async requestCheckpoint(): Promise<{
+    hasSynced: boolean;
+    waitForSync(options?: { signal?: AbortSignal }): Promise<void>;
+  }> {
+    if (!this.linked || this.connections.at(-1)?.checkpointMode !== 'requests') {
+      throw new Error('Connected with legacy checkpoint mode, cannot request checkpoints.');
+    }
+    this.checkpointRequests += 1;
+    return {
+      hasSynced: false,
+      waitForSync: ({ signal } = {}) =>
+        new Promise<void>((resolve, reject) => {
+          if (!this.holdsCheckpoints) {
+            resolve();
+            return;
+          }
+          this.checkpointWaits.push(resolve);
+          signal?.addEventListener('abort', () => reject(new Error('Espera cancelada.')));
+        }),
+    };
+  }
+
+  /** La app se cerró: se pierde lo que estaba en memoria; los datos y la cola quedan. */
+  restart(): void {
+    this.disconnecting = null;
+    this.linked = false;
+    this.holdsCheckpoints = false;
+    this.emitStatus({ connected: false, hasSynced: false, uploading: false });
+  }
+
+  /** El servicio confirma los puntos de control que se estaban esperando. */
+  confirmCheckpoints(): void {
+    this.checkpointWaits.splice(0).forEach((confirm) => confirm());
   }
 
   async getClientId(): Promise<string> {
@@ -174,9 +294,10 @@ export class TestDatabase {
     return () => this.listeners.delete(listener);
   }
 
-  /** Simula un cambio de estado de la conexión. */
-  emitStatus(status: { connected: boolean }): void {
-    this.currentStatus = status as SyncStatus;
+  /** Simula un cambio de estado de la conexión; lo que no se pasa queda como estaba. */
+  emitStatus(change: Partial<TestStatus>): void {
+    this.status = { ...this.status, ...change };
+    this.currentStatus = toSyncStatus(this.status);
     for (const listener of this.listeners) {
       listener.statusChanged?.(this.currentStatus);
     }
@@ -205,5 +326,126 @@ export class TestDatabase {
 
   get powerSync(): CommonPowerSyncDatabase {
     return this as unknown as CommonPowerSyncDatabase;
+  }
+}
+
+/** El nombre con que la sesión de las pruebas abre su base. */
+export const TEST_DB_FILE = 'prueba_business-1_user-1.db';
+
+/**
+ * Solo para las pruebas: lo que un dispositivo conserva entre aperturas de la
+ * app. La base en claro, la cifrada con su llave y la marca del paso. `open`
+ * decide qué entregar con la misma función que usa la app.
+ */
+export class TestDevice {
+  mark: TransitionMark | null = null;
+  hasKey = false;
+  plain: TestDatabase | null;
+  encrypted: TestDatabase | null = null;
+  /** Lo que se le pidió a la base cifrada, en orden. */
+  readonly steps: string[] = [];
+  /** Al llegar a este paso la operación ya no regresa: la app se cerró ahí. */
+  stopsAt: string | null = null;
+  /** La descarga inicial de la base cifrada no termina sola. */
+  holdsDownload = false;
+  /** El punto de control de la base cifrada queda pendiente hasta confirmarlo. */
+  holdsCheckpoints = false;
+
+  constructor(
+    private readonly tables: readonly LocalTable[],
+    readonly filename = TEST_DB_FILE,
+  ) {
+    this.plain = this.newPlain();
+  }
+
+  private newPlain(): TestDatabase {
+    const database = new TestDatabase(this.tables, this.filename);
+    database.syncsOnConnect = true;
+    return database;
+  }
+
+  private newEncrypted(): TestDatabase {
+    const database = new TestDatabase(this.tables, 'cifrada');
+    database.syncsOnConnect = !this.holdsDownload;
+    database.holdsCheckpoints = this.holdsCheckpoints;
+    return database;
+  }
+
+  private async step(name: string): Promise<void> {
+    this.steps.push(name);
+    if (this.stopsAt === name) {
+      await new Promise(() => undefined);
+    }
+  }
+
+  private async openEncrypted(): Promise<CommonPowerSyncDatabase> {
+    if (!this.encrypted || !this.hasKey) {
+      throw new Error('La base cifrada no tiene una llave con la que abrir.');
+    }
+    await this.encrypted.init();
+    return this.encrypted.powerSync;
+  }
+
+  readonly target: EncryptedTarget = {
+    create: async () => {
+      await this.step('marca preparando');
+      this.mark = 'preparando';
+      await this.step('crea');
+      this.hasKey = true;
+      this.encrypted = this.newEncrypted();
+      return this.openEncrypted();
+    },
+    reopen: async () => {
+      await this.step('reabre');
+      return this.openEncrypted();
+    },
+    activate: async () => {
+      await this.step('marca cifrada');
+      this.mark = 'cifrada';
+      await this.step('activada');
+    },
+    discard: async () => {
+      await this.step('descarta');
+      this.encrypted = null;
+      this.hasKey = false;
+      this.mark = null;
+    },
+  };
+
+  /** Lo que hace `openDatabase` con este dispositivo, con el paso ofrecido. */
+  readonly open: OpenDatabase = async () => {
+    const choice = chooseDatabase(
+      this.mark,
+      this.plain ? 'plain' : 'absent',
+      this.encrypted ? 'encrypted' : 'absent',
+    );
+    if (choice.use === 'none') {
+      return { status: 'locked', reason: choice.reason };
+    }
+    if (choice.use === 'target') {
+      if (choice.removePlain) {
+        this.plain = null;
+      }
+      this.encrypted ??= this.newEncrypted();
+      this.encrypted.syncsOnConnect = true;
+      return this.encrypted.opened(async () => undefined);
+    }
+    if (choice.discardTarget) {
+      this.encrypted = null;
+      this.hasKey = false;
+      this.mark = null;
+    }
+    this.plain ??= this.newPlain();
+    await this.plain.init();
+    return { status: 'ready', database: this.plain.powerSync, transition: this.target };
+  };
+
+  /** La app se cerró y volvió a abrir: lo que estaba en memoria se pierde, los archivos no. */
+  restart(): void {
+    this.stopsAt = null;
+    this.holdsDownload = false;
+    this.holdsCheckpoints = false;
+    this.plain?.restart();
+    this.encrypted?.restart();
   }
 }

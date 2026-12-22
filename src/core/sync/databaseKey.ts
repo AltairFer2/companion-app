@@ -16,9 +16,14 @@ export type DatabaseEncryption =
   | { kind: 'plain' }
   | { kind: 'locked'; reason: LockReason };
 
+/** El nombre de una base sin su extensión: de él salen los nombres de lo que la acompaña. */
+export function databaseBaseName(dbFilename: string): string {
+  return dbFilename.replace(/\.db$/, '');
+}
+
 /** Una llave por base: `companion_dev_<negocio>_<persona>.db` → `companion_dev_<negocio>_<persona>_key`. */
 export function databaseKeyName(dbFilename: string): string {
-  return `${dbFilename.replace(/\.db$/, '')}_key`;
+  return `${databaseBaseName(dbFilename)}_key`;
 }
 
 /**

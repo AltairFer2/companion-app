@@ -44,6 +44,7 @@ beforeEach(() => {
     env: 'dev',
     apiUrl: 'http://localhost:8000',
     localDbEncryption: false,
+    localDbTransition: false,
   });
 });
 

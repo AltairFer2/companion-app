@@ -1,4 +1,5 @@
 import { ANDROID_DATABASE_PATH, open } from '@op-engineering/op-sqlite';
+import { File } from 'expo-file-system';
 import { readDirectoryAsync } from 'expo-file-system/legacy';
 
 import type { DatabaseFile } from './databaseKey';
@@ -10,6 +11,15 @@ const NOT_A_DATABASE = 'file is not a database';
 const DATA_SUFFIXES = ['', '-wal', '-journal'];
 
 /**
+ * En qué orden se borran los archivos de una base: el principal al final. Si el
+ * borrado se corta, lo que queda todavía se reconoce como una base y se puede
+ * volver a intentar; un diario suelto, sin su archivo principal, no.
+ */
+const REMOVAL_SUFFIXES = ['-wal', '-shm', '-journal', ''];
+
+const DATABASE_FOLDER = `file://${ANDROID_DATABASE_PATH}`;
+
+/**
  * Si la carpeta de bases tiene algún archivo con datos de esta base. Listar la
  * carpeta no depende de poder leer cada archivo, así que distingue «no existe»
  * de «existe pero no se deja abrir». `readDirectoryAsync` lanza si Android no
@@ -17,8 +27,12 @@ const DATA_SUFFIXES = ['', '-wal', '-journal'];
  * una carpeta vacía y un fallo al listarla no se confunden.
  */
 async function hasDataFiles(dbFilename: string): Promise<boolean> {
-  const names = new Set(await readDirectoryAsync(`file://${ANDROID_DATABASE_PATH}`));
-  return DATA_SUFFIXES.some((suffix) => names.has(`${dbFilename}${suffix}`));
+  return hasAnyFile(dbFilename, DATA_SUFFIXES);
+}
+
+async function hasAnyFile(dbFilename: string, suffixes: string[]): Promise<boolean> {
+  const names = new Set(await readDirectoryAsync(DATABASE_FOLDER));
+  return suffixes.some((suffix) => names.has(`${dbFilename}${suffix}`));
 }
 
 /**
@@ -49,5 +63,26 @@ export async function inspectFile(dbFilename: string): Promise<DatabaseFile> {
     throw error;
   } finally {
     probe.close();
+  }
+}
+
+/**
+ * Borra los archivos de una base ya cerrada, sin necesitar su llave. Lo que no
+ * existe no cuenta como falla, así que se puede repetir.
+ *
+ * Usa `File` y no `deleteAsync`: este último pide permiso sobre `archivo/..`,
+ * que fuera de `files/` y `cache/` Android nunca concede, y la carpeta de bases
+ * queda fuera. Como `exists` responde «no» también cuando no pudo mirar, al
+ * final se lista la carpeta: si algo sigue ahí, el borrado no se da por hecho.
+ */
+export async function removeFiles(dbFilename: string): Promise<void> {
+  for (const suffix of REMOVAL_SUFFIXES) {
+    const file = new File(`${DATABASE_FOLDER}${dbFilename}${suffix}`);
+    if (file.exists) {
+      file.delete();
+    }
+  }
+  if (await hasAnyFile(dbFilename, REMOVAL_SUFFIXES)) {
+    throw new Error('Quedaron archivos de la base sin borrar.');
   }
 }

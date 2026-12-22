@@ -8,7 +8,7 @@ import { ACCEPTED_TABLE, SENT_TABLE } from './schema';
 import { TestDatabase } from './testDatabase';
 import type { LocalTable, RejectedChange } from './types';
 import type { SyncOperation } from './upload';
-import { uploadPending } from './upload';
+import { acceptedVersions, pendingSaves, uploadPending } from './upload';
 
 // Guardados sin conexión del mismo producto que suben en varias veces, con la app
 // cerrada en medio. Las entradas de la cola se escriben a mano, como las deja
@@ -279,5 +279,32 @@ describe('guardados sin conexión seguidos del mismo producto', () => {
       price: '40.00',
     });
     expect(await db.read(`SELECT * FROM ${ACCEPTED_TABLE}`, [])).toEqual([]);
+  });
+
+  it('no da por atendido un rechazo hasta que quien lo recibe termina de anotarlo', async () => {
+    const db = new TestDatabase([PRODUCTS]);
+    seedProduct(db);
+    const server = new FakeServer();
+    await saveOffline(db, { name: 'Cuaderno', price: '36.50' });
+    server.webEdit('40.00');
+    const queuedWhileRecording: number[] = [];
+
+    await upload(db, server, async () => {
+      await Promise.resolve();
+      queuedWhileRecording.push(await pendingSaves(db.powerSync));
+    });
+
+    expect(queuedWhileRecording).toEqual([1]);
+    await expect(pendingSaves(db.powerSync)).resolves.toBe(0);
+  });
+
+  it('lo aceptado queda anotado por registro, con la versión que se mandó', async () => {
+    const db = new TestDatabase([PRODUCTS]);
+    seedProduct(db);
+    await saveOffline(db, { name: 'Cuaderno', price: '36.50' });
+    await upload(db, new FakeServer(), jest.fn());
+    await expect(acceptedVersions(db.powerSync)).resolves.toEqual([
+      { table: 'ope_producto', id: PRODUCT_ID, sent: OPENED_VERSION },
+    ]);
   });
 });

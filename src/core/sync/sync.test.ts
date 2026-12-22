@@ -126,6 +126,8 @@ describe('esquema local', () => {
     const byName = new Map(schema.tables.map((table) => [table.name, table]));
     expect([...byName.keys()].sort()).toEqual([
       'local_envio_pendiente',
+      'local_paso_a_cifrada',
+      'local_rechazo',
       'local_version_aceptada',
       'ope_marca',
       'ope_producto',

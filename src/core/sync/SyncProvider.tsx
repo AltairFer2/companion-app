@@ -2,6 +2,7 @@ import type { CommonPowerSyncDatabase, Schema, SyncStatus } from '@powersync/com
 import type { ReactNode } from 'react';
 import {
   createContext,
+  useCallback,
   useContext,
   useEffect,
   useEffectEvent,
@@ -15,14 +16,22 @@ import type { SessionSummary } from '@/core/api';
 import type { SessionState } from '@/core/auth';
 import { useApi, useSessionStore, useSessionSummary } from '@/core/auth';
 import { t } from '@/core/i18n';
-import { ConfirmDialog, ErrorState, useToast } from '@/ui';
+import type { TranslationKey } from '@/core/i18n';
+import { ConfirmDialog, ErrorState, LoadingState, useToast } from '@/ui';
 
 import { ApiAuthenticator } from './authenticator';
 import { openDatabase } from './database';
-import type { LockReason, OpenDatabase, OpenedDatabase } from './database.types';
+import type { EncryptedTarget, LockReason, OpenDatabase, OpenedDatabase } from './database.types';
 import { buildSchema } from './schema';
+import type { MoveOutcome, RecordedRejection } from './transition';
+import {
+  confirmRejections,
+  moveToEncrypted,
+  recordRejection,
+  unconfirmedRejections,
+} from './transition';
 import type { LocalTable, RejectedChange } from './types';
-import { UNVERIFIED_VERSION, uploadPending } from './upload';
+import { pendingSaves, UNVERIFIED_VERSION, uploadPending } from './upload';
 
 /** Si al abrir no hay conexión, cada cuánto se vuelve a intentar. */
 const RECONNECT_DELAY_MS = 10_000;
@@ -31,6 +40,14 @@ const CHANGE_THROTTLE_MS = 300;
 const REJECTION_TOAST_MS = 8000;
 const KEPT_ON_SIGN_OUT_TOAST_MS = 10_000;
 const VERSION_CONFLICT = 'conflicto_version';
+
+/** Qué se le dice a la persona cuando su base no se entrega. El archivo siempre se conserva. */
+const LOCKED_MESSAGE = {
+  missingKey: 'sync.missingKey',
+  failed: 'sync.openFailed',
+  ambiguous: 'sync.ambiguous',
+  unmarked: 'sync.unmarked',
+} as const satisfies Record<LockReason, TranslationKey>;
 
 /** Lo que se le dice a la persona de un cambio que no quedó guardado. */
 function rejectionMessage(change: RejectedChange): string {
@@ -84,17 +101,6 @@ function isOwnedBy(state: SessionState, owner: string): boolean {
 type ReadyDatabase = Extract<OpenedDatabase, { status: 'ready' }>;
 
 /**
- * Cuántos guardados quedan sin subir. Se cuentan transacciones, no filas de la
- * cola: guardar un producto con su presentación es un cambio, aunque sean dos filas.
- */
-async function pendingSaves(database: CommonPowerSyncDatabase): Promise<number> {
-  const { count } = await database.get<{ count: number }>(
-    'SELECT count(DISTINCT tx_id) AS count FROM ps_crud',
-  );
-  return count;
-}
-
-/**
  * Suelta la base al desmontar. Si la sesión solo cambió de negocio (o se recargó
  * el código), la cierra y conserva su cola hasta que su dueño vuelva. Si la
  * sesión terminó:
@@ -130,9 +136,22 @@ async function release(
 const FAILED_TO_OPEN: OpenedDatabase = { status: 'locked', reason: 'failed' };
 
 type LocalDatabaseState =
-  | { status: 'ready'; database: CommonPowerSyncDatabase }
+  | {
+      status: 'ready';
+      database: CommonPowerSyncDatabase;
+      /** Solo una base en claro que puede pasar a cifrada lo trae. */
+      transition?: EncryptedTarget;
+      /** Suelta esta base y abre de nuevo la de la sesión. */
+      reopen: () => void;
+    }
   | { status: 'locked'; reason: LockReason }
   | { status: 'opening' };
+
+interface Opened {
+  filename: string;
+  attempt: number;
+  result: OpenedDatabase;
+}
 
 /** Abre la base de la sesión y la entrega cuando está lista; ver `release` para el cierre. */
 function useLocalDatabase(
@@ -142,7 +161,9 @@ function useLocalDatabase(
 ): LocalDatabaseState {
   const store = useSessionStore();
   const { showToast } = useToast();
-  const [opened, setOpened] = useState<{ filename: string; result: OpenedDatabase } | null>(null);
+  const [opened, setOpened] = useState<Opened | null>(null);
+  const [attempt, setAttempt] = useState(0);
+  const reopen = useCallback(() => setAttempt((current) => current + 1), []);
   const onKept = useEffectEvent((pending: number) =>
     showToast({
       tone: 'warning',
@@ -158,7 +179,7 @@ function useLocalDatabase(
     let active = true;
     void opening.then((result) => {
       if (active) {
-        setOpened({ filename, result });
+        setOpened({ filename, attempt, result });
       }
     });
     return () => {
@@ -170,10 +191,11 @@ function useLocalDatabase(
           : undefined,
       );
     };
-  }, [open, schema, filename, store]);
+  }, [open, schema, filename, store, attempt]);
   // En cuanto la sesión cambia de dueño, la base anterior deja de entregarse,
-  // aunque la nueva todavía no termine de abrir.
-  const result = opened?.filename === filename ? opened.result : null;
+  // aunque la nueva todavía no termine de abrir. Lo mismo al abrir de nuevo.
+  const isCurrent = opened?.filename === filename && opened.attempt === attempt;
+  const result = isCurrent ? opened.result : null;
   if (!result) {
     return { status: 'opening' };
   }
@@ -182,7 +204,17 @@ function useLocalDatabase(
   }
   return result.database.closed
     ? { status: 'opening' }
-    : { status: 'ready', database: result.database };
+    : { status: 'ready', database: result.database, transition: result.transition, reopen };
+}
+
+interface ConnectionOptions {
+  /**
+   * Anota cada rechazo en la base antes de dar su transacción por atendida, y
+   * avisa cuando quedó anotado. Sin él, el rechazo solo deja un aviso pasajero.
+   */
+  onRecorded?: () => void;
+  /** No se pudo conectar: se sigue con lo local y se reintenta. */
+  onFailed?: () => void;
 }
 
 /**
@@ -194,17 +226,24 @@ function useConnection(
   database: CommonPowerSyncDatabase,
   tables: readonly LocalTable[],
   owner: string,
+  { onRecorded, onFailed }: ConnectionOptions,
 ) {
   const api = useApi();
   const store = useSessionStore();
   const { showToast } = useToast();
-  const onRejected = useEffectEvent((change: RejectedChange) =>
+  const onRejected = useEffectEvent(async (change: RejectedChange) => {
+    if (onRecorded) {
+      await recordRejection(database, change);
+      onRecorded();
+      return;
+    }
     showToast({
       tone: 'warning',
       durationMs: REJECTION_TOAST_MS,
       message: rejectionMessage(change),
-    }),
-  );
+    });
+  });
+  const failed = useEffectEvent(() => onFailed?.());
 
   useEffect(() => {
     const ownsSession = () => isOwnedBy(store.getState(), owner);
@@ -231,6 +270,7 @@ function useConnection(
       } catch {
         // Sin conexión al abrir: se trabaja con lo local y se vuelve a intentar.
         if (!cancelled) {
+          failed();
           retry = setTimeout(() => void connect(), RECONNECT_DELAY_MS);
         }
       }
@@ -259,19 +299,148 @@ function useLocalChanges(database: CommonPowerSyncDatabase, schema: Schema, onCh
   );
 }
 
-interface ConnectedProps {
+interface ConnectedProps extends ConnectionOptions {
   database: CommonPowerSyncDatabase;
   owner: string;
   schema: Schema;
   tables: readonly LocalTable[];
+  /** El paso a la base cifrada está en curso: desconecta a propósito. */
+  isMoving: boolean;
   onLocalChange: () => void;
 }
 
 /** Lo que solo corre con la base ya abierta. */
-function Connected({ database, owner, schema, tables, onLocalChange }: ConnectedProps) {
-  useConnection(database, tables, owner);
+function Connected({
+  database,
+  owner,
+  schema,
+  tables,
+  isMoving,
+  onLocalChange,
+  ...options
+}: ConnectedProps) {
+  useConnection(database, tables, owner, options);
   useLocalChanges(database, schema, onLocalChange);
-  return <ConnectionLostNotice database={database} />;
+  return <ConnectionLostNotice database={database} muted={isMoving} />;
+}
+
+interface MoveProps {
+  database: CommonPowerSyncDatabase;
+  target: EncryptedTarget;
+  /** El nombre del archivo en claro: de quién es la base. */
+  filename: string;
+  owner: string;
+  tables: readonly LocalTable[];
+  /** La base en claro no pudo conectarse: el paso queda para otra apertura. */
+  offline: boolean;
+  onDone: (outcome: MoveOutcome) => void;
+}
+
+/**
+ * Corre el paso de la base en claro a la cifrada mientras las pantallas esperan
+ * (ADR 0005). La base cifrada se conecta en el modo de peticiones, con la misma
+ * revisión de dueño que la subida: con otra sesión no pide token ni baja nada.
+ */
+function MoveToEncrypted({
+  database,
+  target,
+  filename,
+  owner,
+  tables,
+  offline,
+  onDone,
+}: MoveProps) {
+  const api = useApi();
+  const store = useSessionStore();
+  const cancel = useRef<AbortController | null>(null);
+  const start = useEffectEvent((signal: AbortSignal) => {
+    const ownsSession = () => isOwnedBy(store.getState(), owner);
+    return moveToEncrypted({
+      plain: database,
+      target,
+      owner: filename,
+      tables,
+      ownsSession,
+      signal,
+      connect: async (encrypted) => {
+        const authenticator = new ApiAuthenticator(api, ownsSession);
+        const { endpoint } = await authenticator.token();
+        await encrypted.connect({
+          powerSyncEndpoint: endpoint,
+          authenticator,
+          checkpointMode: 'requests',
+          // Su cola está vacía y nadie escribe en ella: no tiene qué avisar.
+          upload: ({ database: connected }) =>
+            uploadPending(connected, api, tables, () => undefined, ownsSession),
+        });
+      },
+    });
+  });
+  const done = useEffectEvent(onDone);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    cancel.current = controller;
+    let mounted = true;
+    void start(controller.signal).then((outcome) => {
+      if (mounted) {
+        done(outcome);
+      }
+    });
+    return () => {
+      mounted = false;
+      controller.abort();
+    };
+  }, [database, target]);
+
+  useEffect(() => {
+    if (offline) {
+      cancel.current?.abort();
+    }
+  }, [offline]);
+
+  return <LoadingState label={t('sync.encrypting')} testID="sync-encrypting" />;
+}
+
+/**
+ * Los rechazos anotados que la persona todavía no confirma. Mientras queden, la
+ * base en claro no pasa a cifrada: al retirarla se perdería su constancia.
+ */
+function RejectionsNotice({
+  database,
+  recorded,
+}: {
+  database: CommonPowerSyncDatabase;
+  recorded: number;
+}) {
+  const [pending, setPending] = useState<readonly RecordedRejection[]>([]);
+
+  useEffect(() => {
+    let active = true;
+    void unconfirmedRejections(database)
+      .then((found) => (active ? setPending(found) : undefined))
+      .catch(() => undefined);
+    return () => {
+      active = false;
+    };
+  }, [database, recorded]);
+
+  const confirm = () => {
+    const notes = pending.map(({ note }) => note);
+    setPending([]);
+    void confirmRejections(database, notes).catch(() => undefined);
+  };
+
+  return (
+    <ConfirmDialog
+      confirmLabel={t('sync.rejectedConfirm')}
+      message={[...new Set(pending.map(rejectionMessage))].join('\n\n')}
+      onConfirm={confirm}
+      testID="sync-rejections-notice"
+      title={t('sync.rejectedTitle')}
+      visible={pending.length > 0}
+    />
+  );
 }
 
 /** Base local y sincronización de la sesión abierta. */
@@ -288,34 +457,73 @@ export function SyncProvider({
   const owner = summary ? ownerOf(summary) : null;
   const filename = owner ? `${dbName}_${owner}.db` : null;
   const local = useLocalDatabase(open, schema, filename);
-  const database = local.status === 'ready' ? local.database : null;
+  const ready = local.status === 'ready' ? local : null;
+  const database = ready?.database ?? null;
   const value = useMemo(
     () => (database ? { database, localByPath: new Map(resources) } : null),
     [database, resources],
   );
+  // El paso a la base cifrada se intenta una vez por apertura de cada base.
+  const [settled, setSettled] = useState<CommonPowerSyncDatabase | null>(null);
+  const [offline, setOffline] = useState<CommonPowerSyncDatabase | null>(null);
+  const [connection, setConnection] = useState(0);
+  const [recorded, setRecorded] = useState(0);
   if (local.status === 'locked') {
     // El archivo se conserva: la persona ve por qué no están sus datos.
     return (
       <ErrorState
-        message={t(local.reason === 'missingKey' ? 'sync.missingKey' : 'sync.openFailed')}
+        message={t(LOCKED_MESSAGE[local.reason])}
         testID="sync-locked"
         title={t('sync.lockedTitle')}
       />
     );
   }
-  if (!value || !owner) {
+  if (!value || !ready || !owner || !filename) {
     return null;
   }
+  const target = ready.transition;
+  const isMoving = target !== undefined && settled !== value.database;
+  const onMoved = (outcome: MoveOutcome) => {
+    if (outcome === 'switched') {
+      ready.reopen();
+      return;
+    }
+    if (outcome === 'reconnect') {
+      // `Connected` se monta de nuevo y vuelve a conectar la misma base.
+      setConnection((current) => current + 1);
+    }
+    setSettled(value.database);
+  };
   return (
     <SyncContext.Provider value={value}>
-      {children}
+      {/* Mientras dura el paso nadie escribe: las pantallas todavía no existen. */}
+      {isMoving ? (
+        <MoveToEncrypted
+          database={value.database}
+          filename={filename}
+          offline={offline === value.database}
+          onDone={onMoved}
+          owner={owner}
+          tables={tables}
+          target={target}
+        />
+      ) : (
+        children
+      )}
       <Connected
         database={value.database}
+        isMoving={isMoving}
+        key={connection}
+        onFailed={target ? () => setOffline(value.database) : undefined}
         onLocalChange={onLocalChange}
+        onRecorded={target ? () => setRecorded((current) => current + 1) : undefined}
         owner={owner}
         schema={schema}
         tables={tables}
       />
+      {target && !isMoving ? (
+        <RejectionsNotice database={value.database} recorded={recorded} />
+      ) : null}
     </SyncContext.Provider>
   );
 }
@@ -349,8 +557,17 @@ export function useSyncStatus(): SyncStatus | null {
 /**
  * Avisa una vez por cada pérdida de conexión, con el diálogo genérico. Quien
  * nunca se conectó no recibe el aviso: la app abrió sin conexión y ya lo sabe.
+ * Con `muted` calla: el paso a la base cifrada desconecta a propósito, y al
+ * terminar vuelve a montar la conexión o cambia de base. Una pérdida real que
+ * siga en pie cuando el paso se deja para después sí se avisa.
  */
-function ConnectionLostNotice({ database }: { database: CommonPowerSyncDatabase }) {
+function ConnectionLostNotice({
+  database,
+  muted,
+}: {
+  database: CommonPowerSyncDatabase;
+  muted: boolean;
+}) {
   const wasConnected = useRef(false);
   const [visible, setVisible] = useState(false);
 
@@ -377,7 +594,7 @@ function ConnectionLostNotice({ database }: { database: CommonPowerSyncDatabase 
       onConfirm={() => setVisible(false)}
       testID="sync-offline-notice"
       title={t('sync.offlineTitle')}
-      visible={visible}
+      visible={visible && !muted}
     />
   );
 }

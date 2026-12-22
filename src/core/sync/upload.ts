@@ -180,8 +180,41 @@ async function capturedVersion(group: Group, read: ReadLocal): Promise<number | 
   return typeof row?.version === 'number' ? row.version : null;
 }
 
+const CHAIN_SEPARATOR = ':';
+
 function chainId(table: string, id: string): string {
-  return `${table}:${id}`;
+  return `${table}${CHAIN_SEPARATOR}${id}`;
+}
+
+/** Un registro cuyo último guardado aceptó la API, con la versión que se mandó. */
+export interface AcceptedVersion {
+  table: string;
+  id: string;
+  sent: number;
+}
+
+/** Lo que la API le aceptó a esta base, por registro. */
+export async function acceptedVersions(
+  database: CommonPowerSyncDatabase,
+): Promise<AcceptedVersion[]> {
+  const rows = await database.getAll<{ id: string; version_enviada: number }>(
+    `SELECT id, version_enviada FROM "${ACCEPTED_TABLE}"`,
+  );
+  return rows.map(({ id, version_enviada: sent }) => {
+    const cut = id.indexOf(CHAIN_SEPARATOR);
+    return { table: id.slice(0, cut), id: id.slice(cut + CHAIN_SEPARATOR.length), sent };
+  });
+}
+
+/**
+ * Cuántos guardados quedan sin subir. Se cuentan transacciones, no filas de la
+ * cola: guardar un producto con su presentación es un cambio, aunque sean dos filas.
+ */
+export async function pendingSaves(database: CommonPowerSyncDatabase): Promise<number> {
+  const { count } = await database.get<{ count: number }>(
+    'SELECT count(DISTINCT tx_id) AS count FROM ps_crud',
+  );
+  return count;
 }
 
 /**
@@ -436,6 +469,8 @@ async function rememberAccepted(
  * Sube lo pendiente, transacción por transacción y en orden. Lo rechazado se
  * informa y se da por atendido: al bajar, el dispositivo recibe lo que quedó
  * en el servidor. Lo mismo lo que la app no mandó por no tener versión comprobada.
+ * La transacción no se da por atendida hasta que `onRejected` termina: quien
+ * anota el rechazo en el dispositivo lo deja escrito antes.
  *
  * Justo antes de cada envío se confirma que la sesión sigue siendo del dueño
  * de la base (`ownsSession`): si cambió de negocio, nada sale con el token
@@ -448,7 +483,7 @@ export async function uploadPending(
   database: CommonPowerSyncDatabase,
   api: ApiClient,
   tables: readonly LocalTable[],
-  onRejected: (change: RejectedChange) => void,
+  onRejected: (change: RejectedChange) => void | Promise<void>,
   ownsSession: () => boolean = () => true,
 ): Promise<void> {
   const clientId = await database.getClientId();
@@ -476,15 +511,15 @@ export async function uploadPending(
       const operations = planned.map((item) => item.operation);
       const results = await send(api, operations, ownsSession);
       await rememberAccepted(database, planned, results);
-      results.forEach((result, index) => {
+      for (const [index, result] of results.entries()) {
         if (result.status === 'rejected' && operations[index]) {
-          onRejected(rejectionOf(operations[index], result));
+          await onRejected(rejectionOf(operations[index], result));
         }
-      });
+      }
     }
-    withheld.forEach(({ table, id }) =>
-      onRejected({ table, id, code: UNVERIFIED_VERSION, message: '' }),
-    );
+    for (const { table, id } of withheld) {
+      await onRejected({ table, id, code: UNVERIFIED_VERSION, message: '' });
+    }
     await transaction.complete();
     await database.execute(`DELETE FROM "${SENT_TABLE}" WHERE id = ?`, [sentId(transaction.crud)]);
   }

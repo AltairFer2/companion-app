@@ -63,9 +63,16 @@ function collectColumns(tables: readonly LocalTable[]): Map<string, Columns> {
  * - `ACCEPTED_TABLE`: por registro, la versión que se capturó y la que se mandó en
  *   el último guardado que la API aceptó. De un alta, que no captura ni manda
  *   versión, queda sin capturada y con la anterior a la inicial.
+ * - `REJECTED_TABLE`: lo que la API rechazó de una base en claro que espera su
+ *   paso a cifrada, hasta que la persona lo confirma. Al retirar esa base no
+ *   queda otra constancia de que el cambio no se guardó.
+ * - `TRANSITION_TABLE`: en la base cifrada que nace de ese paso, de quién es y
+ *   si ya se verificó.
  */
 export const SENT_TABLE = 'local_envio_pendiente';
 export const ACCEPTED_TABLE = 'local_version_aceptada';
+export const REJECTED_TABLE = 'local_rechazo';
+export const TRANSITION_TABLE = 'local_paso_a_cifrada';
 
 const DEVICE_TABLES: Record<string, Table> = {
   [SENT_TABLE]: new Table(
@@ -74,6 +81,14 @@ const DEVICE_TABLES: Record<string, Table> = {
   ),
   [ACCEPTED_TABLE]: new Table(
     { version_capturada: column.integer, version_enviada: column.integer },
+    { localOnly: true },
+  ),
+  [REJECTED_TABLE]: new Table(
+    { tabla: column.text, registro: column.text, codigo: column.text, mensaje: column.text },
+    { localOnly: true },
+  ),
+  [TRANSITION_TABLE]: new Table(
+    { dueno: column.text, verificada: column.integer },
     { localOnly: true },
   ),
 };

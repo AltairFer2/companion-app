@@ -11,6 +11,7 @@ describe('parseConfig', () => {
       env: 'dev',
       apiUrl: 'http://localhost:8000',
       localDbEncryption: false,
+      localDbTransition: false,
     });
   });
 
@@ -24,6 +25,7 @@ describe('parseConfig', () => {
       env: 'test',
       apiUrl: 'https://api.example.com/v1',
       localDbEncryption: false,
+      localDbTransition: false,
     });
   });
 
@@ -94,6 +96,34 @@ describe('cifrado de la base local', () => {
   });
 });
 
+describe('paso de la base en claro a la cifrada', () => {
+  const ENCRYPTED_ENV = { ...VALID_ENV, EXPO_PUBLIC_LOCAL_DB_ENCRYPTION: 'sqlcipher' };
+
+  it('se activa con «requests» junto con el cifrado', () => {
+    const config = parseConfig({ ...ENCRYPTED_ENV, EXPO_PUBLIC_LOCAL_DB_TRANSITION: ' requests ' });
+    expect(config.localDbTransition).toBe(true);
+  });
+
+  it('vacía, una base que ya existe en claro sigue en claro', () => {
+    expect(parseConfig(ENCRYPTED_ENV).localDbTransition).toBe(false);
+    expect(
+      parseConfig({ ...ENCRYPTED_ENV, EXPO_PUBLIC_LOCAL_DB_TRANSITION: ' ' }).localDbTransition,
+    ).toBe(false);
+  });
+
+  it('sin el cifrado no se permite', () => {
+    const parse = () => parseConfig({ ...VALID_ENV, EXPO_PUBLIC_LOCAL_DB_TRANSITION: 'requests' });
+    expect(parse).toThrow(ConfigError);
+    expect(parse).toThrow('necesita el cifrado activo');
+  });
+
+  it('rechaza otro valor', () => {
+    const parse = () => parseConfig({ ...ENCRYPTED_ENV, EXPO_PUBLIC_LOCAL_DB_TRANSITION: 'si' });
+    expect(parse).toThrow(ConfigError);
+    expect(parse).toThrow('«si»');
+  });
+});
+
 describe('getConfig', () => {
   const originalEnv = { ...process.env };
 
@@ -117,6 +147,7 @@ describe('getConfig', () => {
       env: 'test',
       apiUrl: 'https://api.example.com',
       localDbEncryption: false,
+      localDbTransition: false,
     });
   });
 

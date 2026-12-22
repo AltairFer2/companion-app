@@ -15,6 +15,12 @@ export interface AppConfig {
    * principal no la activa y una base que ya existe no se migra.
    */
   localDbEncryption: boolean;
+  /**
+   * Pasar a una base cifrada la que ya existe en claro, sin perder su cola
+   * (5.7). Solo junto con `localDbEncryption`, y contra un servicio de PowerSync
+   * que atienda el modo de peticiones de puntos de control (1.24.0 o posterior).
+   */
+  localDbTransition: boolean;
 }
 
 /** Variables tal como llegan del entorno, antes de validarlas. */
@@ -22,6 +28,7 @@ export interface RawEnv {
   EXPO_PUBLIC_COMPANION_ENV?: string;
   EXPO_PUBLIC_API_URL?: string;
   EXPO_PUBLIC_LOCAL_DB_ENCRYPTION?: string;
+  EXPO_PUBLIC_LOCAL_DB_TRANSITION?: string;
 }
 
 /** La configuración de entorno falta o no es válida. El mensaje dice qué corregir. */
@@ -36,6 +43,8 @@ const HTTP_URL_PATTERN = /^https?:\/\/[^\s/?#]+[^\s]*$/i;
 const TRAILING_SLASHES_PATTERN = /\/+$/;
 /** El único valor que activa el cifrado de la base local. */
 const LOCAL_DB_CIPHER = 'sqlcipher';
+/** El único valor que activa el paso a la base cifrada: el modo del que depende. */
+const LOCAL_DB_TRANSITION_MODE = 'requests';
 
 function requireValue(name: keyof RawEnv, value: string | undefined): string {
   const trimmed = value?.trim();
@@ -64,6 +73,21 @@ function parseLocalDbEncryption(value: string | undefined, env: CompanionEnv): b
   return true;
 }
 
+/** Vacía, una base que ya existe en claro sigue en claro. Solo vale con el cifrado activo. */
+function parseLocalDbTransition(value: string | undefined, encryption: boolean): boolean {
+  const trimmed = value?.trim();
+  if (!trimmed) {
+    return false;
+  }
+  if (trimmed !== LOCAL_DB_TRANSITION_MODE) {
+    throw new ConfigError(t('config.invalidLocalDbTransition', { value: trimmed }));
+  }
+  if (!encryption) {
+    throw new ConfigError(t('config.localDbTransitionNeedsEncryption'));
+  }
+  return true;
+}
+
 /** Valida las variables de entorno y devuelve la configuración. Lanza `ConfigError` si algo falta. */
 export function parseConfig(raw: RawEnv): AppConfig {
   const env = requireValue('EXPO_PUBLIC_COMPANION_ENV', raw.EXPO_PUBLIC_COMPANION_ENV);
@@ -76,10 +100,15 @@ export function parseConfig(raw: RawEnv): AppConfig {
     throw new ConfigError(t('config.invalidApiUrl', { value: apiUrl }));
   }
 
+  const localDbEncryption = parseLocalDbEncryption(raw.EXPO_PUBLIC_LOCAL_DB_ENCRYPTION, env);
   return {
     env,
     apiUrl: apiUrl.replace(TRAILING_SLASHES_PATTERN, ''),
-    localDbEncryption: parseLocalDbEncryption(raw.EXPO_PUBLIC_LOCAL_DB_ENCRYPTION, env),
+    localDbEncryption,
+    localDbTransition: parseLocalDbTransition(
+      raw.EXPO_PUBLIC_LOCAL_DB_TRANSITION,
+      localDbEncryption,
+    ),
   };
 }
 
@@ -96,6 +125,7 @@ export function getConfig(): AppConfig {
     EXPO_PUBLIC_COMPANION_ENV: process.env.EXPO_PUBLIC_COMPANION_ENV,
     EXPO_PUBLIC_API_URL: process.env.EXPO_PUBLIC_API_URL,
     EXPO_PUBLIC_LOCAL_DB_ENCRYPTION: process.env.EXPO_PUBLIC_LOCAL_DB_ENCRYPTION,
+    EXPO_PUBLIC_LOCAL_DB_TRANSITION: process.env.EXPO_PUBLIC_LOCAL_DB_TRANSITION,
   });
   return cachedConfig;
 }
