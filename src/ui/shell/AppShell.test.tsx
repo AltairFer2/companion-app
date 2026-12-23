@@ -1,4 +1,5 @@
 import { fireEvent, render, screen } from '@testing-library/react-native';
+import { useEffect } from 'react';
 
 import { COMPACT_TEST_WIDTH, EXPANDED_TEST_WIDTH, setWindowWidth } from '../testing/window';
 import { Text } from '../typography/Text';
@@ -168,5 +169,46 @@ describe('AppShell en compacto', () => {
 
     expect(onNavigate).toHaveBeenCalledWith(ENTRIES[0]);
     expect(screen.queryByRole('link')).toBeNull();
+  });
+});
+
+describe('AppShell al cruzar el punto de quiebre', () => {
+  it.each([
+    ['al ensanchar', COMPACT_TEST_WIDTH, EXPANDED_TEST_WIDTH],
+    ['al angostar', EXPANDED_TEST_WIDTH, COMPACT_TEST_WIDTH],
+  ])('%s cambia el menú sin desmontar la pantalla actual', async (_direction, from, to) => {
+    const onMount = jest.fn();
+    const onUnmount = jest.fn();
+    function CurrentScreen() {
+      useEffect(() => {
+        onMount();
+        return onUnmount;
+      }, []);
+      return <Text>Pantalla actual</Text>;
+    }
+    await setWindowWidth(from);
+    await render(
+      <AppShell entries={ENTRIES} onNavigate={jest.fn()} title="Papelería Mitsu">
+        <CurrentScreen />
+      </AppShell>,
+    );
+
+    await setWindowWidth(to);
+
+    expect(screen.queryAllByRole('link')).toHaveLength(to > from ? ENTRIES.length : 0);
+    expect(screen.queryAllByRole('button', { name: 'Abrir menú' })).toHaveLength(to > from ? 0 : 1);
+    expect(onMount).toHaveBeenCalledTimes(1);
+    expect(onUnmount).not.toHaveBeenCalled();
+  });
+
+  it('con el cajón abierto, al ensanchar queda solo el menú fijo', async () => {
+    await setWindowWidth(COMPACT_TEST_WIDTH);
+    await renderShell();
+    await fireEvent.press(screen.getByRole('button', { name: 'Abrir menú' }));
+
+    await setWindowWidth(EXPANDED_TEST_WIDTH);
+
+    expect(screen.getAllByRole('link')).toHaveLength(ENTRIES.length);
+    expect(screen.queryByRole('button', { name: 'Cerrar menú' })).toBeNull();
   });
 });

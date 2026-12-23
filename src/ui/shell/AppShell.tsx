@@ -237,56 +237,58 @@ export function AppShell({
     paddingRight: insets.right,
   };
   const menuProps = { title, logoUrl, entries, activeKey, user, menuFooter };
-  const content = (
-    <InsideShellContext.Provider value>
-      <View className="flex-1">{children}</View>
-    </InsideShellContext.Provider>
-  );
 
-  if (isExpanded) {
-    return (
-      <View className="flex-1 flex-row bg-background" style={safeAreaStyle} testID={testID}>
+  // Un solo árbol para los dos anchos: el contenido va siempre en el mismo lugar
+  // y solo cambia lo que lo rodea. Con un árbol por ancho, React desmontaba la
+  // pantalla al cruzar el punto de quiebre y el enrutador empezaba de nuevo en
+  // Inicio.
+  return (
+    <View
+      className={cx('flex-1 bg-background', isExpanded && 'flex-row')}
+      style={safeAreaStyle}
+      testID={testID}
+    >
+      {isExpanded ? (
         <View className="w-sidebar border-r border-border bg-surface">
           <Menu {...menuProps} onProfilePress={onProfilePress} onSelect={onNavigate} />
         </View>
-        <View className="flex-1">
-          {headerActions ? (
+      ) : null}
+      <View className="flex-1">
+        {isExpanded ? (
+          headerActions ? (
             <View className="min-h-16 flex-row items-center justify-end gap-2 border-b border-border bg-surface px-8 py-2">
               {headerActions}
             </View>
-          ) : null}
-          {content}
-        </View>
-      </View>
-    );
-  }
-
-  return (
-    <View className="flex-1 bg-background" style={safeAreaStyle} testID={testID}>
-      <View className="min-h-touch-lg flex-row items-center gap-2 border-b border-border bg-surface px-2 py-1">
-        <IconButton
-          accessibilityLabel={t('shell.openMenu')}
-          icon="menu"
-          onPress={() => setDrawerOpen(true)}
-        />
-        <View className="flex-1 flex-row items-center gap-2">
-          <MenuLogo logoUrl={logoUrl} title={title} />
-          <View className="shrink">
-            <Text numberOfLines={1} size="lg" weight="bold">
-              {title}
-            </Text>
+          ) : null
+        ) : (
+          <View className="min-h-touch-lg flex-row items-center gap-2 border-b border-border bg-surface px-2 py-1">
+            <IconButton
+              accessibilityLabel={t('shell.openMenu')}
+              icon="menu"
+              onPress={() => setDrawerOpen(true)}
+            />
+            <View className="flex-1 flex-row items-center gap-2">
+              <MenuLogo logoUrl={logoUrl} title={title} />
+              <View className="shrink">
+                <Text numberOfLines={1} size="lg" weight="bold">
+                  {title}
+                </Text>
+              </View>
+            </View>
+            {headerActions}
           </View>
-        </View>
-        {headerActions}
+        )}
+        <InsideShellContext.Provider value>
+          <View className="flex-1">{children}</View>
+        </InsideShellContext.Provider>
       </View>
-      {content}
 
       <NativeModal
         animationType="fade"
         onRequestClose={closeDrawer}
         statusBarTranslucent
         transparent
-        visible={drawerOpen}
+        visible={drawerOpen && !isExpanded}
       >
         <View className="flex-1 flex-row bg-overlay web:backdrop-blur-sm">
           <View
