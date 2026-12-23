@@ -76,6 +76,12 @@ export interface LocalTable {
     body: Readonly<Record<string, unknown>>,
     current: Readonly<Record<string, unknown>> | undefined,
   ) => Record<string, unknown>;
+  /**
+   * El dispositivo guarda solo parte del registro: lo demás nunca baja, como el
+   * teléfono de un cliente. Con conexión el recurso se pide y se guarda completo
+   * en la API; sin ella, solo se ven y se cambian los campos de `fields`.
+   */
+  partial?: boolean;
 }
 
 /** Un cambio que el servidor no aceptó, para avisarle a la persona. */

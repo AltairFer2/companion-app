@@ -1,5 +1,7 @@
 import { onlineManager } from '@tanstack/react-query';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
+import type { ReactElement } from 'react';
+import { Profiler } from 'react';
 
 import type { CatalogRow } from '@/core/api';
 import { LOCAL_RESOURCES } from '@/core/navigation';
@@ -12,7 +14,7 @@ import { findResource } from '@/modules';
 import { Button, Text } from '@/ui';
 import { EXPANDED_TEST_WIDTH, setWindowWidth } from '@/ui/testing/window';
 
-import { useResourceList, useSaveResource } from './data';
+import { useFieldOptions, useResourceList, useSaveResource } from './data';
 import { ResourceDetailScreen } from './ResourceDetailScreen';
 import { ResourceFormScreen } from './ResourceFormScreen';
 import type { ResourceConfig, ResourceRow } from './types';
@@ -77,6 +79,107 @@ describe('recursos sin conexión', () => {
     // Nada de esto habló con la API: se subirá cuando vuelva la conexión.
     await waitFor(() => expect(api.requestsTo('GET /brands/')).toHaveLength(0));
     expect(api.requestsTo('POST /brands/')).toHaveLength(0);
+  });
+});
+
+/**
+ * Un recurso del que el dispositivo guarda solo una parte: sale de la API
+ * mientras haya conexión, y también cuando piden un filtro sobre un dato que el
+ * dispositivo no tiene. Lo que entregó la API no sigue a la vista sin conexión.
+ */
+describe('un recurso guardado en parte', () => {
+  const PEOPLE: LocalTable = {
+    table: 'ope_cliente',
+    fields: { name: { column: 'nombre', type: 'text' } },
+    partial: true,
+  };
+  const LIST = 'GET /customers/';
+  const PHONE = '5500000000';
+  const people = { path: '/customers/', local: PEOPLE } as ResourceConfig<
+    ResourceRow & { name: string; phone?: string }
+  >;
+
+  function People() {
+    const list = useResourceList(people, 1, '');
+    const rows = list.data?.results.map((row) => `${row.name} ${row.phone ?? 'sin teléfono'}`);
+    return <Text>{rows?.join(', ') ?? 'cargando'}</Text>;
+  }
+
+  function Options({ query }: { query?: Record<string, string> }) {
+    const { options } = useFieldOptions({ kind: 'resource', path: '/customers/', query });
+    return <Text>{options.map((option) => option.label).join(', ') || 'sin opciones'}</Text>;
+  }
+
+  async function renderPartial(ui: ReactElement, connected: boolean, onRender = () => {}) {
+    const db = new TestDatabase([PEOPLE]);
+    db.seed('ope_cliente', { id: 'c-1', nombre: 'Del equipo', id_estatus_fk: 1, version: 1 });
+    db.emitStatus({ connected });
+    const { store, api } = await createSignedInStore([], {
+      'POST /sync/token/': () => ({
+        body: { token: 't', expires_at: '2026-12-18T12:15:00Z', endpoint: 'http://ps.test' },
+      }),
+      [LIST]: () => ({
+        body: { count: 1, results: [{ id: 'c-2', name: 'De la API', phone: PHONE }] },
+      }),
+    });
+    await renderWithApp(
+      <Profiler id="parcial" onRender={onRender}>
+        <SyncProvider
+          dbName="prueba"
+          onLocalChange={jest.fn()}
+          open={() => db.opened()}
+          resources={[['/customers/', PEOPLE]]}
+        >
+          {ui}
+        </SyncProvider>
+      </Profiler>,
+      store,
+    );
+    return { api, db };
+  }
+
+  async function renderOptions(connected: boolean, query?: Record<string, string>) {
+    return (await renderPartial(<Options query={query} />, connected)).api;
+  }
+
+  it('al perder la conexión, la página que entregó la API no se arrastra ni un dibujo', async () => {
+    const leaks: string[] = [];
+    let offline = false;
+    const check = () => {
+      if (offline && screen.queryAllByText(new RegExp(PHONE)).length > 0) {
+        leaks.push('página de la API a la vista');
+      }
+    };
+    const { db } = await renderPartial(<People />, true, check);
+    expect(await screen.findByText(`De la API ${PHONE}`)).toBeTruthy();
+
+    offline = true;
+    await act(async () => db.emitStatus({ connected: false }));
+
+    expect(await screen.findByText('Del equipo sin teléfono')).toBeTruthy();
+    expect(leaks).toEqual([]);
+  });
+
+  it('sin conexión y sin filtros, salen del dispositivo', async () => {
+    const api = await renderOptions(false);
+
+    expect(await screen.findByText('Del equipo')).toBeTruthy();
+    expect(api.requestsTo(LIST)).toHaveLength(0);
+  });
+
+  it('con conexión, salen de la API', async () => {
+    const api = await renderOptions(true);
+
+    expect(await screen.findByText('De la API')).toBeTruthy();
+    expect(api.requestsTo(LIST)).toHaveLength(1);
+  });
+
+  it('con un filtro que el dispositivo no puede aplicar, se piden a la API y no se inventan', async () => {
+    const api = await renderOptions(false, { credit_enabled: 'true' });
+
+    expect(await screen.findByText('De la API')).toBeTruthy();
+    expect(screen.queryByText('Del equipo')).toBeNull();
+    expect(api.requestsTo(LIST)[0]?.query).toMatchObject({ credit_enabled: 'true' });
   });
 });
 

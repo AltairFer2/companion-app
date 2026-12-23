@@ -25,7 +25,14 @@ import {
 } from '@/ui';
 
 import { useTableColumns } from './columns';
-import { PAGE_SIZE, useDeactivateResource, useFieldOptions, useResourceList } from './data';
+import {
+  PAGE_SIZE,
+  useDeactivateResource,
+  useDeviceFields,
+  useFieldOptions,
+  useResourceList,
+} from './data';
+import { DeviceOnlyNotice } from './DeviceOnlyNotice';
 import type { ListFilterConfig, ResourceConfig, ResourceRow, TileConfig } from './types';
 import { useDebounced } from './useDebounced';
 
@@ -143,7 +150,13 @@ export function ResourceListScreen<Row extends ResourceRow>({
   const canUpdate = update !== undefined && can(update);
   const canDeactivate = deactivatePermission !== undefined && can(deactivatePermission);
 
-  const columns = useTableColumns(config.columns, config.icon);
+  const deviceFields = useDeviceFields(config);
+  // Sin conexión, un recurso que el dispositivo guarda en parte muestra las
+  // columnas de lo que guarda: la llave de la columna es el nombre de su campo.
+  const columns = useTableColumns(
+    deviceFields ? config.columns.filter(({ key }) => deviceFields.has(key)) : config.columns,
+    config.icon,
+  );
 
   function rowActions(row: Row): DataTableRowAction[] {
     const id = row.id;
@@ -232,6 +245,7 @@ export function ResourceListScreen<Row extends ResourceRow>({
       title={config.title}
     >
       <Stack gap="md">
+        {deviceFields ? <DeviceOnlyNotice config={config} fields={deviceFields} /> : null}
         {config.searchPlaceholder ? (
           <SearchField
             accessibilityLabel={config.searchPlaceholder}

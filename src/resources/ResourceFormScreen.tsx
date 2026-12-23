@@ -1,14 +1,28 @@
 import { zodResolver } from '@hookform/resolvers/zod';
+import type { QueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
-import { useMemo } from 'react';
+import type { RefObject } from 'react';
+import { useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { FormProvider, useForm } from 'react-hook-form';
 
 import { ApiError, errorMessage } from '@/core/api';
 import { t } from '@/core/i18n';
 import { usePermissions } from '@/core/permissions';
-import { Banner, Button, Card, ErrorState, LoadingState, Row, Screen, useToast } from '@/ui';
+import {
+  Banner,
+  Button,
+  Card,
+  ConfirmDialog,
+  ErrorState,
+  LoadingState,
+  Row,
+  Screen,
+  useToast,
+} from '@/ui';
 
-import { useResourceRow, useSaveResource } from './data';
+import { useDeviceFields, useResourceRow, useSaveResource } from './data';
+import { DeviceOnlyNotice } from './DeviceOnlyNotice';
 import type { FormValues } from './formModel';
 import {
   buildSchema,
@@ -20,6 +34,30 @@ import {
 import { ResourceFields } from './ResourceFields';
 import type { FieldConfig, ResourceConfig, ResourceRow } from './types';
 
+/**
+ * Lo que la persona cambió en un registro y todavía no guarda. Vive solo en
+ * memoria, mientras la pantalla siga abierta, y vale para la sesión y el
+ * registro en que se escribió.
+ */
+interface UnsavedEdits {
+  owner: QueryClient;
+  id: string | undefined;
+  values: FormValues;
+}
+
+/** Lo conservado, si es de esta sesión y de este registro. De otro modo, nada. */
+function editsFor(
+  kept: UnsavedEdits | null | undefined,
+  owner: QueryClient,
+  id: string | undefined,
+): FormValues {
+  return kept?.owner === owner && kept.id === id ? kept.values : {};
+}
+
+function sameValue(one: unknown, other: unknown): boolean {
+  return JSON.stringify(one) === JSON.stringify(other);
+}
+
 interface FormProps<Row extends ResourceRow> {
   config: ResourceConfig<Row>;
   basePath: string;
@@ -27,6 +65,13 @@ interface FormProps<Row extends ResourceRow> {
   row?: Row;
   /** Valores ya puestos en un registro nuevo, como el cliente al dar un crédito desde él. */
   initialValues?: Readonly<Record<string, string>>;
+  /** Los únicos campos que se ven y se envían ahora. Con `null`, todos. */
+  deviceFields: ReadonlySet<string> | null;
+  /**
+   * Dónde se conserva lo que la persona cambió cuando el formulario se reinicia
+   * porque el registro llegó de otro origen. Sin él, un reinicio empieza de cero.
+   */
+  unsaved?: RefObject<UnsavedEdits | null>;
   onSaved?: (saved: Row) => void;
 }
 
@@ -50,25 +95,77 @@ function Form<Row extends ResourceRow>({
   basePath,
   row,
   initialValues,
+  deviceFields,
+  unsaved,
   onSaved,
 }: FormProps<Row>) {
   const router = useRouter();
+  // La sesión en que se abrió este formulario: lo que aquí se escriba es de ella,
+  // aunque el formulario alcance a ver el cambio a otra antes de desmontarse.
+  const [owner] = useState(useQueryClient());
   const { showToast } = useToast();
   const save = useSaveResource(config);
   const can = usePermissions();
-  const fields = useMemo(
+  const permitted = useMemo(
     () => config.fields.filter((field) => field.permission === undefined || can(field.permission)),
     [config.fields, can],
   );
+  // Lo que no se ve tampoco se valida ni se envía: un campo que el dispositivo
+  // no guarda no viaja vacío ni borra lo que la API ya tiene.
+  const fields = useMemo(
+    () => (deviceFields ? permitted.filter((field) => deviceFields.has(field.name)) : permitted),
+    [permitted, deviceFields],
+  );
   const schema = useMemo(() => buildSchema(fields), [fields]);
-  const form = useForm<FormValues>({
-    resolver: zodResolver(schema),
-    defaultValues: row
-      ? toFormValues(fields, row as Record<string, unknown>)
-      : newRecordValues(fields, initialValues),
-  });
+  // Con todos los permitidos: en un registro nuevo, los que hoy no se ven
+  // aparecen ya con su valor inicial cuando vuelve la conexión.
+  const recordValues = useMemo(
+    () =>
+      row
+        ? toFormValues(permitted, row as Record<string, unknown>)
+        : newRecordValues(permitted, initialValues),
+    [permitted, row, initialValues],
+  );
+  const form = useForm<FormValues>({ resolver: zodResolver(schema), defaultValues: recordValues });
+  const [droppedLabels, setDroppedLabels] = useState<string[]>([]);
+  const settled = save.isSuccess;
+
+  useLayoutEffect(() => {
+    if (!unsaved) {
+      return undefined;
+    }
+    const id = row?.id;
+    const recovered = editsFor(unsaved.current, owner, id);
+    for (const { name } of fields.filter((field) => field.name in recovered)) {
+      form.setValue(name, recovered[name], { shouldDirty: true });
+    }
+    return () => {
+      // Al reiniciarse se lleva lo que la persona cambió: lo que hoy se ve y es
+      // distinto del registro, y lo que ya traía en campos que hoy no se ven.
+      const kept = editsFor(unsaved.current, owner, id);
+      const values: FormValues = {};
+      for (const { name } of permitted) {
+        const visible = fields.some((field) => field.name === name);
+        if (visible && !sameValue(form.getValues(name), recordValues[name])) {
+          values[name] = form.getValues(name);
+        } else if (!visible && name in kept) {
+          values[name] = kept[name];
+        }
+      }
+      unsaved.current = settled ? null : { owner, id, values };
+    };
+  }, [unsaved, owner, row?.id, fields, permitted, recordValues, form, settled]);
 
   const leave = () => (router.canGoBack() ? router.back() : router.replace(basePath));
+
+  /** Los campos que hoy no se ven y traen un cambio que guardar ahora dejaría fuera. */
+  const droppedEdits = (): string[] => {
+    const kept = editsFor(unsaved?.current, owner, row?.id);
+    return permitted
+      .filter((field) => !fields.includes(field))
+      .filter(({ name }) => name in kept || !sameValue(form.getValues(name), recordValues[name]))
+      .map(({ label }) => label);
+  };
 
   const submit = form.handleSubmit((values) => {
     const body = toRequestBody(fields, values);
@@ -104,6 +201,7 @@ function Form<Row extends ResourceRow>({
 
   return (
     <Card gap="lg" padding="lg">
+      {deviceFields ? <DeviceOnlyNotice config={config} fields={deviceFields} /> : null}
       {save.isError ? <Banner message={errorMessage(save.error)} tone="danger" /> : null}
       <FormProvider {...form}>
         <ResourceFields
@@ -121,8 +219,32 @@ function Form<Row extends ResourceRow>({
           onPress={leave}
           variant="secondary"
         />
-        <Button label={t('resource.save')} loading={save.isPending} onPress={() => void submit()} />
+        <Button
+          label={t('resource.save')}
+          loading={save.isPending}
+          onPress={() => {
+            const dropped = droppedEdits();
+            if (dropped.length > 0) {
+              setDroppedLabels(dropped);
+            } else {
+              void submit();
+            }
+          }}
+        />
       </Row>
+      <ConfirmDialog
+        cancelLabel={t('resource.droppedEditsCancel')}
+        confirmLabel={t('resource.droppedEditsConfirm')}
+        message={t('resource.droppedEditsMessage', { fields: droppedLabels.join(', ') })}
+        onCancel={() => setDroppedLabels([])}
+        onConfirm={() => {
+          setDroppedLabels([]);
+          void submit();
+        }}
+        testID="resource-dropped-edits"
+        title={t('resource.droppedEditsTitle')}
+        visible={droppedLabels.length > 0}
+      />
     </Card>
   );
 }
@@ -151,6 +273,8 @@ export function ResourceFormScreen<Row extends ResourceRow>({
   initialValues,
 }: ResourceFormScreenProps<Row>) {
   const row = useResourceRow(config, id);
+  const deviceFields = useDeviceFields(config);
+  const unsaved = useRef<UnsavedEdits | null>(null);
   const title =
     id === undefined
       ? t('resource.new', { singular: config.singular })
@@ -173,14 +297,22 @@ export function ResourceFormScreen<Row extends ResourceRow>({
 
   return (
     <Screen title={title}>
-      {/* La llave reinicia el formulario cuando llega una versión nueva del registro. */}
+      {/*
+        La llave reinicia el formulario cuando llega una versión nueva del registro, y
+        también cuando el registro cambia de origen: los valores que entregó la API no
+        se quedan en un formulario que ya lee del dispositivo. De un recurso guardado
+        en parte, que cambia de origen con la conexión, el formulario nuevo recupera lo
+        que la persona había cambiado.
+      */}
       <Form
         basePath={basePath}
         config={config}
+        deviceFields={deviceFields}
         initialValues={initialValues}
-        key={row.data?.version ?? 'new'}
+        key={id === undefined ? 'new' : `${deviceFields ? 'device' : 'api'}:${row.data?.version}`}
         onSaved={onSaved}
         row={row.data}
+        unsaved={config.local?.partial ? unsaved : undefined}
       />
     </Screen>
   );

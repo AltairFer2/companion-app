@@ -372,6 +372,13 @@ export const es = {
   'resource.deactivateRow': 'Inactivar {name}',
   'resource.deactivateTitle': '¿Inactivar {name}?',
   'resource.deactivated': 'Se inactivó {name}.',
+  'resource.deviceOnly':
+    'Aquí solo se puede ver y cambiar: {fields}. Lo demás se consulta y se captura con conexión.',
+  'resource.droppedEditsCancel': 'Seguir editando',
+  'resource.droppedEditsConfirm': 'Guardar sin esos cambios',
+  'resource.droppedEditsMessage':
+    'Sin conexión no se pueden guardar los cambios en: {fields}. Si guardas ahora, se descartan. Si cancelas, siguen aquí y vuelven a aparecer cuando regrese la conexión.',
+  'resource.droppedEditsTitle': '¿Guardar sin esos cambios?',
   'resource.edit': 'Editar {singular}',
   'resource.editAction': 'Editar',
   'resource.editRow': 'Editar {name}',

@@ -27,11 +27,13 @@ import {
 import { useColumnRenderer, useTableColumns } from './columns';
 import {
   useDeactivateResource,
+  useDeviceFields,
   useFieldOptions,
   useRelatedList,
   useResourceRow,
   useResourceSummary,
 } from './data';
+import { DeviceOnlyNotice } from './DeviceOnlyNotice';
 import { apiDateToTyped, isVisible } from './formModel';
 import { ResourceActionDialog } from './ResourceActionDialog';
 import { ResourceDocumentDialog } from './ResourceDocumentDialog';
@@ -323,6 +325,7 @@ export function ResourceDetailScreen<Row extends ResourceRow>({
   const can = usePermissions();
   const { showToast } = useToast();
   const row = useResourceRow(config, id);
+  const deviceFields = useDeviceFields(config);
   const deactivate = useDeactivateResource(config);
   const [confirming, setConfirming] = useState(false);
   const [openAction, setOpenAction] = useState<ResourceActionConfig<Row> | null>(null);
@@ -349,12 +352,16 @@ export function ResourceDetailScreen<Row extends ResourceRow>({
   const { update, deactivate: deactivatePermission } = config.permissions;
   const canUpdate = update !== undefined && can(update);
   const canDeactivate = deactivatePermission !== undefined && can(deactivatePermission);
-  const actions = (config.actions ?? []).filter(
+  // Del registro que guarda el dispositivo en parte solo se muestra eso: lo que
+  // calcula o entrega la API (resúmenes, listas, operaciones) espera a la conexión.
+  const complete = deviceFields === null;
+  const actions = (complete ? (config.actions ?? []) : []).filter(
     (action) => can(action.permission) && (action.available?.(data) ?? true),
   );
-  const links = (config.links ?? []).filter(
+  const links = (complete ? (config.links ?? []) : []).filter(
     (link) => can(link.permission) && (link.available?.(data) ?? true),
   );
+  const documents = complete ? (config.documents ?? []) : [];
 
   function confirmDeactivation() {
     deactivate.mutate(id, {
@@ -371,7 +378,7 @@ export function ResourceDetailScreen<Row extends ResourceRow>({
     <Screen
       actions={
         <Row gap="sm" wrap>
-          {(config.documents ?? []).map((document) => (
+          {documents.map((document) => (
             <Button
               icon={document.icon}
               key={document.key}
@@ -418,20 +425,26 @@ export function ResourceDetailScreen<Row extends ResourceRow>({
       subtitle={config.title}
       title={name}
     >
+      {deviceFields ? <DeviceOnlyNotice config={config} fields={deviceFields} /> : null}
       <Card gap="md" padding="lg">
-        {config.details ? (
+        {deviceFields ? (
+          <FieldValues
+            fields={config.fields.filter((field) => deviceFields.has(field.name))}
+            values={values}
+          />
+        ) : config.details ? (
           <DetailValues columns={config.details} icon={config.icon} row={data} />
         ) : (
           <FieldValues fields={config.fields} values={values} />
         )}
       </Card>
-      {(config.summaries ?? []).map((summary) => (
+      {(complete ? (config.summaries ?? []) : []).map((summary) => (
         <DetailSummary icon={config.icon} key={summary.key} row={data} summary={summary} />
       ))}
-      {(config.related ?? []).map((related) => (
+      {(complete ? (config.related ?? []) : []).map((related) => (
         <RelatedList icon={config.icon} key={related.key} related={related} row={data} />
       ))}
-      {(config.sections ?? []).map((section) => (
+      {(complete ? (config.sections ?? []) : []).map((section) => (
         <DetailSection icon={config.icon} key={section.key} row={data} section={section} />
       ))}
       <Row>

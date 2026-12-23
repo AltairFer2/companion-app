@@ -1,12 +1,21 @@
 import type { NetworkMode } from '@tanstack/react-query';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMemo } from 'react';
 
 import type { ImportReport, Page } from '@/core/api';
 import { useApi } from '@/core/auth';
 import { catalogOptions, useCatalogs } from '@/core/catalogs';
 import type { LocalFile } from '@/core/media';
 import { fileForm } from '@/core/media';
-import { deactivateRow, readPage, readRow, saveRow, useLocalSource } from '@/core/sync';
+import type { LocalTable } from '@/core/sync';
+import {
+  deactivateRow,
+  readPage,
+  readRow,
+  saveRow,
+  useLocalSource,
+  useSyncStatus,
+} from '@/core/sync';
 
 import type { ImportOverrides } from './importCorrections';
 import { useDebounced } from './useDebounced';
@@ -25,16 +34,26 @@ export const PAGE_SIZE = 25;
 /** Máximo de opciones que carga un campo de selección ligado a otro recurso. */
 const OPTIONS_PAGE_SIZE = 200;
 
-/** Llaves de caché de un recurso. Todo cuelga de su ruta para invalidarlo de un golpe. */
+type Filters = Readonly<Record<string, string>>;
+
+/** De dónde sale lo que se lee de un recurso: de la base del dispositivo o de la API. */
+type Origin = 'device' | 'api';
+
+/**
+ * Llaves de caché de un recurso. Todo cuelga de su ruta para invalidarlo de un
+ * golpe. El origen va al final de lo que se lee: lo que entregó la API nunca se
+ * muestra como si fuera lo que guarda el dispositivo, ni al revés.
+ */
 export const resourceKeys = {
   /** Todo lo de todos los recursos: lo que se refresca cuando cambia la base local. */
   root: ['resource'] as const,
   all: (path: string) => ['resource', path] as const,
-  list: (path: string, page: number, search: string, filters: Readonly<Record<string, string>>) =>
-    ['resource', path, 'list', page, search, filters] as const,
-  detail: (path: string, id: string) => ['resource', path, 'detail', id] as const,
-  options: (path: string, query?: Readonly<Record<string, string>>) =>
-    ['resource', path, 'options', query ?? {}] as const,
+  list: (path: string, page: number, search: string, filters: Filters, origin: Origin) =>
+    ['resource', path, 'list', page, search, filters, origin] as const,
+  detail: (path: string, id: string, origin: Origin) =>
+    ['resource', path, 'detail', id, origin] as const,
+  options: (path: string, query: Filters | undefined, origin: Origin) =>
+    ['resource', path, 'options', query ?? {}, origin] as const,
   document: (path: string, id: string, key: string) =>
     ['resource', path, 'document', id, key] as const,
   summary: (path: string, query: Readonly<Record<string, string>>) =>
@@ -53,6 +72,42 @@ function networkModeFor(source: unknown): NetworkMode {
   return source ? 'always' : 'online';
 }
 
+/** Un filtro sin columna local no se puede aplicar en el dispositivo. */
+function filtersOnDevice(local: LocalTable, filters: Filters = {}): boolean {
+  return Object.keys(filters).every((field) => field in local.fields);
+}
+
+/**
+ * De dónde sale ahora un recurso. El que vive en el dispositivo se lee y se
+ * guarda ahí. El que el dispositivo guarda solo en parte (`partial`) se pide a
+ * la API mientras hay conexión; sin ella queda lo que guarda el dispositivo.
+ */
+function useResourceSource(path: string, filters?: Filters) {
+  const local = useLocalSource(path);
+  const connected = useSyncStatus()?.connected ?? false;
+  const fromApi = local?.local.partial && (connected || !filtersOnDevice(local.local, filters));
+  const source = fromApi ? null : local;
+  const origin: Origin = source ? 'device' : 'api';
+  return { source, origin };
+}
+
+/**
+ * Lo que la API entrega de un recurso parcial incluye lo que el dispositivo no
+ * debe conservar: al dejar la pantalla no se queda en el caché.
+ */
+function withoutCache(local: LocalTable | undefined): { gcTime?: number } {
+  return local?.partial ? { gcTime: 0 } : {};
+}
+
+/**
+ * Los campos que se ven y se capturan ahora de un recurso que el dispositivo
+ * guarda solo en parte: sin conexión, los que guarda. Con `null`, todos.
+ */
+export function useDeviceFields(config: ResourceConfig<any>): ReadonlySet<string> | null {
+  const local = useResourceSource(config.path).source?.local;
+  return useMemo(() => (local?.partial ? new Set(Object.keys(local.fields)) : null), [local]);
+}
+
 /**
  * Una página de registros activos, con búsqueda y filtros. Un recurso que vive
  * en el dispositivo se lee de la base local: funciona sin conexión.
@@ -64,9 +119,9 @@ export function useResourceList<Row extends ResourceRow>(
   filters: Readonly<Record<string, string>> = {},
 ) {
   const api = useApi();
-  const source = useLocalSource(config.path);
+  const { source, origin } = useResourceSource(config.path, filters);
   return useQuery({
-    queryKey: resourceKeys.list(config.path, page, search, filters),
+    queryKey: resourceKeys.list(config.path, page, search, filters, origin),
     queryFn: () =>
       source
         ? readPage<Row>(source.database, source.local, {
@@ -78,8 +133,12 @@ export function useResourceList<Row extends ResourceRow>(
         : api.get<Page<Row>>(config.path, {
             query: { ...filters, page, page_size: PAGE_SIZE, search },
           }),
-    placeholderData: keepPreviousData,
+    // Al cambiar de origen la página anterior no se arrastra: la de la API trae
+    // lo que el dispositivo no guarda.
+    placeholderData: (previous, previousQuery) =>
+      previousQuery?.queryKey.at(-1) === origin ? previous : undefined,
     networkMode: networkModeFor(source),
+    ...withoutCache(config.local),
   });
 }
 
@@ -92,15 +151,16 @@ export function useResourceRow<Row extends ResourceRow>(
   id: string | undefined,
 ) {
   const api = useApi();
-  const source = useLocalSource(config.path);
+  const { source, origin } = useResourceSource(config.path);
   return useQuery({
-    queryKey: resourceKeys.detail(config.path, id ?? ''),
+    queryKey: resourceKeys.detail(config.path, id ?? '', origin),
     queryFn: async () => {
       const local = source ? await readRow<Row>(source.database, source.local, id ?? '') : null;
       return local ?? api.get<Row>(`${config.path}${id}/`);
     },
     enabled: id !== undefined,
     networkMode: networkModeFor(source),
+    ...withoutCache(config.local),
   });
 }
 
@@ -116,7 +176,7 @@ export interface SaveInput {
  */
 export function useSaveResource<Row extends ResourceRow>(config: ResourceConfig<Row>) {
   const api = useApi();
-  const source = useLocalSource(config.path);
+  const { source } = useResourceSource(config.path);
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: async ({ id, body }: SaveInput): Promise<Row> => {
@@ -137,7 +197,7 @@ export function useSaveResource<Row extends ResourceRow>(config: ResourceConfig<
 /** Inactiva un registro. En la app nada se borra. */
 export function useDeactivateResource<Row extends ResourceRow>(config: ResourceConfig<Row>) {
   const api = useApi();
-  const source = useLocalSource(config.path);
+  const { source } = useResourceSource(config.path);
   const queryClient = useQueryClient();
   return useMutation({
     mutationFn: (id: string) =>
@@ -292,9 +352,10 @@ export function useFieldOptions(source: OptionsSource): FieldOptions {
   const catalogs = useCatalogs();
   const path = source.kind === 'resource' ? source.path : '';
   const filters = source.kind === 'resource' ? source.query : undefined;
-  const local = useLocalSource(path);
+  const { source: local, origin } = useResourceSource(path, filters);
+  const partial = useLocalSource(path)?.local;
   const rows = useQuery({
-    queryKey: resourceKeys.options(path, filters),
+    queryKey: resourceKeys.options(path, filters, origin),
     queryFn: () =>
       local
         ? readPage<NamedRow>(local.database, local.local, {
@@ -305,6 +366,7 @@ export function useFieldOptions(source: OptionsSource): FieldOptions {
         : api.get<Page<NamedRow>>(path, { query: { ...filters, page_size: OPTIONS_PAGE_SIZE } }),
     enabled: source.kind === 'resource',
     networkMode: networkModeFor(local),
+    ...withoutCache(partial),
   });
 
   if (source.kind === 'static') {
