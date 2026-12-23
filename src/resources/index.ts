@@ -2,7 +2,7 @@
  * Pantallas genéricas. Un módulo nunca dibuja su lista ni su formulario:
  * escribe una configuración (`defineResource`) y estas pantallas hacen el resto.
  */
-export { PAGE_SIZE, resourceKeys } from './data';
+export { PAGE_SIZE, resourceKeys, useFieldOptions, useResourceList, useResourceRow } from './data';
 export {
   apiDateToTyped,
   buildSchema,
@@ -18,9 +18,10 @@ export { ResourceFormScreen } from './ResourceFormScreen';
 export type { ResourceFormScreenProps } from './ResourceFormScreen';
 export { IMPORT_ACCEPT, ResourceImportScreen } from './ResourceImportScreen';
 export type { ResourceImportScreenProps } from './ResourceImportScreen';
-export { ResourceListScreen } from './ResourceListScreen';
-export type { ResourceListScreenProps } from './ResourceListScreen';
+export { INITIAL_LIST_VIEW, ResourceListScreen } from './ResourceListScreen';
+export type { ListSelection, ListView, ResourceListScreenProps } from './ResourceListScreen';
 export { defineRelated, defineResource, defineSection, defineSummary } from './types';
+export { useDebounced } from './useDebounced';
 export type {
   ColumnConfig,
   ColumnContext,

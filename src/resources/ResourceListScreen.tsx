@@ -1,4 +1,5 @@
 import { useRouter } from 'expo-router';
+import type { ReactNode } from 'react';
 import { useState } from 'react';
 
 import { errorMessage } from '@/core/api';
@@ -21,6 +22,7 @@ import {
   Stack,
   Tile,
   TileGrid,
+  useBreakpoint,
   useToast,
 } from '@/ui';
 
@@ -50,6 +52,8 @@ function ListFilter({
   onChange: (value: string | null) => void;
 }) {
   const { options } = useFieldOptions(filter.options);
+  // En el teléfono las fichas van en un renglón: en varios taparían la lista.
+  const singleRow = useBreakpoint() === 'compact';
   if (options.length === 0) {
     return null;
   }
@@ -59,8 +63,29 @@ function ListFilter({
       onToggle={(picked) => onChange(picked === value ? null : picked)}
       options={options.map((option) => ({ value: String(option.value), label: option.label }))}
       selected={value === null ? [] : [value]}
+      singleRow={singleRow}
     />
   );
+}
+
+/** Lo que se está viendo de la lista. */
+export interface ListView {
+  search: string;
+  /** Opción elegida del filtro de la lista. */
+  filter: string | null;
+  page: number;
+}
+
+export const INITIAL_LIST_VIEW: ListView = { search: '', filter: null, page: 1 };
+
+/**
+ * Tocar un mosaico hace algo distinto de abrirlo, como agregarlo a una venta.
+ * El detalle pasa a su propio botón, para quien puede verlo.
+ */
+export interface ListSelection<Row> {
+  /** Lo que anuncia el lector de pantalla: qué pasa al tocarlo. */
+  label: (row: Row) => string;
+  onSelect: (row: Row) => void;
 }
 
 interface TilesProps<Row extends ResourceRow> {
@@ -72,6 +97,7 @@ interface TilesProps<Row extends ResourceRow> {
   emptyDescription: string;
   pagination?: DataTablePagination;
   onOpen: (row: Row) => void;
+  select?: ListSelection<Row>;
 }
 
 /** La lista como mosaicos de caja registradora: nombre, precio y foto o arte generado. */
@@ -84,7 +110,9 @@ function Tiles<Row extends ResourceRow>({
   emptyDescription,
   pagination,
   onOpen,
+  select,
 }: TilesProps<Row>) {
+  const canOpen = usePermissions()(config.permissions.view);
   const mediaUrl = useMediaUrl();
   if (loading) {
     return <LoadingState />;
@@ -100,10 +128,20 @@ function Tiles<Row extends ResourceRow>({
         items={rows}
         renderTile={(row) => (
           <Tile
+            accessibilityLabel={select?.label(row)}
+            action={
+              select && canOpen
+                ? {
+                    icon: 'information-outline',
+                    label: t('resource.viewRow', { name: config.describe(row) }),
+                    onPress: () => onOpen(row),
+                  }
+                : undefined
+            }
             colorSeed={tiles.colorSeed(row)}
             icon={tiles.icon(row)}
             imageUrl={mediaUrl(tiles.image(row))}
-            onPress={() => onOpen(row)}
+            onPress={() => (select ? select.onSelect(row) : onOpen(row))}
             detail={tiles.detail?.(row)}
             overline={tiles.overline?.(row)}
             subtitle={tiles.subtitle?.(row)}
@@ -122,6 +160,14 @@ export interface ResourceListScreenProps<Row extends ResourceRow> {
   config: ResourceConfig<Row>;
   /** Ruta de la lista en la app: `/catalog/products`. */
   basePath: string;
+  /** Para conservar lo que se está viendo aunque se salga de la lista. Sin él, vive en la pantalla. */
+  view?: ListView;
+  onChangeView?: (view: ListView) => void;
+  /** Solo en una lista de mosaicos. */
+  select?: ListSelection<Row>;
+  /** Panel junto a la lista y barra al pie, como en `Screen`. */
+  aside?: ReactNode;
+  footer?: ReactNode;
 }
 
 /**
@@ -131,15 +177,21 @@ export interface ResourceListScreenProps<Row extends ResourceRow> {
 export function ResourceListScreen<Row extends ResourceRow>({
   config,
   basePath,
+  view: keptView,
+  onChangeView,
+  select,
+  aside,
+  footer,
 }: ResourceListScreenProps<Row>) {
   const router = useRouter();
   const can = usePermissions();
   const { showToast } = useToast();
-  const [page, setPage] = useState(1);
-  const [searchText, setSearchText] = useState('');
-  const search = useDebounced(searchText.trim(), SEARCH_DELAY_MS);
+  const [ownView, setOwnView] = useState(INITIAL_LIST_VIEW);
+  const view = keptView ?? ownView;
+  const setView = onChangeView ?? setOwnView;
+  const { page, filter: filterValue } = view;
+  const search = useDebounced(view.search.trim(), SEARCH_DELAY_MS);
   const [rowToDeactivate, setRowToDeactivate] = useState<Row | null>(null);
-  const [filterValue, setFilterValue] = useState<string | null>(null);
   const filters: Record<string, string> =
     config.filter && filterValue !== null ? { [config.filter.param]: filterValue } : {};
   const list = useResourceList(config, page, search, filters);
@@ -210,8 +262,8 @@ export function ResourceListScreen<Row extends ResourceRow>({
           pageCount,
           hasPrevious: page > 1,
           hasNext: page < pageCount,
-          onPrevious: () => setPage((current) => Math.max(1, current - 1)),
-          onNext: () => setPage((current) => current + 1),
+          onPrevious: () => setView({ ...view, page: page - 1 }),
+          onNext: () => setView({ ...view, page: page + 1 }),
         }
       : undefined;
   const emptyTitle = t('resource.emptyTitle', { title: config.title.toLowerCase() });
@@ -241,6 +293,8 @@ export function ResourceListScreen<Row extends ResourceRow>({
           </Row>
         ) : undefined
       }
+      aside={aside}
+      footer={footer}
       subtitle={list.data ? t('resource.count', { count: total }) : undefined}
       title={config.title}
     >
@@ -249,21 +303,15 @@ export function ResourceListScreen<Row extends ResourceRow>({
         {config.searchPlaceholder ? (
           <SearchField
             accessibilityLabel={config.searchPlaceholder}
-            onChangeText={(text) => {
-              setSearchText(text);
-              setPage(1);
-            }}
+            onChangeText={(text) => setView({ ...view, search: text, page: 1 })}
             placeholder={config.searchPlaceholder}
-            value={searchText}
+            value={view.search}
           />
         ) : null}
         {config.filter ? (
           <ListFilter
             filter={config.filter}
-            onChange={(value) => {
-              setFilterValue(value);
-              setPage(1);
-            }}
+            onChange={(value) => setView({ ...view, filter: value, page: 1 })}
             value={filterValue}
           />
         ) : null}
@@ -278,6 +326,7 @@ export function ResourceListScreen<Row extends ResourceRow>({
             onOpen={open}
             pagination={pagination}
             rows={list.data?.results ?? []}
+            select={select}
             tiles={config.tiles}
           />
         ) : (

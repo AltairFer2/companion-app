@@ -95,7 +95,7 @@ const LOCAL_CUSTOMERS: LocalTable = {
   partial: true,
 };
 
-const customers = defineResource<Customer>({
+export const customers = defineResource<Customer>({
   key: 'customers',
   path: '/customers/',
   local: LOCAL_CUSTOMERS,

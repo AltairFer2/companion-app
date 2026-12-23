@@ -1,5 +1,7 @@
 import { t } from '@/core/i18n';
 import { resourcePath } from '@/modules';
+import { products } from '@/modules/catalog';
+import { SALE_PERMISSION } from '@/modules/sales';
 import { BUSINESS_EDIT_PERMISSION } from '@/core/settings';
 import type { ModuleConfig } from '@/resources';
 import type { AppShellEntry } from '@/ui';
@@ -8,11 +10,14 @@ export const HOME_ENTRY_KEY = 'home';
 export const HOME_PATH = '/';
 export const PROFILE_PATH = '/settings/profile';
 export const BUSINESS_PATH = '/settings/business';
+/** Productos es también el espacio donde se prepara una venta. */
+export const SALE_PATH = resourcePath('catalog', products.key);
 
 /**
  * Menú de la app: la entrada de inicio, un renglón por cada recurso que la
  * sesión puede ver y, al final, lo que cada quien ajusta: los datos del negocio
- * (si puede editarlos) y su perfil. Lo que no se puede ver no aparece.
+ * (si puede editarlos) y su perfil. Lo que no se puede ver no aparece. Productos
+ * aparece también para quien solo puede vender: ahí se prepara la venta.
  */
 export function buildMenu(
   modules: readonly ModuleConfig[],
@@ -23,12 +28,13 @@ export function buildMenu(
   ];
   for (const module of modules) {
     for (const resource of module.resources) {
-      if (can(resource.permissions.view)) {
+      const href = resourcePath(module.key, resource.key);
+      if (can(resource.permissions.view) || (href === SALE_PATH && can(SALE_PERMISSION))) {
         entries.push({
           key: `${module.key}/${resource.key}`,
           label: resource.title,
           icon: resource.icon,
-          href: resourcePath(module.key, resource.key),
+          href,
         });
       }
     }

@@ -360,6 +360,11 @@ export interface ModuleConfig {
   label: string;
   // Cada recurso trae su propio tipo de fila; el registro los guarda sin distinguirlos.
   resources: ResourceConfig<any>[];
+  /**
+   * Tablas del dispositivo que el módulo solo lee y que no son un recurso:
+   * bajan por sincronización y entran al esquema local, sin ruta en la API.
+   */
+  localTables?: readonly LocalTable[];
 }
 
 /** Lo que un módulo escribe para declarar un recurso, con su tipo de fila. */

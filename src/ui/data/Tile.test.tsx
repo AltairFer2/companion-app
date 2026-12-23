@@ -1,7 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react-native';
 
 import { ChipGroup } from '../forms/ChipGroup';
-import { Tile, TILE_COLOR_COUNT, TileGrid, tileColorFor } from './Tile';
+import { Tile, TILE_COLOR_COUNT, TileGrid, tileColorFor, tilesPerRow } from './Tile';
 
 const IMAGE_URL = 'https://api.example.test/media/cuaderno.png';
 
@@ -62,6 +62,35 @@ describe('Tile', () => {
     ).toBeOnTheScreen();
   });
 
+  it('su segunda acción tiene su propio botón y no dispara la principal', async () => {
+    const onPress = jest.fn();
+    const onView = jest.fn();
+    await render(
+      <Tile
+        accessibilityLabel="Agregar Cuaderno"
+        action={{ icon: 'information-outline', label: 'Ver Cuaderno', onPress: onView }}
+        colorSeed="Cuadernos"
+        icon="notebook"
+        onPress={onPress}
+        title="Cuaderno"
+      />,
+    );
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Ver Cuaderno' }));
+    expect(onView).toHaveBeenCalledTimes(1);
+    expect(onPress).not.toHaveBeenCalled();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Agregar Cuaderno' }));
+    expect(onPress).toHaveBeenCalledTimes(1);
+    expect(onView).toHaveBeenCalledTimes(1);
+  });
+
+  it('sin segunda acción es un solo botón', async () => {
+    await render(<Tile colorSeed="x" icon="notebook" onPress={jest.fn()} title="A" />);
+
+    expect(screen.getAllByRole('button')).toHaveLength(1);
+  });
+
   it('con foto la muestra; sin foto no pide ninguna', async () => {
     const { rerender } = await render(
       <Tile colorSeed="x" icon="notebook" imageUrl={IMAGE_URL} onPress={jest.fn()} title="A" />,
@@ -99,6 +128,35 @@ describe('TileGrid', () => {
     expect(screen.getAllByRole('button')).toHaveLength(3);
     expect(screen.getByLabelText('Productos')).toBeOnTheScreen();
   });
+
+  it('reparte los mosaicos que caben en el ancho que le dejan', async () => {
+    await render(
+      <TileGrid
+        accessibilityLabel="Productos"
+        getKey={(name) => name}
+        items={['Cuaderno', 'Pluma']}
+        renderTile={(name) => (
+          <Tile colorSeed={name} icon="notebook" onPress={jest.fn()} title={name} />
+        )}
+      />,
+    );
+
+    await fireEvent(screen.getByLabelText('Productos'), 'layout', {
+      nativeEvent: { layout: { width: 1000, height: 300 } },
+    });
+
+    const items = screen.getByLabelText('Productos').children;
+    expect(items).toHaveLength(2);
+    for (const item of items) {
+      expect(item).toHaveStyle({ width: '20%' });
+    }
+  });
+
+  it('nunca menos de dos por renglón, y más cuanto más ancho', () => {
+    expect(tilesPerRow(320)).toBe(2);
+    expect(tilesPerRow(650)).toBe(3);
+    expect(tilesPerRow(1500)).toBe(7);
+  });
 });
 
 describe('ChipGroup', () => {
@@ -120,6 +178,28 @@ describe('ChipGroup', () => {
     expect(screen.getByRole('checkbox', { name: 'Profesional' })).not.toBeChecked();
     await fireEvent.press(screen.getByRole('checkbox', { name: 'Profesional' }));
     expect(onToggle).toHaveBeenCalledWith('Profesional');
+  });
+
+  it('en un solo renglón conserva todas sus fichas y lo que avisan', async () => {
+    const onToggle = jest.fn();
+    await render(
+      <ChipGroup
+        label="Categoría"
+        onToggle={onToggle}
+        options={[
+          { value: '1', label: 'Papelería' },
+          { value: '2', label: 'Regalos' },
+        ]}
+        selected={['2']}
+        singleRow
+        testID="chips"
+      />,
+    );
+
+    expect(screen.getByTestId('chips-row')).toHaveProp('horizontal', true);
+    expect(screen.getByRole('checkbox', { name: 'Regalos' })).toBeChecked();
+    await fireEvent.press(screen.getByRole('checkbox', { name: 'Papelería' }));
+    expect(onToggle).toHaveBeenCalledWith('1');
   });
 
   it('deshabilitado no responde', async () => {

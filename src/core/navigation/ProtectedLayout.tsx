@@ -9,6 +9,7 @@ import { t } from '@/core/i18n';
 import { useMediaUrl } from '@/core/media';
 import { usePermissions } from '@/core/permissions';
 import { modules } from '@/modules';
+import { SaleProvider } from '@/modules/sales';
 import { profileIcon } from '@/core/settings';
 import type { LocalResources } from '@/core/sync';
 import { SyncProvider } from '@/core/sync';
@@ -19,12 +20,16 @@ import { activeEntryKey, buildMenu, PROFILE_PATH } from './menu';
 
 export const ACCESS_PATH = '/login';
 
-/** Los recursos que viven en el dispositivo, con su ruta en la API. */
-export const LOCAL_RESOURCES: LocalResources = modules.flatMap((module) =>
-  module.resources.flatMap((resource) =>
+/**
+ * Los recursos que viven en el dispositivo, con su ruta en la API, y las tablas
+ * que un módulo solo lee, que no tienen ruta: van con el nombre de la tabla.
+ */
+export const LOCAL_RESOURCES: LocalResources = modules.flatMap((module) => [
+  ...module.resources.flatMap((resource) =>
     resource.local ? [[resource.path, resource.local] as const] : [],
   ),
-);
+  ...(module.localTables ?? []).map((local) => [local.table, local] as const),
+]);
 
 /**
  * Pide los catálogos fijos al entrar, sin esperar a que una pantalla los use:
@@ -68,38 +73,42 @@ export function ProtectedLayout() {
 
   const { user, business, role } = session.summary;
 
+  // La venta en curso vive por encima del marco: no se pierde al ir de una
+  // pantalla a otra ni al girar el dispositivo, que cambia el marco de tamaño.
   return (
-    <AppShell
-      activeKey={activeEntryKey(entries, pathname)}
-      entries={entries}
-      headerActions={<ThemeToggle />}
-      logoUrl={mediaUrl(business.logo_url)}
-      menuFooter={
-        <Button
-          icon="logout"
-          label={t('auth.signOut')}
-          onPress={() => void store.signOut()}
-          variant="ghost"
-        />
-      }
-      onNavigate={(entry) => router.push(entry.href)}
-      onProfilePress={() => router.push(PROFILE_PATH)}
-      title={business.name}
-      user={{
-        name: user.name,
-        role: role.name,
-        avatarUrl: mediaUrl(user.photo_url),
-        avatarIcon: profileIcon(user.icon),
-      }}
-    >
-      <SyncProvider
-        dbName={`companion_${getConfig().env}`}
-        onLocalChange={refreshLocal}
-        resources={LOCAL_RESOURCES}
+    <SaleProvider>
+      <AppShell
+        activeKey={activeEntryKey(entries, pathname)}
+        entries={entries}
+        headerActions={<ThemeToggle />}
+        logoUrl={mediaUrl(business.logo_url)}
+        menuFooter={
+          <Button
+            icon="logout"
+            label={t('auth.signOut')}
+            onPress={() => void store.signOut()}
+            variant="ghost"
+          />
+        }
+        onNavigate={(entry) => router.push(entry.href)}
+        onProfilePress={() => router.push(PROFILE_PATH)}
+        title={business.name}
+        user={{
+          name: user.name,
+          role: role.name,
+          avatarUrl: mediaUrl(user.photo_url),
+          avatarIcon: profileIcon(user.icon),
+        }}
       >
-        <PreloadCatalogs />
-        <Slot />
-      </SyncProvider>
-    </AppShell>
+        <SyncProvider
+          dbName={`companion_${getConfig().env}`}
+          onLocalChange={refreshLocal}
+          resources={LOCAL_RESOURCES}
+        >
+          <PreloadCatalogs />
+          <Slot />
+        </SyncProvider>
+      </AppShell>
+    </SaleProvider>
   );
 }

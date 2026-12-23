@@ -1,6 +1,8 @@
 import type { ReactNode } from 'react';
+import { useState } from 'react';
 import { Image, Pressable, View } from 'react-native';
 
+import { IconButton } from '../actions/IconButton';
 import type { IconName } from '../icons/Icon';
 import { Icon } from '../icons/Icon';
 import { cx } from '../internal/cx';
@@ -38,6 +40,14 @@ export function tileColorFor(seed: string): number {
   return total % TILE_COLOR_COUNT;
 }
 
+/** Acción aparte de la principal, en la esquina del mosaico. */
+export interface TileAction {
+  icon: IconName;
+  /** Nombre de la acción para el lector de pantalla. */
+  label: string;
+  onPress: () => void;
+}
+
 export interface TileProps {
   title: string;
   /** Línea pequeña sobre el título, como la marca de un producto. */
@@ -53,6 +63,8 @@ export interface TileProps {
   /** Texto que decide el color del arte generado, como el nombre de la categoría. */
   colorSeed: string;
   onPress: () => void;
+  /** Segunda acción, con su propio botón: tocarla no dispara `onPress`. */
+  action?: TileAction;
   /** Sustituye al título para el lector de pantalla. */
   accessibilityLabel?: string;
   testID?: string;
@@ -72,12 +84,13 @@ export function Tile({
   icon,
   colorSeed,
   onPress,
+  action,
   accessibilityLabel,
   testID,
 }: TileProps) {
   const { showImage, handleError } = useImageFallback(imageUrl);
   const withPhoto = showImage && Boolean(imageUrl);
-  return (
+  const tile = (
     <Pressable
       accessibilityLabel={
         accessibilityLabel ?? [title, overline, detail, subtitle].filter(Boolean).join(', ')
@@ -137,6 +150,23 @@ export function Tile({
       ) : null}
     </Pressable>
   );
+  if (!action) {
+    return tile;
+  }
+  // El botón va junto al mosaico, no dentro: un botón no puede contener a otro.
+  return (
+    <View>
+      {tile}
+      <View className="absolute right-1 top-1 rounded-lg bg-surface">
+        <IconButton
+          accessibilityLabel={action.label}
+          icon={action.icon}
+          onPress={action.onPress}
+          size="sm"
+        />
+      </View>
+    </View>
+  );
 }
 
 export interface TileGridProps<Item> {
@@ -146,17 +176,42 @@ export interface TileGridProps<Item> {
   accessibilityLabel?: string;
 }
 
-/** Acomoda mosaicos: dos por renglón en teléfono y cinco en pantalla grande. */
+/** Ancho, en px, desde el que un mosaico se lee bien en pantalla grande. */
+const TILE_MIN_WIDTH_PX = 200;
+const MIN_TILES_PER_ROW = 2;
+
+/** Cuántos mosaicos caben en un renglón de ese ancho. */
+export function tilesPerRow(width: number): number {
+  return Math.max(MIN_TILES_PER_ROW, Math.floor(width / TILE_MIN_WIDTH_PX));
+}
+
+/**
+ * Acomoda mosaicos: dos por renglón en teléfono y, en pantalla grande, los que
+ * quepan en el ancho que le deja la pantalla.
+ */
 export function TileGrid<Item>({
   items,
   getKey,
   renderTile,
   accessibilityLabel,
 }: TileGridProps<Item>) {
+  const [perRow, setPerRow] = useState<number | null>(null);
+  // Hasta medir el espacio se usan las clases: dos en teléfono y cinco en pantalla grande.
+  const itemStyle = perRow === null ? undefined : ({ width: `${100 / perRow}%` } as const);
   return (
-    <View accessibilityLabel={accessibilityLabel} className="-m-1 flex-row flex-wrap" role="list">
+    <View
+      accessibilityLabel={accessibilityLabel}
+      className="-m-1 flex-row flex-wrap"
+      onLayout={(event) => setPerRow(tilesPerRow(event.nativeEvent.layout.width))}
+      role="list"
+    >
       {items.map((item) => (
-        <View className="w-1/2 p-1 expanded:w-1/5" key={getKey(item)} role="listitem">
+        <View
+          className="w-1/2 p-1 expanded:w-1/5"
+          key={getKey(item)}
+          role="listitem"
+          style={itemStyle}
+        >
           {renderTile(item)}
         </View>
       ))}

@@ -42,16 +42,44 @@ function placeholders(count: number): string {
   return Array.from({ length: count }, () => '?').join(', ');
 }
 
-function whereOf(local: LocalTable, query: PageQuery): { sql: string; params: unknown[] } {
+interface Condition {
+  sql: string;
+  params: unknown[];
+}
+
+/**
+ * Cómo se compara lo buscado con un campo de `LocalTable.search`: con su columna
+ * o, si es de una hija (`variants.sku`), con las filas activas de la hija.
+ */
+function searchCondition(local: LocalTable, field: string, pattern: string): Condition | null {
+  const [name, childField] = field.split('.');
+  if (childField === undefined) {
+    const column = local.fields[name]?.column;
+    return column ? { sql: `${quoted(column)} LIKE ?`, params: [pattern] } : null;
+  }
+  const child = local.children?.[name];
+  const column = child?.kind === 'rows' ? child.fields[childField]?.column : undefined;
+  if (!child || !column) {
+    return null;
+  }
+  return {
+    sql: `id IN (SELECT ${quoted(child.parentColumn)} FROM ${quoted(child.table)} WHERE ${quoted(
+      column,
+    )} LIKE ? AND ${quoted(STATUS_COLUMN)} = ?)`,
+    params: [pattern, STATUS_ACTIVE],
+  };
+}
+
+function whereOf(local: LocalTable, query: PageQuery): Condition {
   const conditions = [`${quoted(STATUS_COLUMN)} = ?`];
   const params: unknown[] = [STATUS_ACTIVE];
   const search = query.search?.trim();
-  if (search && local.search?.length) {
-    const columns = local.search.map((field) => local.fields[field]?.column).filter(Boolean);
-    conditions.push(
-      `(${columns.map((column) => `${quoted(String(column))} LIKE ?`).join(' OR ')})`,
-    );
-    params.push(...columns.map(() => `%${search}%`));
+  const matches = search
+    ? (local.search ?? []).flatMap((field) => searchCondition(local, field, `%${search}%`) ?? [])
+    : [];
+  if (matches.length > 0) {
+    conditions.push(`(${matches.map((match) => match.sql).join(' OR ')})`);
+    params.push(...matches.flatMap((match) => match.params));
   }
   for (const [field, value] of Object.entries(query.filters ?? {})) {
     const column = local.fields[field];

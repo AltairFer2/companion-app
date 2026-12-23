@@ -72,7 +72,7 @@ const LOCAL_PRODUCTS: LocalTable = {
     tracks_inventory: { column: 'controla_inventario', type: 'boolean' },
     image_url: { column: 'url_imagen', type: 'text' },
   },
-  search: ['name'],
+  search: ['name', 'variants.sku'],
   children: {
     variants: {
       kind: 'rows',
@@ -287,7 +287,7 @@ const brands = defineResource<Schemas['Brand']>({
   ],
 });
 
-const products = defineResource<Schemas['Product']>({
+export const products = defineResource<Schemas['Product']>({
   key: 'products',
   path: '/products/',
   local: LOCAL_PRODUCTS,

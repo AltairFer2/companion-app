@@ -5,6 +5,11 @@ import type { LocalTable } from '@/core/sync';
 import type { ModuleConfig } from '@/resources';
 import { defineResource } from '@/resources';
 
+import { SALE_LOCAL_TABLES } from './saleData';
+
+export { SaleProvider } from './SaleProvider';
+export { SALE_PERMISSION, SaleScreen } from './SaleScreen';
+
 const NAME_MAX = 60;
 
 const LOCAL_PAYMENT_METHODS: LocalTable = {
@@ -56,4 +61,5 @@ export const salesModule: ModuleConfig = {
   key: 'sales',
   label: t('sales.title'),
   resources: [paymentMethods],
+  localTables: SALE_LOCAL_TABLES,
 };

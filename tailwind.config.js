@@ -160,6 +160,8 @@ module.exports = {
       touch: '48px',
       'touch-lg': '56px',
       sidebar: '264px',
+      // Panel lateral de una pantalla, como el carrito junto al catálogo.
+      aside: '380px',
     },
     maxWidth: {
       none: 'none',

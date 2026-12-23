@@ -7,6 +7,7 @@ export {
   HOME_ENTRY_KEY,
   HOME_PATH,
   PROFILE_PATH,
+  SALE_PATH,
 } from './menu';
 export { ACCESS_PATH, LOCAL_RESOURCES, ProtectedLayout } from './ProtectedLayout';
 export { AppProviders, createQueryClient, RootLayout } from './RootLayout';
@@ -20,4 +21,5 @@ export {
   ResourceDetailRoute,
   ResourceEditRoute,
   ResourceListRoute,
+  SaleRoute,
 } from './routes';

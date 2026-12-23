@@ -582,6 +582,56 @@ describe('productos en mosaicos', () => {
     expect(mockRouter.push).toHaveBeenCalledWith('/catalog/products/product-1');
   });
 
+  it('con una selección, tocar el mosaico la avisa y el detalle pasa a su propio botón', async () => {
+    const onSelect = jest.fn();
+    const { store } = await createSignedInStore(ALL_PERMISSIONS, SHARED_ROUTES);
+    const { resource, basePath } = productsResource();
+    await renderWithApp(
+      <ResourceListScreen
+        basePath={basePath}
+        config={resource}
+        select={{ label: (row) => `Elegir ${resource.describe(row)}`, onSelect }}
+      />,
+      store,
+    );
+
+    await fireEvent.press(await screen.findByRole('button', { name: 'Elegir Cuaderno' }));
+
+    expect(onSelect).toHaveBeenCalledWith(expect.objectContaining({ id: 'product-1' }));
+    expect(mockRouter.push).not.toHaveBeenCalled();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Ver Cuaderno' }));
+
+    expect(mockRouter.push).toHaveBeenCalledWith('/catalog/products/product-1');
+    expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+
+  it('quien llama puede guardar lo que se ve: la búsqueda, el filtro y la página', async () => {
+    const onChangeView = jest.fn();
+    const { store, api } = await createSignedInStore(ALL_PERMISSIONS, SHARED_ROUTES);
+    const { resource, basePath } = productsResource();
+    await renderWithApp(
+      <ResourceListScreen
+        basePath={basePath}
+        config={resource}
+        onChangeView={onChangeView}
+        view={{ search: 'plu', filter: 'category-1', page: 1 }}
+      />,
+      store,
+    );
+
+    await waitFor(() =>
+      expect(api.requestsTo('GET /products/').at(-1)?.query).toMatchObject({
+        search: 'plu',
+        category: 'category-1',
+      }),
+    );
+    expect(await screen.findByRole('checkbox', { name: 'Papelería' })).toBeChecked();
+    await fireEvent.changeText(screen.getByDisplayValue('plu'), 'cua');
+
+    expect(onChangeView).toHaveBeenCalledWith({ search: 'cua', filter: 'category-1', page: 1 });
+  });
+
   it('el mosaico con foto la pide a la API; el que no tiene, dibuja su arte', async () => {
     await renderList(
       ALL_PERMISSIONS,

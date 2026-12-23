@@ -59,7 +59,10 @@ export interface LocalTable {
   /** Nombre de la tabla, el mismo del servidor: `ope_marca`. */
   table: string;
   fields: LocalFields;
-  /** Campos de la API que el buscador compara. */
+  /**
+   * Campos de la API que el buscador compara. El de una hija se escribe con su
+   * lista: `variants.sku` encuentra el producto por el SKU de una presentación.
+   */
   search?: readonly string[];
   children?: Readonly<Record<string, LocalChild>>;
   lookups?: Readonly<Record<string, LocalLookup>>;

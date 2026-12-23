@@ -1,4 +1,4 @@
-import { Pressable, View } from 'react-native';
+import { Pressable, ScrollView, View } from 'react-native';
 
 import { Icon } from '../icons/Icon';
 import { cx } from '../internal/cx';
@@ -17,6 +17,11 @@ export interface ChipGroupProps {
   selected: readonly string[];
   onToggle: (value: string) => void;
   disabled?: boolean;
+  /**
+   * Las fichas van en un solo renglón que se desliza, en lugar de ocupar varios:
+   * para el teléfono, donde muchas fichas esconderían lo que filtran.
+   */
+  singleRow?: boolean;
   testID?: string;
 }
 
@@ -30,42 +35,54 @@ export function ChipGroup({
   selected,
   onToggle,
   disabled = false,
+  singleRow = false,
   testID,
 }: ChipGroupProps) {
+  const chips = options.map((option) => {
+    const isOn = selected.includes(option.value);
+    return (
+      <Pressable
+        accessibilityLabel={option.label}
+        accessibilityState={{ checked: isOn, disabled }}
+        className={cx(
+          'min-h-touch-sm flex-row items-center gap-1 rounded-full border px-3',
+          isOn
+            ? 'border-primary bg-primary-soft'
+            : 'border-border bg-surface hover:bg-surface-muted',
+          PRESSABLE_CLASS,
+          PRESS_SCALE_CLASS,
+          disabled && 'opacity-50',
+        )}
+        disabled={disabled}
+        key={option.value}
+        onPress={() => onToggle(option.value)}
+        role="checkbox"
+      >
+        {isOn ? <Icon name="check" size="sm" tone="primary" /> : null}
+        <Text size="sm" tone={isOn ? 'primary' : 'default'} weight="medium">
+          {option.label}
+        </Text>
+      </Pressable>
+    );
+  });
   return (
     <View accessibilityLabel={label} className="gap-1.5" role="group" testID={testID}>
       <Text size="sm" tone="muted">
         {label}
       </Text>
-      <View className="flex-row flex-wrap gap-2">
-        {options.map((option) => {
-          const isOn = selected.includes(option.value);
-          return (
-            <Pressable
-              accessibilityLabel={option.label}
-              accessibilityState={{ checked: isOn, disabled }}
-              className={cx(
-                'min-h-touch-sm flex-row items-center gap-1 rounded-full border px-3',
-                isOn
-                  ? 'border-primary bg-primary-soft'
-                  : 'border-border bg-surface hover:bg-surface-muted',
-                PRESSABLE_CLASS,
-                PRESS_SCALE_CLASS,
-                disabled && 'opacity-50',
-              )}
-              disabled={disabled}
-              key={option.value}
-              onPress={() => onToggle(option.value)}
-              role="checkbox"
-            >
-              {isOn ? <Icon name="check" size="sm" tone="primary" /> : null}
-              <Text size="sm" tone={isOn ? 'primary' : 'default'} weight="medium">
-                {option.label}
-              </Text>
-            </Pressable>
-          );
-        })}
-      </View>
+      {singleRow ? (
+        <ScrollView
+          contentContainerClassName="gap-2"
+          horizontal
+          keyboardShouldPersistTaps="handled"
+          showsHorizontalScrollIndicator={false}
+          testID={testID ? `${testID}-row` : undefined}
+        >
+          {chips}
+        </ScrollView>
+      ) : (
+        <View className="flex-row flex-wrap gap-2">{chips}</View>
+      )}
     </View>
   );
 }

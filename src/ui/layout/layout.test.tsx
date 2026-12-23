@@ -169,6 +169,33 @@ describe('Screen', () => {
     expect(screen.getByText('Contenido')).toBeOnTheScreen();
   });
 
+  it('con panel lateral y pie los muestra junto al contenido', async () => {
+    await render(
+      <Screen
+        aside={<Text>Carrito</Text>}
+        asideTestID="aside"
+        footer={<Text>Resumen</Text>}
+        title="Productos"
+      >
+        <Text>Contenido</Text>
+      </Screen>,
+    );
+
+    expect(screen.getByTestId('aside')).toContainElement(screen.getByText('Carrito'));
+    expect(screen.getByTestId('aside')).not.toContainElement(screen.getByText('Contenido'));
+    expect(screen.getByText('Resumen')).toBeOnTheScreen();
+  });
+
+  it('sin panel lateral no reserva su lugar', async () => {
+    await render(
+      <Screen asideTestID="aside">
+        <Text>Contenido</Text>
+      </Screen>,
+    );
+
+    expect(screen.queryByTestId('aside')).toBeNull();
+  });
+
   it('reserva los márgenes seguros del dispositivo', async () => {
     await render(
       <Screen scroll={false} testID="screen">

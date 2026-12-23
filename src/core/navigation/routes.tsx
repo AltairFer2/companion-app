@@ -5,6 +5,7 @@ import { t } from '@/core/i18n';
 import { usePermissions } from '@/core/permissions';
 import type { ResolvedResource } from '@/modules';
 import { findResource } from '@/modules';
+import { SALE_PERMISSION, SaleScreen } from '@/modules/sales';
 import { BUSINESS_EDIT_PERMISSION, BusinessScreen, ProfileScreen } from '@/core/settings';
 import {
   ResourceDetailScreen,
@@ -15,7 +16,7 @@ import {
 import { EmptyState, Screen } from '@/ui';
 
 import { AccessScreen } from './AccessScreen';
-import { HOME_PATH } from './menu';
+import { HOME_PATH, SALE_PATH } from './menu';
 
 type ResourceParams = { module?: string; resource?: string; id?: string };
 
@@ -52,9 +53,17 @@ function useRouteResource(permission: 'view' | 'create' | 'update'): {
   return { resolved, id, params: rest };
 }
 
-/** `/[module]/[resource]`: la lista del recurso. */
+/**
+ * `/[module]/[resource]`: la lista del recurso. La de productos es, para quien
+ * puede vender, el espacio donde prepara la venta.
+ */
 export function ResourceListRoute() {
+  const params = useLocalSearchParams<ResourceParams>();
+  const can = usePermissions();
   const route = useRouteResource('view');
+  if (can(SALE_PERMISSION) && `/${params.module}/${params.resource}` === SALE_PATH) {
+    return <SaleScreen basePath={SALE_PATH} />;
+  }
   if (!route) {
     return <NotAvailable />;
   }
@@ -114,6 +123,15 @@ export function BusinessRoute() {
     return <NotAvailable />;
   }
   return <BusinessScreen basePath={HOME_PATH} />;
+}
+
+/** `/sales/pos`: la dirección que tuvo la venta. Lleva a Productos a quien puede vender. */
+export function SaleRoute() {
+  const can = usePermissions();
+  if (!can(SALE_PERMISSION)) {
+    return <NotAvailable />;
+  }
+  return <Redirect href={SALE_PATH} />;
 }
 
 /** `/login`: la puerta de entrada. Con sesión abierta manda al inicio. */

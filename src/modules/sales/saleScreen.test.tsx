@@ -1,0 +1,1041 @@
+/**
+ * Productos como espacio de venta, con la configuración real de los módulos y
+ * la base del dispositivo: el catálogo de mosaicos agrega al carrito, que suma
+ * como la API y no se pierde al ir a otra pantalla.
+ * Los importes esperados salen de ejecutar `modules/sales/totals.py` de
+ * companion-api con las mismas partidas.
+ */
+import type { QueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { useEffect, useState } from 'react';
+
+import type { CatalogRow } from '@/core/api';
+import {
+  buildMenu,
+  LOCAL_RESOURCES,
+  ResourceListRoute,
+  SALE_PATH,
+  SaleRoute,
+} from '@/core/navigation';
+import { SyncProvider } from '@/core/sync';
+import { TestDatabase } from '@/core/sync/testDatabase';
+import type { FakeHandler } from '@/core/testing';
+import { createGrant, createSignedInStore, renderWithApp } from '@/core/testing';
+import { modules } from '@/modules';
+import { SaleProvider } from '@/modules/sales';
+import { resourceKeys } from '@/resources';
+import { Button } from '@/ui';
+import {
+  COMPACT_TEST_WIDTH,
+  EXPANDED_TEST_WIDTH,
+  setWindowWidth,
+  WIDE_TEST_WIDTH,
+} from '@/ui/testing/window';
+
+const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn() };
+const mockRedirect = jest.fn();
+
+jest.mock('expo-router', () => ({
+  useRouter: () => mockRouter,
+  usePathname: () => '/catalog/products',
+  useLocalSearchParams: () => ({ module: 'catalog', resource: 'products' }),
+  Slot: () => null,
+  Redirect: ({ href }: { href: string }) => {
+    mockRedirect(href);
+    return null;
+  },
+}));
+
+const SELL = 'ventas.venta.crear';
+const SEE_CUSTOMERS = 'clientes.cliente.ver';
+const SEE_PRODUCTS = 'catalogo.producto.ver';
+const SELLER = [SELL, SEE_CUSTOMERS, SEE_PRODUCTS];
+
+const PIECE = 1;
+const KILOGRAM = 2;
+const UNITS: CatalogRow[] = [
+  { id: PIECE, key: 'pieza', name: 'Pieza', abbreviation: 'pza', allows_decimals: false },
+  { id: KILOGRAM, key: 'kilogramo', name: 'Kilogramo', abbreviation: 'kg', allows_decimals: true },
+];
+
+const NOTEBOOK = 'Cuaderno';
+const LINED = 'Cuaderno Raya';
+const SQUARED = 'Cuaderno Cuadro';
+const SUGAR = 'Azúcar';
+const PENCIL = 'Lápiz';
+const SEARCH = 'Buscar producto por nombre, marca o SKU';
+const EMPTY_CART = 'El carrito está vacío';
+const UNCONFIRMED = 'Por confirmar';
+const CUSTOMER_FIELD = { name: 'Cliente' };
+const VIP = 'Rosa Vip';
+const REGULAR = 'Luis Normal';
+
+const CUSTOMERS = 'GET /customers/';
+const VIP_ROW = 'GET /customers/customer-vip/';
+const REGULAR_ROW = 'GET /customers/customer-regular/';
+
+const LOCAL_TABLES = LOCAL_RESOURCES.map(([, local]) => local);
+
+const ROUTES: Record<string, FakeHandler> = {
+  'POST /sync/token/': () => ({
+    body: { token: 't', expires_at: '2026-12-18T12:15:00Z', endpoint: 'http://ps.test' },
+  }),
+  'GET /catalogs/': () => ({ body: { units: UNITS } }),
+  [CUSTOMERS]: () => ({
+    body: {
+      count: 2,
+      next: null,
+      results: [
+        { id: 'customer-vip', name: VIP },
+        { id: 'customer-regular', name: REGULAR },
+      ],
+    },
+  }),
+  [VIP_ROW]: () => ({
+    body: { id: 'customer-vip', name: VIP, is_vip: true, discount_rate: '12.50' },
+  }),
+  [REGULAR_ROW]: () => ({
+    body: { id: 'customer-regular', name: REGULAR, is_vip: false, discount_rate: '0.00' },
+  }),
+};
+
+interface Device {
+  /** Si los precios del negocio ya incluyen impuesto; `null`: el dato todavía no baja. */
+  pricesIncludeTax?: 'si' | 'no' | null;
+  connected?: boolean;
+  /** Para distinguir de quién es el catálogo. */
+  owner?: string;
+}
+
+/**
+ * El catálogo que ya bajó: un cuaderno con dos presentaciones y IVA, azúcar a
+ * granel sin impuestos y un lápiz con IVA e IEPS.
+ */
+function device({ pricesIncludeTax = 'si', connected = true, owner = '' }: Device = {}) {
+  const db = new TestDatabase(LOCAL_TABLES, owner);
+  const active = { id_estatus_fk: 1, version: 1 };
+  const product = (id: string, nombre: string, unidad: number) =>
+    db.seed('ope_producto', { id, nombre, id_unidad_medida_fk: unidad, ...active });
+  const variant = (
+    id: string,
+    producto: string,
+    nombre: string | null,
+    sku: string,
+    precio: string,
+  ) => db.seed('ope_variante', { id, id_producto_fk: producto, nombre, sku, precio, ...active });
+  const tax = (id: string, tasa: string) => db.seed('ope_impuesto', { id, tasa, ...active });
+  const taxed = (producto: string, impuesto: string) =>
+    db.seed('ope_producto_impuesto', {
+      id: `${producto}-${impuesto}`,
+      id_producto_fk: producto,
+      id_impuesto_fk: impuesto,
+      ...active,
+    });
+
+  product('notebook', `Cuaderno${owner}`, PIECE);
+  variant('lined', 'notebook', 'Raya', 'CUA-R', '58.00');
+  variant('squared', 'notebook', 'Cuadro', 'CUA-C', '60.00');
+  product('sugar', `${SUGAR}${owner}`, KILOGRAM);
+  variant('sugar-bulk', 'sugar', null, 'AZU-1', '187.90');
+  product('pencil', `${PENCIL}${owner}`, PIECE);
+  variant('pencil-2', 'pencil', null, 'LAP-2', '9.99');
+  tax('vat', '16.0000');
+  tax('ieps', '8.0000');
+  taxed('notebook', 'vat');
+  taxed('pencil', 'vat');
+  taxed('pencil', 'ieps');
+  db.seed('ope_cliente', { id: 'customer-vip', nombre: VIP, ...active });
+  db.seed('ope_cliente', { id: 'customer-regular', nombre: REGULAR, ...active });
+  if (pricesIncludeTax !== null) {
+    db.seed('sis_propiedad', {
+      id: 'price-rule',
+      clave: 'precios_incluyen_impuesto',
+      valor_predeterminado: 'si',
+      ...active,
+    });
+  }
+  if (pricesIncludeTax === 'no') {
+    // El negocio cambió el valor de fábrica.
+    db.seed('sis_propiedad_negocio', {
+      id: 'price-rule-business',
+      id_propiedad_fk: 'price-rule',
+      valor: 'no',
+      ...active,
+    });
+  }
+  db.emitStatus({ connected });
+  return db;
+}
+
+let client: QueryClient | null = null;
+
+/** Deja avisar que la base local cambió, como hace la app cuando baja algo. */
+function CacheProbe() {
+  const current = useQueryClient();
+  useEffect(() => {
+    client = current;
+  }, [current]);
+  return null;
+}
+
+async function localChanged(): Promise<void> {
+  await act(() => client?.invalidateQueries({ queryKey: resourceKeys.root }));
+}
+
+async function renderSale(
+  db: TestDatabase,
+  permissions: string[] = SELLER,
+  routes: Record<string, FakeHandler> = {},
+) {
+  const { store, api } = await createSignedInStore(permissions, { ...ROUTES, ...routes });
+  await renderWithApp(
+    <SyncProvider
+      dbName="prueba"
+      onLocalChange={jest.fn()}
+      open={() => db.opened()}
+      resources={LOCAL_RESOURCES}
+    >
+      <CacheProbe />
+      <SaleProvider>
+        <ResourceListRoute />
+      </SaleProvider>
+    </SyncProvider>,
+    store,
+  );
+  return { api, store };
+}
+
+async function settle(): Promise<void> {
+  await act(async () => {
+    await new Promise((resolve) => setTimeout(resolve, 50));
+  });
+}
+
+const button = (name: string) => screen.getByRole('button', { name });
+
+/** El mosaico de un producto para quien vende: dice qué pasa al tocarlo y cuánto cuesta. */
+const tile = (product: string) =>
+  screen.findByRole('button', {
+    name: new RegExp(`^(Agregar|Elegir la presentación de) ${product}(, |$)`),
+  });
+
+const PRESENTATION = / (Raya|Cuadro)$/;
+
+/** Toca el mosaico del producto y, si tiene varias presentaciones, elige la pedida. */
+async function add(name: string): Promise<void> {
+  await fireEvent.press(await tile(name.replace(PRESENTATION, '')));
+  if (PRESENTATION.test(name)) {
+    await fireEvent.press(await screen.findByRole('button', { name: `Agregar ${name}` }));
+  }
+}
+
+async function search(text: string): Promise<void> {
+  await fireEvent.changeText(screen.getByLabelText(SEARCH), text);
+}
+
+async function chooseCustomer(name: string): Promise<void> {
+  await fireEvent.press(screen.getByRole('combobox', CUSTOMER_FIELD));
+  await fireEvent.press(await screen.findByRole('radio', { name }));
+}
+
+async function setQuantity(name: string, typed: string): Promise<void> {
+  await fireEvent.press(button(`Cambiar la cantidad de ${name}`));
+  await fireEvent.changeText(await screen.findByLabelText('Cantidad'), typed);
+}
+
+interface Totals {
+  subtotal: string;
+  discount?: string;
+  tax: string;
+  total: string;
+}
+
+async function expectTotals({ subtotal, discount = '$0.00', tax, total }: Totals): Promise<void> {
+  await waitFor(() => expect(screen.getByTestId('sale-total')).toHaveTextContent(total));
+  expect(screen.getByTestId('sale-subtotal')).toHaveTextContent(subtotal);
+  expect(screen.getByTestId('sale-discount')).toHaveTextContent(discount);
+  expect(screen.getByTestId('sale-tax')).toHaveTextContent(tax);
+}
+
+/** Ningún importe de la venta se muestra: ni el total ni sus partes. */
+async function expectUnconfirmed(): Promise<void> {
+  await waitFor(() => expect(screen.getByTestId('sale-total')).toHaveTextContent(UNCONFIRMED));
+  for (const part of ['subtotal', 'discount', 'tax']) {
+    expect(screen.getByTestId(`sale-${part}`)).toHaveTextContent(UNCONFIRMED);
+  }
+}
+
+beforeEach(async () => {
+  jest.clearAllMocks();
+  client = null;
+  await setWindowWidth(WIDE_TEST_WIDTH);
+});
+
+describe('permisos de la venta', () => {
+  const menu = (permissions: string[]) =>
+    buildMenu(modules, (permission) => permissions.includes(permission));
+
+  it('no hay una entrada «Venta» aparte: se vende desde Productos', () => {
+    const entries = menu(SELLER);
+
+    expect(entries.filter(({ href }) => href === SALE_PATH)).toMatchObject([
+      { label: 'Productos' },
+    ]);
+    expect(entries.find(({ label }) => label === 'Venta')).toBeUndefined();
+    expect(SALE_PATH).toBe('/catalog/products');
+  });
+
+  it('Productos aparece para quien vende o consulta el catálogo, y para nadie más', () => {
+    const entry = (permissions: string[]) =>
+      menu(permissions).find(({ href }) => href === SALE_PATH);
+
+    expect(entry([SELL])).toBeDefined();
+    expect(entry([SEE_PRODUCTS])).toBeDefined();
+    expect(entry(['ventas.metodo_pago.ver', SEE_CUSTOMERS])).toBeUndefined();
+  });
+
+  it('quien solo consulta el catálogo lo ve sin controles de venta', async () => {
+    await renderSale(device(), [SEE_PRODUCTS, SEE_CUSTOMERS]);
+
+    // El mosaico abre el detalle, como siempre.
+    await fireEvent.press(await screen.findByRole('button', { name: `${SUGAR}, $187.90` }));
+
+    expect(mockRouter.push).toHaveBeenCalledWith('/catalog/products/sugar');
+    expect(screen.queryByText('Carrito')).toBeNull();
+    expect(screen.queryByText(EMPTY_CART)).toBeNull();
+    expect(screen.queryByTestId('sale-total')).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Agregar / })).toBeNull();
+    expect(screen.queryByRole('button', { name: `Ver ${SUGAR}` })).toBeNull();
+  });
+
+  it('sin permiso de vender ni de ver el catálogo no se muestra ni se lee nada', async () => {
+    await renderSale(device(), [SEE_CUSTOMERS]);
+
+    expect(await screen.findByText('No disponible')).toBeOnTheScreen();
+    await settle();
+    expect(screen.queryByText(SUGAR)).toBeNull();
+    expect(screen.queryByLabelText(SEARCH)).toBeNull();
+  });
+
+  it('quien vende sin permiso sobre el catálogo lo lee del dispositivo y no puede administrarlo', async () => {
+    const { api } = await renderSale(device(), [SELL]);
+
+    await add(SUGAR);
+
+    await expectTotals({ subtotal: '$187.90', tax: '$0.00', total: '$187.90' });
+    expect(api.requestsTo('GET /products/')).toHaveLength(0);
+    // Unir las pantallas no le da el detalle ni las altas.
+    expect(screen.queryByRole('button', { name: `Ver ${SUGAR}` })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Nuevo producto' })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Importar' })).toBeNull();
+  });
+
+  it('sin permiso de ver clientes no se ofrece elegir uno ni se piden', async () => {
+    const { api } = await renderSale(device(), [SELL]);
+
+    await add(LINED);
+    await expectTotals({ subtotal: '$50.00', tax: '$8.00', total: '$58.00' });
+    expect(screen.queryByRole('combobox', CUSTOMER_FIELD)).toBeNull();
+    expect(api.requestsTo(CUSTOMERS)).toHaveLength(0);
+  });
+
+  it('la dirección anterior de la venta lleva a Productos solo a quien puede vender', async () => {
+    const seller = await createSignedInStore(SELLER, ROUTES);
+    await renderWithApp(<SaleRoute />, seller.store);
+    expect(mockRedirect).toHaveBeenCalledWith('/catalog/products');
+
+    mockRedirect.mockClear();
+    screen.unmount();
+    const viewer = await createSignedInStore([SEE_PRODUCTS], ROUTES);
+    await renderWithApp(<SaleRoute />, viewer.store);
+    expect(await screen.findByText('No disponible')).toBeOnTheScreen();
+    expect(mockRedirect).not.toHaveBeenCalled();
+  });
+});
+
+describe('administrar el catálogo sin perder la venta', () => {
+  it('ver un producto tiene su propio botón y no lo agrega', async () => {
+    await renderSale(device());
+    await add(SUGAR);
+    await expectTotals({ subtotal: '$187.90', tax: '$0.00', total: '$187.90' });
+
+    await fireEvent.press(button(`Ver ${NOTEBOOK}`));
+
+    expect(mockRouter.push).toHaveBeenCalledWith('/catalog/products/notebook');
+    await expectTotals({ subtotal: '$187.90', tax: '$0.00', total: '$187.90' });
+    expect(screen.queryByRole('button', { name: `Agregar ${LINED}` })).toBeNull();
+  });
+
+  it('crear e importar se ofrecen aparte, solo con su permiso', async () => {
+    await renderSale(device(), [...SELLER, 'catalogo.producto.crear']);
+    await tile(SUGAR);
+
+    await fireEvent.press(button('Nuevo producto'));
+    await fireEvent.press(button('Importar'));
+
+    expect(mockRouter.push).toHaveBeenCalledWith('/catalog/products/new');
+    expect(mockRouter.push).toHaveBeenCalledWith('/catalog/products/import');
+    expect(screen.getByText(EMPTY_CART)).toBeOnTheScreen();
+  });
+
+  it('salir de Productos y volver conserva el carrito, el cliente y la búsqueda', async () => {
+    /** Como el marco de la app: la venta vive arriba y la pantalla de abajo cambia. */
+    function Frame() {
+      const [elsewhere, setElsewhere] = useState(false);
+      return (
+        <SaleProvider>
+          <Button label="Cambiar de pantalla" onPress={() => setElsewhere((now) => !now)} />
+          {elsewhere ? null : <ResourceListRoute />}
+        </SaleProvider>
+      );
+    }
+    const db = device();
+    const { store } = await createSignedInStore(SELLER, ROUTES);
+    await renderWithApp(
+      <SyncProvider
+        dbName="prueba"
+        onLocalChange={jest.fn()}
+        open={() => db.opened()}
+        resources={LOCAL_RESOURCES}
+      >
+        <Frame />
+      </SyncProvider>,
+      store,
+    );
+    await add(LINED);
+    await chooseCustomer(VIP);
+    await search('AZU');
+    await expectTotals({ subtotal: '$43.75', discount: '$7.25', tax: '$7.00', total: '$50.75' });
+
+    await fireEvent.press(button('Cambiar de pantalla'));
+    expect(screen.queryByTestId('sale-total')).toBeNull();
+    await fireEvent.press(button('Cambiar de pantalla'));
+
+    await expectTotals({ subtotal: '$43.75', discount: '$7.25', tax: '$7.00', total: '$50.75' });
+    expect(screen.getByLabelText(SEARCH)).toHaveDisplayValue('AZU');
+    expect(screen.getByRole('combobox', CUSTOMER_FIELD)).toHaveAccessibilityValue({ text: VIP });
+    expect(button(`Retirar ${LINED} del carrito`)).toBeOnTheScreen();
+    await tile(SUGAR);
+    expect(screen.queryByRole('button', { name: `Ver ${NOTEBOOK}` })).toBeNull();
+  });
+});
+
+describe('búsqueda y presentaciones', () => {
+  it('un producto con una sola presentación se agrega con un toque', async () => {
+    await renderSale(device());
+
+    await fireEvent.press(await screen.findByRole('button', { name: `Agregar ${SUGAR}, $187.90` }));
+
+    expect(
+      await screen.findByRole('button', { name: `Retirar ${SUGAR} del carrito` }),
+    ).toBeOnTheScreen();
+    expect(screen.queryByText('Presentación')).toBeNull();
+    await expectTotals({ subtotal: '$187.90', tax: '$0.00', total: '$187.90' });
+  });
+
+  it('con varias presentaciones pide elegir una, con su nombre, su SKU y su precio', async () => {
+    await renderSale(device());
+
+    await fireEvent.press(
+      await screen.findByRole('button', {
+        name: `Elegir la presentación de ${NOTEBOOK}, $58.00 a $60.00`,
+      }),
+    );
+
+    expect(await screen.findByText(LINED)).toBeOnTheScreen();
+    expect(screen.getByText(SQUARED)).toBeOnTheScreen();
+    expect(screen.getByText('CUA-R')).toBeOnTheScreen();
+    expect(screen.getByText('CUA-C')).toBeOnTheScreen();
+    expect(screen.getByText('$58.00')).toBeOnTheScreen();
+    expect(screen.getByText('$60.00')).toBeOnTheScreen();
+    // Nada entra al carrito hasta elegir.
+    expect(screen.getByText(EMPTY_CART)).toBeOnTheScreen();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Cerrar' }));
+
+    expect(screen.queryByText(LINED)).toBeNull();
+    expect(screen.getByText(EMPTY_CART)).toBeOnTheScreen();
+  });
+
+  it('un producto sin presentaciones activas lo dice y no agrega nada', async () => {
+    const db = device();
+    await db.execute("UPDATE ope_variante SET id_estatus_fk = 2 WHERE id = 'sugar-bulk'");
+    await renderSale(db);
+
+    await add(SUGAR);
+
+    expect(
+      await screen.findByText(`${SUGAR} no tiene presentaciones a la venta.`),
+    ).toBeOnTheScreen();
+    expect(screen.getByText(EMPTY_CART)).toBeOnTheScreen();
+  });
+
+  it.each([
+    ['por nombre', 'cuader', NOTEBOOK, SUGAR],
+    ['por SKU', 'AZU-1', SUGAR, NOTEBOOK],
+    ['por parte del código', 'LAP', PENCIL, SUGAR],
+  ])('encuentra %s', async (_case, text, found, hidden) => {
+    await renderSale(device());
+    await tile(NOTEBOOK);
+
+    await search(text);
+
+    await waitFor(() => expect(screen.queryByText(hidden)).toBeNull());
+    expect(screen.getByText(found)).toBeOnTheScreen();
+  });
+
+  it('dice cuando nada coincide', async () => {
+    await renderSale(device());
+    await tile(NOTEBOOK);
+
+    await search('engrapadora');
+
+    expect(await screen.findByText('Nada coincide con «engrapadora».')).toBeOnTheScreen();
+  });
+
+  it('funciona sin conexión y no pide el catálogo a la API', async () => {
+    const { api } = await renderSale(device({ connected: false }));
+
+    await add(SQUARED);
+
+    await expectTotals({ subtotal: '$51.72', tax: '$8.28', total: '$60.00' });
+    expect(api.requestsTo('GET /products/')).toHaveLength(0);
+    expect(api.requestsTo('GET /variants/')).toHaveLength(0);
+  });
+
+  it('agrega la presentación elegida y no otra del mismo producto', async () => {
+    await renderSale(device());
+
+    await add(SQUARED);
+
+    expect(
+      await screen.findByRole('button', { name: `Retirar ${SQUARED} del carrito` }),
+    ).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: `Retirar ${LINED} del carrito` })).toBeNull();
+    await expectTotals({ subtotal: '$51.72', tax: '$8.28', total: '$60.00' });
+  });
+
+  it('las dos presentaciones de un producto son partidas distintas', async () => {
+    await renderSale(device());
+
+    await add(LINED);
+    await add(SQUARED);
+
+    expect(
+      await screen.findByRole('button', { name: `Retirar ${SQUARED} del carrito` }),
+    ).toBeOnTheScreen();
+    expect(button(`Retirar ${LINED} del carrito`)).toBeOnTheScreen();
+    await expectTotals({ subtotal: '$101.72', tax: '$16.28', total: '$118.00' });
+  });
+});
+
+describe('cantidades', () => {
+  it('agregar otra vez lo mismo suma una pieza a su partida', async () => {
+    await renderSale(device());
+
+    await add(LINED);
+    await add(LINED);
+
+    expect(await screen.findByText('2 pza')).toBeOnTheScreen();
+    expect(screen.getAllByRole('button', { name: `Retirar ${LINED} del carrito` })).toHaveLength(1);
+    await expectTotals({ subtotal: '$100.00', tax: '$16.00', total: '$116.00' });
+  });
+
+  it('los botones de la partida suman y quitan una pieza', async () => {
+    await renderSale(device());
+    await add(LINED);
+    await screen.findByText('1 pza');
+
+    await fireEvent.press(button(`Agregar una pieza de ${LINED}`));
+    await fireEvent.press(button(`Agregar una pieza de ${LINED}`));
+    await expectTotals({ subtotal: '$150.00', tax: '$24.00', total: '$174.00' });
+
+    await fireEvent.press(button(`Quitar una pieza de ${LINED}`));
+    await expectTotals({ subtotal: '$100.00', tax: '$16.00', total: '$116.00' });
+  });
+
+  it('la última pieza no se quita restando', async () => {
+    await renderSale(device());
+    await add(LINED);
+    await screen.findByText('1 pza');
+
+    expect(button(`Quitar una pieza de ${LINED}`)).toBeDisabled();
+  });
+
+  it('una cantidad escrita cambia el importe de la partida', async () => {
+    await renderSale(device());
+    await add(LINED);
+    await screen.findByText('1 pza');
+
+    await setQuantity(LINED, '3');
+    await fireEvent.press(button('Guardar'));
+
+    expect(await screen.findByText('3 pza')).toBeOnTheScreen();
+    await expectTotals({ subtotal: '$150.00', tax: '$24.00', total: '$174.00' });
+  });
+
+  it('lo que se vende por pieza no acepta decimales', async () => {
+    await renderSale(device());
+    await add(LINED);
+    await screen.findByText('1 pza');
+
+    await setQuantity(LINED, '2.5');
+
+    expect(screen.getByText('Se vende por pieza: sin decimales.')).toBeOnTheScreen();
+    // El campo no deja escribir el punto ni lo que sigue.
+    expect(screen.getByLabelText('Cantidad')).toHaveDisplayValue('2');
+  });
+
+  it('lo que se vende a granel acepta hasta tres decimales, como la API', async () => {
+    await renderSale(device());
+    await add(SUGAR);
+    await screen.findByText('1 kg');
+
+    await setQuantity(SUGAR, '0.3359');
+    expect(screen.getByLabelText('Cantidad')).toHaveDisplayValue('0.335');
+    await fireEvent.press(button('Guardar'));
+
+    expect(await screen.findByText('0.335 kg')).toBeOnTheScreen();
+    await expectTotals({ subtotal: '$62.95', tax: '$0.00', total: '$62.95' });
+  });
+
+  it.each([
+    ['vacía', ''],
+    ['en cero', '0'],
+  ])('una cantidad %s no se guarda', async (_case, typed) => {
+    await renderSale(device());
+    await add(LINED);
+    await screen.findByText('1 pza');
+
+    await setQuantity(LINED, typed);
+
+    expect(button('Guardar')).toBeDisabled();
+    await fireEvent.press(button('Cancelar'));
+    expect(await screen.findByText('1 pza')).toBeOnTheScreen();
+  });
+
+  it('sin el catálogo de unidades solo se venden piezas enteras', async () => {
+    await renderSale(device(), SELLER, { 'GET /catalogs/': () => ({ body: {} }) });
+    await add(SUGAR);
+    await expectTotals({ subtotal: '$187.90', tax: '$0.00', total: '$187.90' });
+
+    await setQuantity(SUGAR, '0.5');
+
+    expect(screen.getByLabelText('Cantidad')).toHaveDisplayValue('0');
+    expect(button('Guardar')).toBeDisabled();
+  });
+
+  it('retirar una partida la saca del carrito y del total', async () => {
+    await renderSale(device());
+    await add(LINED);
+    await add(SUGAR);
+    await expectTotals({ subtotal: '$237.90', tax: '$8.00', total: '$245.90' });
+
+    await fireEvent.press(button(`Retirar ${SUGAR} del carrito`));
+
+    await expectTotals({ subtotal: '$50.00', tax: '$8.00', total: '$58.00' });
+    expect(screen.queryByRole('button', { name: `Retirar ${SUGAR} del carrito` })).toBeNull();
+  });
+
+  it('el carrito vacío lo dice y suma cero', async () => {
+    await renderSale(device());
+
+    expect(await screen.findByText(EMPTY_CART)).toBeOnTheScreen();
+    await expectTotals({ subtotal: '$0.00', tax: '$0.00', total: '$0.00' });
+  });
+});
+
+/** Dos cuadernos de raya, 0.335 kg de azúcar y un lápiz. */
+async function fillCart(): Promise<void> {
+  await add(LINED);
+  await add(LINED);
+  await add(SUGAR);
+  await add(PENCIL);
+  await screen.findByText('2 pza');
+  await setQuantity(SUGAR, '0.335');
+  await fireEvent.press(button('Guardar'));
+  await screen.findByText('0.335 kg');
+}
+
+describe('totales como los calcula la API', () => {
+  it('con precios que ya incluyen impuesto, lo extrae de cada partida', async () => {
+    await renderSale(device({ pricesIncludeTax: 'si' }));
+
+    await fillCart();
+
+    await expectTotals({ subtotal: '$171.01', tax: '$17.93', total: '$188.94' });
+  });
+
+  it('con precios sin impuesto en el negocio, lo suma encima', async () => {
+    await renderSale(device({ pricesIncludeTax: 'no' }));
+
+    await fillCart();
+
+    await expectTotals({ subtotal: '$188.94', tax: '$20.96', total: '$209.90' });
+  });
+
+  it('un impuesto inactivo, que ya no está en el dispositivo, no se cobra', async () => {
+    const db = device({ pricesIncludeTax: 'no' });
+    await db.execute("DELETE FROM ope_impuesto WHERE id = 'ieps'");
+    await renderSale(db);
+
+    await add(PENCIL);
+
+    await expectTotals({ subtotal: '$9.99', tax: '$1.60', total: '$11.59' });
+  });
+
+  it('el precio es el que el dispositivo tiene ahora, no el de cuando se agregó', async () => {
+    const db = device();
+    await renderSale(db);
+    await add(LINED);
+    await expectTotals({ subtotal: '$50.00', tax: '$8.00', total: '$58.00' });
+
+    await db.execute("UPDATE ope_variante SET precio = '64.50' WHERE id = 'lined'");
+    await localChanged();
+
+    await expectTotals({ subtotal: '$55.60', tax: '$8.90', total: '$64.50' });
+  });
+});
+
+describe('cliente opcional', () => {
+  it('sin cliente la venta no lleva descuento', async () => {
+    const { api } = await renderSale(device());
+
+    await add(LINED);
+
+    await expectTotals({ subtotal: '$50.00', tax: '$8.00', total: '$58.00' });
+    expect(screen.getByRole('combobox', CUSTOMER_FIELD)).toBeOnTheScreen();
+    expect(api.requestsTo(VIP_ROW)).toHaveLength(0);
+  });
+
+  it('el descuento de un cliente VIP se aplica a cada partida', async () => {
+    await renderSale(device());
+    await fillCart();
+
+    await chooseCustomer(VIP);
+
+    await expectTotals({
+      subtotal: '$149.63',
+      discount: '$23.62',
+      tax: '$15.69',
+      total: '$165.32',
+    });
+  });
+
+  it('un cliente que no es VIP no cambia el total', async () => {
+    await renderSale(device());
+    await add(LINED);
+
+    await chooseCustomer(REGULAR);
+
+    await expectTotals({ subtotal: '$50.00', tax: '$8.00', total: '$58.00' });
+  });
+
+  it('al quitar el cliente se va su descuento', async () => {
+    await renderSale(device());
+    await add(LINED);
+    await chooseCustomer(VIP);
+    await expectTotals({ subtotal: '$43.75', discount: '$7.25', tax: '$7.00', total: '$50.75' });
+
+    await fireEvent.press(screen.getByRole('combobox', CUSTOMER_FIELD));
+    await fireEvent.press(await screen.findByRole('radio', { name: 'Sin selección' }));
+
+    await expectTotals({ subtotal: '$50.00', tax: '$8.00', total: '$58.00' });
+  });
+});
+
+describe('nunca un total a medias', () => {
+  it('sin saber si los precios incluyen impuesto, no muestra importes de la venta', async () => {
+    await renderSale(device({ pricesIncludeTax: null }));
+
+    await add(LINED);
+
+    expect(
+      await screen.findByText(/si los precios del negocio ya incluyen impuestos/),
+    ).toBeOnTheScreen();
+    await expectUnconfirmed();
+  });
+
+  it('sin conexión no conoce el descuento del cliente y no confirma el total', async () => {
+    const { api } = await renderSale(device({ connected: false }));
+    await add(LINED);
+    await expectTotals({ subtotal: '$50.00', tax: '$8.00', total: '$58.00' });
+
+    await chooseCustomer(VIP);
+
+    expect(
+      await screen.findByText(/El descuento de este cliente se consulta con conexión/),
+    ).toBeOnTheScreen();
+    await expectUnconfirmed();
+    expect(api.requestsTo(VIP_ROW)).toHaveLength(0);
+  });
+
+  it('al perder la conexión con un cliente elegido, deja de confirmar el total', async () => {
+    const db = device();
+    await renderSale(db);
+    await add(LINED);
+    await chooseCustomer(VIP);
+    await expectTotals({ subtotal: '$43.75', discount: '$7.25', tax: '$7.00', total: '$50.75' });
+
+    await act(() => db.emitStatus({ connected: false }));
+
+    await expectUnconfirmed();
+
+    await act(() => db.emitStatus({ connected: true }));
+
+    await expectTotals({ subtotal: '$43.75', discount: '$7.25', tax: '$7.00', total: '$50.75' });
+  });
+
+  it('si la API no entrega el descuento del cliente, no confirma el total', async () => {
+    await renderSale(device(), SELLER, {
+      [VIP_ROW]: () => ({ status: 500, body: { detail: 'falló' } }),
+    });
+    await add(LINED);
+
+    await chooseCustomer(VIP);
+
+    await expectUnconfirmed();
+  });
+
+  it('un producto que dejó de estar activo se marca y no entra al total', async () => {
+    const db = device();
+    await renderSale(db);
+    await add(LINED);
+    await add(SUGAR);
+    await expectTotals({ subtotal: '$237.90', tax: '$8.00', total: '$245.90' });
+
+    await db.execute("UPDATE ope_producto SET id_estatus_fk = 2 WHERE id = 'sugar'");
+    await localChanged();
+
+    expect(await screen.findByText(`${SUGAR} (no disponible)`)).toBeOnTheScreen();
+    expect(screen.getByText(/ya no está disponible/)).toBeOnTheScreen();
+    await expectUnconfirmed();
+
+    await fireEvent.press(button(`Retirar ${SUGAR} del carrito`));
+
+    await expectTotals({ subtotal: '$50.00', tax: '$8.00', total: '$58.00' });
+  });
+
+  it('una presentación que dejó de estar activa también', async () => {
+    const db = device();
+    await renderSale(db);
+    await add(LINED);
+    await expectTotals({ subtotal: '$50.00', tax: '$8.00', total: '$58.00' });
+
+    await db.execute("UPDATE ope_variante SET id_estatus_fk = 2 WHERE id = 'lined'");
+    await localChanged();
+
+    expect(await screen.findByText(`${LINED} (no disponible)`)).toBeOnTheScreen();
+    await expectUnconfirmed();
+  });
+
+  it('mientras se leen los impuestos de una partida no muestra un total', async () => {
+    const db = device();
+    await renderSale(db);
+    await tile(NOTEBOOK);
+    await settle();
+    const release = db.holdReads();
+
+    await add(LINED);
+
+    await expectUnconfirmed();
+    await act(async () => release());
+    await expectTotals({ subtotal: '$50.00', tax: '$8.00', total: '$58.00' });
+  });
+});
+
+describe('carritos que no se mezclan', () => {
+  /** Dos sesiones, cada una con su base: la segunda es otro negocio u otra persona. */
+  async function renderTwoSessions(change: 'business' | 'user') {
+    const first = device({ owner: ' Uno' });
+    const second = device({ owner: ' Dos', pricesIncludeTax: 'no' });
+    const next = createGrant(SELLER, 2);
+    if (change === 'business') {
+      next.summary.business = { ...next.summary.business, id: 'business-2' };
+    } else {
+      next.summary.user = { ...next.summary.user, id: 'user-2', name: 'Beto Ruiz' };
+    }
+    const byFile: Record<string, TestDatabase> = {
+      'prueba_business-1_user-1.db': first,
+      [`prueba_${next.summary.business.id}_${next.summary.user.id}.db`]: second,
+    };
+    const { store } = await createSignedInStore(SELLER, {
+      ...ROUTES,
+      'POST /auth/switch/': () => ({ body: next }),
+    });
+    await renderWithApp(
+      <SyncProvider
+        dbName="prueba"
+        onLocalChange={jest.fn()}
+        open={(_schema, filename) => byFile[filename].opened()}
+        resources={LOCAL_RESOURCES}
+      >
+        <SaleProvider>
+          <ResourceListRoute />
+        </SaleProvider>
+      </SyncProvider>,
+      store,
+    );
+    return { first, store };
+  }
+
+  it('al cambiar de negocio el carrito empieza vacío, con el catálogo y las reglas del nuevo', async () => {
+    const { store } = await renderTwoSessions('business');
+    await add('Cuaderno Uno Raya');
+    await chooseCustomer(VIP);
+    await expectTotals({ subtotal: '$43.75', discount: '$7.25', tax: '$7.00', total: '$50.75' });
+
+    await act(() => store.switchBusiness('business-2'));
+
+    expect(await tile('Cuaderno Dos')).toBeOnTheScreen();
+    expect(screen.queryByText(/Uno/)).toBeNull();
+    expect(screen.getByText(EMPTY_CART)).toBeOnTheScreen();
+    await expectTotals({ subtotal: '$0.00', tax: '$0.00', total: '$0.00' });
+    expect(screen.getByRole('combobox', CUSTOMER_FIELD)).not.toHaveAccessibilityValue({
+      text: VIP,
+    });
+
+    // La misma presentación, con la regla de precios del segundo negocio.
+    await add('Cuaderno Dos Raya');
+    await expectTotals({ subtotal: '$58.00', tax: '$9.28', total: '$67.28' });
+  });
+
+  it('una lectura del negocio anterior que llega tarde no aparece en el siguiente', async () => {
+    const { first, store } = await renderTwoSessions('business');
+    await tile('Cuaderno Uno');
+    await settle();
+    const release = first.holdReads();
+    await add('Cuaderno Uno Raya');
+
+    await act(() => store.switchBusiness('business-2'));
+    expect(await tile('Cuaderno Dos')).toBeOnTheScreen();
+    await act(async () => release());
+    await settle();
+
+    expect(screen.queryByText(/Uno/)).toBeNull();
+    expect(screen.getByText(EMPTY_CART)).toBeOnTheScreen();
+    await expectTotals({ subtotal: '$0.00', tax: '$0.00', total: '$0.00' });
+  });
+
+  it('el carrito tampoco pasa al negocio siguiente si la pantalla sigue montada', async () => {
+    // Sin la base del dispositivo nada desmonta la pantalla al cambiar de sesión.
+    const next = createGrant(SELLER, 2);
+    next.summary.business = { ...next.summary.business, id: 'business-2' };
+    const notebook = {
+      id: 'notebook',
+      name: 'Cuaderno',
+      variants: [{ id: 'lined', price: '58.00' }],
+    };
+    const { store } = await createSignedInStore(SELLER, {
+      ...ROUTES,
+      'POST /auth/switch/': () => ({ body: next }),
+      'GET /products/': () => ({ body: { count: 1, next: null, results: [notebook] } }),
+    });
+    await renderWithApp(
+      <SaleProvider>
+        <ResourceListRoute />
+      </SaleProvider>,
+      store,
+    );
+    await add('Cuaderno');
+    expect(
+      await screen.findByRole('button', { name: 'Retirar Cuaderno del carrito' }),
+    ).toBeOnTheScreen();
+
+    await act(() => store.switchBusiness('business-2'));
+
+    expect(await screen.findByText(EMPTY_CART)).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Retirar Cuaderno del carrito' })).toBeNull();
+  });
+
+  it('otra persona en el mismo negocio empieza con el carrito vacío', async () => {
+    const { store } = await renderTwoSessions('user');
+    await add('Cuaderno Uno Raya');
+    await expectTotals({ subtotal: '$50.00', tax: '$8.00', total: '$58.00' });
+
+    await act(() => store.switchBusiness('business-1'));
+
+    expect(await tile('Cuaderno Dos')).toBeOnTheScreen();
+    expect(screen.getByText(EMPTY_CART)).toBeOnTheScreen();
+    expect(screen.queryByText(/Uno/)).toBeNull();
+    await expectTotals({ subtotal: '$0.00', tax: '$0.00', total: '$0.00' });
+  });
+});
+
+describe('en el teléfono', () => {
+  beforeEach(() => setWindowWidth(COMPACT_TEST_WIDTH));
+
+  const cartBar = (name: string) => screen.findByRole('button', { name });
+
+  it('el catálogo se ve con un resumen del carrito siempre a la vista', async () => {
+    await renderSale(device());
+
+    await tile(NOTEBOOK);
+    expect(screen.queryByText(EMPTY_CART)).toBeNull();
+    expect(await cartBar('Carrito')).toBeOnTheScreen();
+
+    await add(LINED);
+    await add(SQUARED);
+
+    await fireEvent.press(await cartBar('Carrito (2) · $118.00'));
+
+    expect(
+      await screen.findByRole('button', { name: `Retirar ${SQUARED} del carrito` }),
+    ).toBeOnTheScreen();
+    await expectTotals({ subtotal: '$101.72', tax: '$16.28', total: '$118.00' });
+  });
+
+  it('abrir el carrito y volver conserva la búsqueda y el cliente', async () => {
+    await renderSale(device());
+    await tile(NOTEBOOK);
+    await search('AZU');
+    await add(SUGAR);
+
+    await fireEvent.press(await cartBar('Carrito (1) · $187.90'));
+    await chooseCustomer(REGULAR);
+    await fireEvent.press(screen.getByRole('button', { name: 'Cerrar' }));
+
+    expect(screen.queryByTestId('sale-total')).toBeNull();
+    expect(screen.getByLabelText(SEARCH)).toHaveDisplayValue('AZU');
+    await waitFor(() => expect(screen.queryByText(NOTEBOOK)).toBeNull());
+    expect(await tile(SUGAR)).toBeOnTheScreen();
+
+    await fireEvent.press(await cartBar('Carrito (1) · $187.90'));
+    await waitFor(() =>
+      expect(screen.getByRole('combobox', CUSTOMER_FIELD)).toHaveAccessibilityValue({
+        text: REGULAR,
+      }),
+    );
+  });
+
+  it('el resumen no muestra un total que no se puede confirmar', async () => {
+    await renderSale(device({ pricesIncludeTax: null }));
+
+    await add(LINED);
+
+    expect(await cartBar(`Carrito (1) · ${UNCONFIRMED}`)).toBeOnTheScreen();
+  });
+});
+
+describe('según el ancho', () => {
+  it('con lugar, el carrito va al costado del catálogo', async () => {
+    await renderSale(device());
+
+    await tile(NOTEBOOK);
+
+    expect(screen.getByText(EMPTY_CART)).toBeOnTheScreen();
+    expect(screen.getByTestId('sale-total')).toBeOnTheScreen();
+    expect(screen.getByLabelText(SEARCH)).toBeOnTheScreen();
+  });
+
+  it('en una tableta angosta el carrito no le quita lugar al catálogo: va en su barra', async () => {
+    await setWindowWidth(EXPANDED_TEST_WIDTH);
+    await renderSale(device());
+
+    await tile(NOTEBOOK);
+
+    expect(screen.queryByTestId('sale-total')).toBeNull();
+    expect(screen.getByRole('button', { name: 'Carrito' })).toBeOnTheScreen();
+  });
+});

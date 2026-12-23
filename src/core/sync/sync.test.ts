@@ -198,6 +198,43 @@ describe('lectura local', () => {
     expect(found.next).toBeNull();
   });
 
+  it('busca también en un campo de las hijas activas', async () => {
+    const bySku: LocalTable = {
+      table: 'ope_producto',
+      fields: { name: { column: 'nombre', type: 'text' } },
+      // Un campo o una hija que no se declaró no se compara.
+      search: ['name', 'variants.sku', 'variants.barcode', 'batches.code', 'color'],
+      children: {
+        variants: {
+          kind: 'rows',
+          table: 'ope_variante',
+          parentColumn: 'id_producto_fk',
+          fields: { sku: { column: 'sku', type: 'text' } },
+        },
+      },
+    };
+    const db = new TestDatabase([bySku]);
+    const product = (id: string, nombre: string) =>
+      db.seed('ope_producto', { id, nombre, id_estatus_fk: 1, version: 1 });
+    const variant = (id: string, producto: string, sku: string, estatus = 1) =>
+      db.seed('ope_variante', { id, id_producto_fk: producto, sku, id_estatus_fk: estatus });
+    product('producto-1', 'Cuaderno');
+    product('producto-2', 'Lápiz');
+    product('producto-3', 'Goma');
+    variant('variante-1', 'producto-1', 'CUA-100');
+    variant('variante-2', 'producto-2', 'LAP-200');
+    variant('variante-3', 'producto-3', 'LAP-300', 2);
+    const names = async (search: string) =>
+      (
+        await readPage<{ name: string }>(db.powerSync, bySku, { page: 1, pageSize: 10, search })
+      ).results.map((row) => row.name);
+
+    await expect(names('LAP-')).resolves.toEqual(['Lápiz']);
+    await expect(names('cua')).resolves.toEqual(['Cuaderno']);
+    await expect(names('100')).resolves.toEqual(['Cuaderno']);
+    await expect(names('XYZ')).resolves.toEqual([]);
+  });
+
   it('un registro inactivo no se encuentra', async () => {
     const db = new TestDatabase(TABLES);
     db.seed('ope_marca', { id: BRAND_ID, nombre: 'Norma', id_estatus_fk: 2, version: 1 });

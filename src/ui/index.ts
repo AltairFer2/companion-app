@@ -27,7 +27,7 @@ export type {
   PaginationBarProps,
 } from './data/DataTable';
 export { Tile, TileGrid, tileColorFor, TILE_COLOR_COUNT } from './data/Tile';
-export type { TileGridProps, TileProps } from './data/Tile';
+export type { TileAction, TileGridProps, TileProps } from './data/Tile';
 
 export { Banner } from './feedback/Banner';
 export type { BannerProps } from './feedback/Banner';
@@ -69,7 +69,7 @@ export type { SwitchProps } from './forms/Switch';
 export { TextField } from './forms/TextField';
 export type { TextFieldProps, TextFieldType } from './forms/TextField';
 
-export { useBreakpoint } from './hooks/useBreakpoint';
+export { useBreakpoint, useFitsAside } from './hooks/useBreakpoint';
 export type { Breakpoint } from './hooks/useBreakpoint';
 
 export { Icon } from './icons/Icon';
