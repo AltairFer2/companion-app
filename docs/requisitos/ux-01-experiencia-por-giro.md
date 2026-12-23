@@ -1,0 +1,78 @@
+# UX-01 · Experiencia intuitiva según el giro y la complejidad del negocio
+
+**Estado:** principio confirmado por el propietario el 2026-12-22. Se aplica poco a poco, en la fase de cada pantalla. No hay una adaptación integral implementada.
+
+**Dónde se trabaja:** companion-app, fases 6, 9, 10, 11, 12, 15 y 17. companion-api aporta los datos y las sugerencias. Este documento es la única especificación; los dos README enlazan aquí.
+
+## Principio confirmado
+
+Una misma aplicación sirve desde quien vende antojitos en su casa hasta una zapatería o una ferretería grande. Se usa sin conocer la estructura interna del sistema ni vocabulario administrativo.
+
+1. El giro registrado da una configuración inicial útil: valores, categorías y ayudas.
+2. El giro orienta, no limita. El propietario ajusta la configuración, y los negocios mixtos o de un giro no listado tienen una opción genérica útil.
+3. Las tareas frecuentes quedan a la vista y lo avanzado, disponible cuando haga falta.
+4. Lenguaje cotidiano y preciso: «Gastos», «Cambiar producto», «Te deben».
+5. Las ayudas evitan errores y conservan lo capturado. No ocultan lo necesario para decidir ni deciden por el propietario.
+6. Primero el móvil, sin sacrificar el mostrador ni el escritorio.
+7. Lo sencillo no elimina permisos, validaciones, identificación de variantes, impuestos ni historial. Una preferencia de pantalla no concede permisos.
+8. Cambiar de giro o de presentación no borra datos, no reclasifica productos ni reemplaza lo que el propietario ajustó.
+9. No hay pantallas ni aplicaciones separadas por giro: las diferencias salen de configuración y componentes compartidos.
+
+## Lo que ya existe
+
+- El registro pide giro y zona horaria, y el negocio los conserva.
+- La API prepara categorías y marcas sugeridas por giro, y sugiere categoría, marca, presentaciones y posible servicio al capturar un producto.
+- Las pantallas genéricas se configuran, y el menú se filtra por permisos, no por giro.
+
+## Aplicación por fase
+
+| Fase | Qué se aplica | Depende de | Límite |
+|------|---------------|------------|--------|
+| 6.3 Pantalla de venta (hecha; distribución de escritorio aceptada por el propietario el 2026-12-23; teléfono y Android sin revisar) | La venta se prepara en Productos: un solo catálogo visual con el carrito, la presentación, las cantidades, el cliente opcional y los totales claros (decisión del propietario del 2026-12-23) | — | Los perfiles de presentación por giro quedan para la configuración de la Fase 9 |
+| 6.4 Lector y 6.5 Cobro | Flujo corto y ayudas según los productos y medios de pago | Para la 6.5, resolver las formas de pago iniciales (pendiente de la 6.2) | Las reglas monetarias no cambian por giro |
+| 6.8 Modo simple | Vender en pocos toques | 6.5 | Mismos datos y permisos |
+| 9.1 Negocio y propiedades | Dónde el propietario elige y ajusta su experiencia | Servicios de organización que la API ya tiene | Sin fase nueva en la API |
+| 10 Catálogo completo | Unidades, tallas, colores, códigos y presentaciones, con sugerencias por giro | API Fase 10 | Sin campos especiales por giro duplicados |
+| 11 Inventario | Existencias por la variante y la unidad que usa el negocio | API Fase 11 | — |
+| 12.3 Devoluciones | [DEV-01](https://github.com/AltairFer2/companion-api/blob/main/docs/requisitos/dev-01-devoluciones-y-cambios.md) | Las de DEV-01 | — |
+| 15 Empleados y finanzas | Captura sencilla de comisiones, [SUE-01](https://github.com/AltairFer2/companion-api/blob/main/docs/requisitos/sue-01-sueldos.md) y [GAS-01](https://github.com/AltairFer2/companion-api/blob/main/docs/requisitos/gas-01-gastos-personales-y-negocio.md) | API Fase 15 | Lo personal, separado del negocio |
+| 17 Reportes | Consultas con palabras del negocio | API Fase 17 | — |
+
+UX-01 no bloquea ninguna fase. Si algo exige trabajo de otra, se anota el cambio mínimo y su lugar, sin detener la que está en curso.
+
+## Ejemplos orientativos
+
+No autorizan funciones fuera del roadmap ni suponen que todos los negocios de un giro trabajen igual.
+
+| Negocio | Prioridades posibles |
+|---------|----------------------|
+| Venta de antojitos en casa | Registrar lo vendido, su cantidad y cobrar, en un flujo directo |
+| Papelería | Piezas, paquetes y servicios de copias o impresión |
+| Zapatería | Modelo, talla, color, disponibilidad y cambio de talla. No está en el catálogo de giros |
+| Ferretería | Unidad de venta, medidas y cantidades fraccionarias |
+| Abarrotes | Lectura rápida de códigos y venta por pieza, paquete o peso |
+| Restaurante | Productos, recetas y paquetes. No supone comandas, mesas ni cocina |
+
+## Criterios de aceptación de cada entrega
+
+- [ ] Una tarea concreta de la fase (localizar un producto, preparar una venta, registrar un gasto) se completa sin conocer nombres internos.
+- [ ] Las diferencias de presentación salen de configuración y se pueden reproducir. No hay pantallas duplicadas por giro.
+- [ ] La configuración genérica sigue siendo útil y los permisos siguen vigentes.
+- [ ] Ninguna sugerencia cambia datos ni ajustes del propietario.
+- [ ] Se prueba lo implementado con un giro concreto y con la configuración genérica, sin exigir funciones de fases futuras.
+- [ ] El informe separa pruebas automáticas, revisión visual y uso real. Que pasen las pruebas no demuestra que algo sea intuitivo.
+
+## Propuestas técnicas, sin aprobar
+
+- Reutilizar `ResourceConfig`, las pantallas genéricas, `src/ui` y los catálogos, con prioridades y ayudas declaradas en configuración, sin condicionales por giro repartidos en el código.
+- Guardar por separado la sugerencia del sistema y la elección del propietario.
+- Sin motores de reglas, IA, servicios, dependencias ni tablas nuevas, salvo una necesidad concreta justificada en su fase.
+- Definir en cada caso qué debe estar disponible sin conexión, sin copias nuevas de datos sensibles.
+
+## Decisiones pendientes del propietario
+
+1. Qué ajustes son del negocio, del rol o de la persona, y cómo se guardan.
+2. Qué valores iniciales ofrece cada giro, y cómo se representan los mixtos y los no listados.
+3. Qué significa exactamente «simple» y «de mostrador», y cómo se elige.
+4. Qué ocurre al cambiar de giro, sin alterar datos ni ajustes.
+5. Si se agrega zapatería al catálogo de giros, y cuándo. Requiere una migración que no está aprobada.
