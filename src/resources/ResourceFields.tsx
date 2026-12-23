@@ -97,7 +97,7 @@ function useRecalculate(field: NumberFieldConfig, path: string) {
 }
 
 function SelectInput({ field, path, control, disabled }: FieldProps<SelectFieldConfig>) {
-  const { options } = useFieldOptions(field.options);
+  const { options, needsConnection } = useFieldOptions(field.options);
   const suggested = useSuggestion(path);
   const suggestedOption = options.find((option) => option.value === suggested);
   return (
@@ -118,6 +118,7 @@ function SelectInput({ field, path, control, disabled }: FieldProps<SelectFieldC
             searchable={options.length > SEARCHABLE_FROM}
             value={(input.value as OptionValue | null) ?? null}
           />
+          {needsConnection ? <Text tone="muted">{t('select.needsConnection')}</Text> : null}
           {suggestedOption && (input.value === null || input.value === undefined) ? (
             <Row>
               <Button

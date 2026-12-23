@@ -1,7 +1,8 @@
-import { onlineManager } from '@tanstack/react-query';
+import type { QueryClient } from '@tanstack/react-query';
+import { onlineManager, useQueryClient } from '@tanstack/react-query';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 import type { ReactElement } from 'react';
-import { Profiler } from 'react';
+import { Profiler, useEffect } from 'react';
 
 import type { CatalogRow } from '@/core/api';
 import { LOCAL_RESOURCES } from '@/core/navigation';
@@ -14,7 +15,7 @@ import { findResource } from '@/modules';
 import { Button, Text } from '@/ui';
 import { EXPANDED_TEST_WIDTH, setWindowWidth } from '@/ui/testing/window';
 
-import { useFieldOptions, useResourceList, useSaveResource } from './data';
+import { resourceKeys, useFieldOptions, useResourceList, useSaveResource } from './data';
 import { ResourceDetailScreen } from './ResourceDetailScreen';
 import { ResourceFormScreen } from './ResourceFormScreen';
 import type { ResourceConfig, ResourceRow } from './types';
@@ -303,6 +304,51 @@ describe('unidades de medida al abrir sin conexión', () => {
     await waitFor(async () =>
       expect(await savedUnitOf(db)).toEqual({ unit: 1, name: 'Cuaderno rayado' }),
     );
+  });
+
+  it('si baja una versión más nueva del producto mientras se edita, lo escrito no se pierde', async () => {
+    let client: QueryClient | null = null;
+    function Probe() {
+      const current = useQueryClient();
+      useEffect(() => {
+        client = current;
+      }, [current]);
+      return null;
+    }
+    const db = databaseWithNotebook();
+    await renderOffline(
+      (resolved) => (
+        <>
+          <Probe />
+          {form(resolved)}
+        </>
+      ),
+      db,
+      createMemoryUnitStorage(),
+    );
+    await fireEvent.changeText(
+      await screen.findByLabelText('Nombre (obligatorio)'),
+      'Cuaderno rayado',
+    );
+
+    // La sincronización deja en el dispositivo lo que otra persona cambió.
+    await db.execute(
+      "UPDATE ope_producto SET descripcion = 'De otra persona', version = 2 WHERE id = 'producto-1'",
+    );
+    await act(async () => {
+      await (client as QueryClient | null)?.invalidateQueries({ queryKey: resourceKeys.root });
+    });
+
+    expect(await screen.findByDisplayValue('De otra persona')).toBeOnTheScreen();
+    expect(screen.getByLabelText('Nombre (obligatorio)')).toHaveDisplayValue('Cuaderno rayado');
+    await fireEvent.press(screen.getByRole('button', { name: 'Guardar' }));
+    await waitFor(async () =>
+      expect(await savedUnitOf(db)).toEqual({ unit: 1, name: 'Cuaderno rayado' }),
+    );
+    const variants = await db.getAll<{ sku: string; price: string }>(
+      'SELECT sku, precio AS price FROM ope_variante WHERE id_estatus_fk = 1',
+    );
+    expect(variants).toEqual([{ sku: 'CUA', price: '10.00' }]);
   });
 
   it('con el formulario abierto, al volver la conexión ofrece las unidades vigentes, renueva la copia y conserva la elegida', async () => {

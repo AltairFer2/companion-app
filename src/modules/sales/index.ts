@@ -1,14 +1,25 @@
 import type { Schemas } from '@/core/api';
 import { catalogRow } from '@/core/catalogs';
 import { t } from '@/core/i18n';
+import type { LocalTable } from '@/core/sync';
 import type { ModuleConfig } from '@/resources';
 import { defineResource } from '@/resources';
 
 const NAME_MAX = 60;
 
+const LOCAL_PAYMENT_METHODS: LocalTable = {
+  table: 'ope_metodo_pago',
+  fields: {
+    name: { column: 'nombre', type: 'text' },
+    payment_type_id: { column: 'id_tipo_metodo_pago_fk', type: 'integer' },
+  },
+  seededOnList: true,
+};
+
 const paymentMethods = defineResource<Schemas['PaymentMethod']>({
   key: 'payment-methods',
   path: '/payment-methods/',
+  local: LOCAL_PAYMENT_METHODS,
   icon: 'credit-card-outline',
   title: t('sales.paymentMethods.title'),
   singular: t('sales.paymentMethods.singular'),

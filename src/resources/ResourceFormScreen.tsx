@@ -300,9 +300,9 @@ export function ResourceFormScreen<Row extends ResourceRow>({
       {/*
         La llave reinicia el formulario cuando llega una versión nueva del registro, y
         también cuando el registro cambia de origen: los valores que entregó la API no
-        se quedan en un formulario que ya lee del dispositivo. De un recurso guardado
-        en parte, que cambia de origen con la conexión, el formulario nuevo recupera lo
-        que la persona había cambiado.
+        se quedan en un formulario que ya lee del dispositivo. De un recurso que vive
+        en el dispositivo, donde la sincronización puede dejar otra versión mientras
+        se edita, el formulario nuevo recupera lo que la persona había cambiado.
       */}
       <Form
         basePath={basePath}
@@ -312,7 +312,7 @@ export function ResourceFormScreen<Row extends ResourceRow>({
         key={id === undefined ? 'new' : `${deviceFields ? 'device' : 'api'}:${row.data?.version}`}
         onSaved={onSaved}
         row={row.data}
-        unsaved={config.local?.partial ? unsaved : undefined}
+        unsaved={config.local ? unsaved : undefined}
       />
     </Screen>
   );

@@ -82,6 +82,12 @@ export interface LocalTable {
    * en la API; sin ella, solo se ven y se cambian los campos de `fields`.
    */
   partial?: boolean;
+  /**
+   * La API da de alta los registros iniciales del negocio la primera vez que se
+   * le pide la lista, como las formas de pago. Con conexión la lista se le pide
+   * una vez para que existan; llegan al dispositivo por sincronización.
+   */
+  seededOnList?: boolean;
 }
 
 /** Un cambio que el servidor no aceptó, para avisarle a la persona. */

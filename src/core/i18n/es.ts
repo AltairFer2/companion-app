@@ -438,6 +438,8 @@ export const es = {
   'search.clear': 'Borrar búsqueda',
   'search.placeholder': 'Buscar',
 
+  'select.needsConnection':
+    'Las opciones de este campo se descargan con conexión. Aparecerán cuando regrese.',
   'select.noOptions': 'No hay opciones',
   'select.none': 'Sin selección',
   'select.placeholder': 'Selecciona una opción',

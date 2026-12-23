@@ -108,6 +108,24 @@ export function useDeviceFields(config: ResourceConfig<any>): ReadonlySet<string
   return useMemo(() => (local?.partial ? new Set(Object.keys(local.fields)) : null), [local]);
 }
 
+const SEED_PAGE_SIZE = 1;
+
+/**
+ * Ver `LocalTable.seededOnList`. La respuesta no se usa: lo que la API dé de
+ * alta baja por sincronización. Va fuera de las llaves del recurso para no
+ * repetirse cada vez que cambia la base local.
+ */
+function useSeedOnList(path: string, local: LocalTable | undefined): void {
+  const api = useApi();
+  const connected = useSyncStatus()?.connected ?? false;
+  useQuery({
+    queryKey: ['seed-on-list', path],
+    queryFn: () => api.get<Page<ResourceRow>>(path, { query: { page_size: SEED_PAGE_SIZE } }),
+    enabled: connected && local?.seededOnList === true,
+    staleTime: Infinity,
+  });
+}
+
 /**
  * Una página de registros activos, con búsqueda y filtros. Un recurso que vive
  * en el dispositivo se lee de la base local: funciona sin conexión.
@@ -120,6 +138,7 @@ export function useResourceList<Row extends ResourceRow>(
 ) {
   const api = useApi();
   const { source, origin } = useResourceSource(config.path, filters);
+  useSeedOnList(config.path, source?.local);
   return useQuery({
     queryKey: resourceKeys.list(config.path, page, search, filters, origin),
     queryFn: () =>
@@ -344,12 +363,15 @@ interface NamedRow {
 export interface FieldOptions {
   options: FieldOption[];
   loading: boolean;
+  /** El catálogo no se ha podido descargar y no hay conexión para pedirlo. */
+  needsConnection?: boolean;
 }
 
 /** Opciones de un campo de selección, de un catálogo fijo o de otro recurso. */
 export function useFieldOptions(source: OptionsSource): FieldOptions {
   const api = useApi();
   const catalogs = useCatalogs();
+  const offline = useSyncStatus()?.connected === false;
   const path = source.kind === 'resource' ? source.path : '';
   const filters = source.kind === 'resource' ? source.query : undefined;
   const { source: local, origin } = useResourceSource(path, filters);
@@ -375,6 +397,7 @@ export function useFieldOptions(source: OptionsSource): FieldOptions {
   if (source.kind === 'catalog') {
     const excluded = source.exclude ?? [];
     return {
+      needsConnection: catalogs.data?.[source.name] === undefined && offline,
       options: catalogOptions(catalogs.data, source.name).filter(
         (option) => !excluded.includes(Number(option.value)),
       ),
