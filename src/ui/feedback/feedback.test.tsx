@@ -1,6 +1,7 @@
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 
 import { Button } from '../actions/Button';
+import { COMPACT_TEST_WIDTH, EXPANDED_TEST_WIDTH, setWindowWidth } from '../testing/window';
 import { Text } from '../typography/Text';
 import { Banner } from './Banner';
 import { ConfirmDialog } from './ConfirmDialog';
@@ -8,7 +9,47 @@ import { Modal } from './Modal';
 import { EmptyState, ErrorState, LoadingState } from './states';
 import { DEFAULT_TOAST_DURATION_MS, ToastProvider, useToast } from './Toast';
 
+// Un dispositivo con barra de estado arriba y barra de navegación abajo.
+const mockInsets = { top: 24, bottom: 48, left: 0, right: 0 };
+
+jest.mock('react-native-safe-area-context', () => ({
+  ...jest.requireActual('react-native-safe-area-context/jest/mock').default,
+  useSafeAreaInsets: () => mockInsets,
+}));
+
 describe('Modal', () => {
+  /** El recuadro de la ventana: lo que el lector de pantalla trata como modal. */
+  function panel() {
+    let node = screen.getByText('Contenido').parent;
+    while (node && node.props.accessibilityViewIsModal !== true) {
+      node = node.parent;
+    }
+    return node;
+  }
+
+  const renderModal = () =>
+    render(
+      <Modal footer={<Text>Pie</Text>} onClose={jest.fn()} title="Detalle" visible>
+        <Text>Contenido</Text>
+      </Modal>,
+    );
+
+  it('pegada abajo, en teléfono, reserva por dentro la barra de navegación del sistema', async () => {
+    await setWindowWidth(COMPACT_TEST_WIDTH);
+    await renderModal();
+
+    expect(panel()).toHaveStyle({ paddingBottom: mockInsets.bottom });
+    expect(panel()).not.toHaveStyle({ marginBottom: mockInsets.bottom });
+  });
+
+  it('centrada, en pantalla ancha, esquiva la barra por fuera y no deja una franja vacía bajo el pie', async () => {
+    await setWindowWidth(EXPANDED_TEST_WIDTH);
+    await renderModal();
+
+    expect(panel()).toHaveStyle({ marginBottom: mockInsets.bottom });
+    expect(panel()).not.toHaveStyle({ paddingBottom: mockInsets.bottom });
+  });
+
   it('no dibuja nada mientras está oculta', async () => {
     await render(
       <Modal onClose={jest.fn()} title="Detalle" visible={false}>

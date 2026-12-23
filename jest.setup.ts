@@ -43,3 +43,18 @@ jest.mock('./src/core/sync/database', () => ({
     throw new Error('La base local no existe en las pruebas: pasa `open` a SyncProvider.');
   },
 }));
+
+// La cámara es nativa y no existe en las pruebas. La vista es una caja a la
+// que cada prueba le entrega cuadros con `onBarcodeScanned`; el permiso viene
+// concedido y la prueba que necesite otro lo cambia. Nada de esto prueba la
+// cámara real.
+jest.mock('expo-camera', () => {
+  const { createElement } = jest.requireActual<typeof import('react')>('react');
+  const { View } = jest.requireActual<typeof import('react-native')>('react-native');
+  const granted = { granted: true, status: 'granted', canAskAgain: true, expires: 'never' };
+  return {
+    CameraView: (props: object) => createElement(View, props),
+    PermissionStatus: { GRANTED: 'granted', UNDETERMINED: 'undetermined', DENIED: 'denied' },
+    useCameraPermissions: jest.fn(() => [granted, jest.fn(), jest.fn()]),
+  };
+});

@@ -108,6 +108,10 @@ export { NeonFrame } from './neon/NeonFrame';
 export { NeonText } from './neon/NeonText';
 export type { NeonTextProps, NeonTextSize } from './neon/NeonText';
 
+export { CAMERA_SCANNER_SUPPORTED, CameraScanner } from './scanner/CameraScanner';
+export type { CameraScannerProps, ScanNotice } from './scanner/CameraScanner.types';
+export { useKeyboardScanner } from './scanner/useKeyboardScanner';
+
 export { AppShell } from './shell/AppShell';
 export type { AppShellEntry, AppShellProps, AppShellUser } from './shell/AppShell';
 export { AuthLayout } from './shell/AuthLayout';

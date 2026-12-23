@@ -1,5 +1,5 @@
 import type { Dispatch } from 'react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 
 import type { Schemas } from '@/core/api';
 import { catalogRow, useCatalogs } from '@/core/catalogs';
@@ -7,10 +7,12 @@ import { formatDecimal, formatMoney } from '@/core/format';
 import { t } from '@/core/i18n';
 import { usePermissions } from '@/core/permissions';
 import { ResourceListScreen, useFieldOptions, useResourceRow } from '@/resources';
-import type { DataTableColumn } from '@/ui';
+import type { DataTableColumn, ScanNotice } from '@/ui';
 import {
   Banner,
   Button,
+  CAMERA_SCANNER_SUPPORTED,
+  CameraScanner,
   DataTable,
   Divider,
   EmptyState,
@@ -24,6 +26,7 @@ import {
   Stack,
   Text,
   useFitsAside,
+  useKeyboardScanner,
   useToast,
 } from '@/ui';
 
@@ -37,13 +40,17 @@ import {
   summarizeCart,
   variantDescription,
 } from './cart';
-import { usePricesIncludeTax, useSaleProducts } from './saleData';
+import { useCodeLookup, usePricesIncludeTax, useSaleProducts } from './saleData';
 import { useCurrentSale } from './SaleProvider';
 
 /** El permiso que la API pide para registrar una venta. */
 export const SALE_PERMISSION = 'ventas.venta.crear';
 
 const NO_DISCOUNT = '0';
+/** Cómo se lee un código aquí: con la cámara en Android y con un lector de teclado en web. */
+const SCAN_HINT = CAMERA_SCANNER_SUPPORTED
+  ? t('sales.scan.hintCamera')
+  : t('sales.scan.hintKeyboard');
 
 type Product = Schemas['Product'];
 
@@ -91,23 +98,31 @@ function sellableRows(product: Product): SellableRow[] {
   );
 }
 
+/** Entre qué presentaciones hay que elegir, y por qué. */
+interface Choice {
+  title: string;
+  /** Lo que anuncia la lista: qué se está eligiendo. */
+  label: string;
+  rows: SellableRow[];
+}
+
 interface PresentationDialogProps {
-  product: Product;
+  choice: Choice;
   onPick: (row: SellableRow) => void;
   onClose: () => void;
 }
 
-/** De un producto con varias presentaciones, cuál se agrega. */
-function PresentationDialog({ product, onPick, onClose }: PresentationDialogProps) {
+/** Cuál se agrega: de un producto con varias presentaciones o de un código que no es de una sola. */
+function PresentationDialog({ choice, onPick, onClose }: PresentationDialogProps) {
   return (
-    <Modal onClose={onClose} title={product.name} visible>
+    <Modal onClose={onClose} title={choice.title} visible>
       <DataTable
-        accessibilityLabel={t('sales.pos.pick', { name: product.name })}
+        accessibilityLabel={choice.label}
         columns={SELLABLE_COLUMNS}
         getRowKey={(row) => row.variantId}
         getRowLabel={(row) => t('sales.pos.add', { name: row.description })}
         onRowPress={onPick}
-        rows={sellableRows(product)}
+        rows={choice.rows}
       />
     </Modal>
   );
@@ -333,7 +348,7 @@ function Cart({ summary }: CartProps) {
       ) : null}
       {summary.rows.length === 0 ? (
         <EmptyState
-          description={t('sales.pos.emptyCartDescription')}
+          description={`${t('sales.pos.emptyCartDescription')} ${SCAN_HINT}`}
           icon="cart-outline"
           title={t('sales.pos.emptyCartTitle')}
         />
@@ -376,13 +391,41 @@ function useCartSummary(lines: readonly CartLine[], customerId: string | null): 
   });
 }
 
+/** El resumen del carrito en una línea: cuántas partidas lleva y cuánto suma. */
+function cartLabel(summary: CartSummary): string {
+  return summary.rows.length === 0
+    ? t('sales.pos.cart')
+    : t('sales.pos.cartTab', {
+        count: summary.rows.length,
+        total: summary.totals ? formatMoney(summary.totals.total) : t('sales.pos.unconfirmed'),
+      });
+}
+
+interface CartPlaceProps extends CartProps {
+  /** Abre la cámara para leer códigos. Sin él, el dispositivo no lee con cámara. */
+  onOpenScanner?: () => void;
+}
+
+function ScanButton({ onPress }: { onPress: () => void }) {
+  return (
+    <Button
+      accessibilityLabel={t('sales.scan.title')}
+      icon="barcode-scan"
+      label={t('sales.scan.open')}
+      onPress={onPress}
+      variant="secondary"
+    />
+  );
+}
+
 /** El carrito al costado del catálogo: las partidas se desplazan y los totales quedan fijos. */
-function CartAside({ summary }: CartProps) {
+function CartAside({ summary, onOpenScanner }: CartPlaceProps) {
   return (
     <Stack grow>
-      <Stack padding="md">
+      <Row justify="between" padding="md">
         <Heading level={2}>{t('sales.pos.cart')}</Heading>
-      </Stack>
+        {onOpenScanner ? <ScanButton onPress={onOpenScanner} /> : null}
+      </Row>
       <Divider />
       <ScrollArea grow padding="md">
         <Cart summary={summary} />
@@ -396,24 +439,22 @@ function CartAside({ summary }: CartProps) {
 }
 
 /** Donde el carrito no cabe al costado: una barra que dice cuánto lleva y lo abre encima. */
-function CartBar({ summary }: CartProps) {
+function CartBar({ summary, onOpenScanner }: CartPlaceProps) {
   const [open, setOpen] = useState(false);
-  const label =
-    summary.rows.length === 0
-      ? t('sales.pos.cart')
-      : t('sales.pos.cartTab', {
-          count: summary.rows.length,
-          total: summary.totals ? formatMoney(summary.totals.total) : t('sales.pos.unconfirmed'),
-        });
   return (
     <>
-      <Button
-        accessibilityHint={t('sales.pos.cartOpen')}
-        icon="cart-outline"
-        label={label}
-        onPress={() => setOpen(true)}
-        size="lg"
-      />
+      <Row gap="sm">
+        {onOpenScanner ? <ScanButton onPress={onOpenScanner} /> : null}
+        <Stack grow>
+          <Button
+            accessibilityHint={t('sales.pos.cartOpen')}
+            icon="cart-outline"
+            label={cartLabel(summary)}
+            onPress={() => setOpen(true)}
+            size="lg"
+          />
+        </Stack>
+      </Row>
       <Modal
         footer={
           <Stack grow>
@@ -437,15 +478,26 @@ export interface SaleScreenProps {
 
 /**
  * Productos para quien puede vender: el mismo catálogo de mosaicos, donde tocar
- * un producto lo agrega al carrito. Ver, crear, importar y editar siguen aparte
- * y con sus permisos. Todavía no cobra ni registra la venta.
+ * un producto o leer su código lo agrega al carrito. Ver, crear, importar y
+ * editar siguen aparte y con sus permisos. Todavía no cobra ni registra la venta.
  */
 export function SaleScreen({ basePath }: SaleScreenProps) {
   const fitsAside = useFitsAside();
   const { showToast } = useToast();
   const { lines, dispatch, customerId, view, setView } = useCurrentSale();
   const summary = useCartSummary(lines, customerId);
-  const [picking, setPicking] = useState<Product | null>(null);
+  const lookup = useCodeLookup();
+  const [choice, setChoice] = useState<Choice | null>(null);
+  const [scanning, setScanning] = useState(false);
+  const [scanNotice, setScanNotice] = useState<ScanNotice | null>(null);
+  // Una búsqueda que termina cuando la pantalla ya no está no agrega ni avisa nada.
+  const open = useRef(true);
+  useEffect(() => {
+    open.current = true;
+    return () => {
+      open.current = false;
+    };
+  }, []);
 
   const add = ({ variantId, productId, description }: SellableRow) =>
     dispatch({ type: 'add', line: { variantId, productId, description } });
@@ -458,7 +510,11 @@ export function SaleScreen({ basePath }: SaleScreenProps) {
         tone: 'warning',
       });
     } else if (others.length > 0) {
-      setPicking(product);
+      setChoice({
+        title: product.name,
+        label: t('sales.pos.pick', { name: product.name }),
+        rows: sellableRows(product),
+      });
     } else {
       add(first);
     }
@@ -471,25 +527,88 @@ export function SaleScreen({ basePath }: SaleScreenProps) {
       .join(', ');
   };
 
+  /**
+   * Agrega la presentación cuyo código es exactamente el leído. Devuelve qué
+   * avisar, o `null` si no hay nada que avisar aquí.
+   */
+  const scan = async (code: string): Promise<ScanNotice | null> => {
+    if (!lookup) {
+      return { tone: 'warning', message: t('sales.scan.notReady', { code }) };
+    }
+    let matches: SellableRow[];
+    try {
+      matches = (await lookup(code)).flatMap(({ variantId, product }) =>
+        sellableRows(product).filter((row) => row.variantId === variantId),
+      );
+    } catch {
+      return open.current ? { tone: 'danger', message: t('sales.scan.failed', { code }) } : null;
+    }
+    if (!open.current) {
+      return null;
+    }
+    const [first, ...others] = matches;
+    if (!first) {
+      return { tone: 'warning', message: t('sales.scan.notFound', { code }) };
+    }
+    if (others.length > 0) {
+      // Nunca se elige por la persona: la cámara se cierra y se pregunta cuál.
+      setScanning(false);
+      setChoice({
+        title: t('sales.scan.ambiguousTitle', { code }),
+        label: t('sales.scan.ambiguous', { code }),
+        rows: matches,
+      });
+      return null;
+    }
+    add(first);
+    return { tone: 'success', message: t('sales.scan.added', { name: first.description }) };
+  };
+
+  // El lector de teclado no se escucha mientras se elige una presentación.
+  useKeyboardScanner((code) => {
+    void scan(code).then((notice) => {
+      if (notice) {
+        showToast(notice);
+      }
+    });
+  }, choice === null);
+
+  const openScanner = CAMERA_SCANNER_SUPPORTED
+    ? () => {
+        setScanNotice(null);
+        setScanning(true);
+      }
+    : undefined;
+
   return (
     <>
       <ResourceListScreen
-        aside={fitsAside ? <CartAside summary={summary} /> : undefined}
+        aside={fitsAside ? <CartAside onOpenScanner={openScanner} summary={summary} /> : undefined}
         basePath={basePath}
         config={products}
-        footer={fitsAside ? undefined : <CartBar summary={summary} />}
+        footer={fitsAside ? undefined : <CartBar onOpenScanner={openScanner} summary={summary} />}
         onChangeView={setView}
         select={{ label: selectLabel, onSelect: select }}
         view={view}
       />
-      {picking ? (
+      <CameraScanner
+        caption={cartLabel(summary)}
+        notice={scanNotice}
+        onClose={() => setScanning(false)}
+        // El aviso es de la última lectura: una nueva lo reemplaza cuando termina.
+        onScan={(code) => void scan(code).then(setScanNotice)}
+        testID="sale-camera"
+        title={t('sales.scan.title')}
+        visible={scanning}
+      />
+      {choice ? (
         <PresentationDialog
-          onClose={() => setPicking(null)}
+          choice={choice}
+          onClose={() => setChoice(null)}
           onPick={(row) => {
             add(row);
-            setPicking(null);
+            setChoice(null);
           }}
-          product={picking}
         />
       ) : null}
     </>

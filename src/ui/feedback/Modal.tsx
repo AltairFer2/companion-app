@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { t } from '@/core/i18n';
 
 import { IconButton } from '../actions/IconButton';
+import { useBreakpoint } from '../hooks/useBreakpoint';
 import { cx } from '../internal/cx';
 import { Heading } from '../typography/Heading';
 
@@ -45,6 +46,7 @@ export function Modal({
   testID,
 }: ModalProps) {
   const insets = useSafeAreaInsets();
+  const centered = useBreakpoint() === 'expanded';
 
   return (
     <NativeModal
@@ -76,7 +78,10 @@ export function Modal({
             'web:motion-safe:animate-sheet-up expanded:web:motion-safe:animate-pop',
             SIZE_CLASS[size],
           )}
-          style={{ paddingBottom: insets.bottom }}
+          // Pegada abajo llega al borde de la pantalla y reserva por dentro la barra
+          // de navegación del sistema. Centrada no la toca: la esquiva por fuera,
+          // porque reservarla por dentro dejaba una franja vacía bajo el pie.
+          style={centered ? { marginBottom: insets.bottom } : { paddingBottom: insets.bottom }}
         >
           <View className="min-h-touch-lg flex-row items-center justify-between gap-2 border-b border-border py-1 pl-4 pr-2">
             <View className="shrink">

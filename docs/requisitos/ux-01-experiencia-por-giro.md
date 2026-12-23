@@ -29,7 +29,8 @@ Una misma aplicación sirve desde quien vende antojitos en su casa hasta una zap
 | Fase | Qué se aplica | Depende de | Límite |
 |------|---------------|------------|--------|
 | 6.3 Pantalla de venta (hecha; distribución de escritorio aceptada por el propietario el 2026-12-23; teléfono y Android sin revisar) | La venta se prepara en Productos: un solo catálogo visual con el carrito, la presentación, las cantidades, el cliente opcional y los totales claros (decisión del propietario del 2026-12-23) | — | Los perfiles de presentación por giro quedan para la configuración de la Fase 9 |
-| 6.4 Lector y 6.5 Cobro | Flujo corto y ayudas según los productos y medios de pago | Para la 6.5, resolver las formas de pago iniciales (pendiente de la 6.2) | Las reglas monetarias no cambian por giro |
+| 6.4 Lector (hecha el 2026-12-23; cámara comprobada en parte en una tableta Android; teléfono y lector físico sin comprobar) | Leer un código agrega la presentación al carrito sin salir de Productos: con la cámara del teléfono o la tableta, o con un lector conectado como teclado en web y escritorio | — | El código es el SKU exacto; varios códigos por presentación quedan para la 10.1 |
+| 6.5 Cobro | Flujo corto y ayudas según los productos y medios de pago | Resolver las formas de pago iniciales (pendiente de la 6.2) | Las reglas monetarias no cambian por giro |
 | 6.8 Modo simple | Vender en pocos toques | 6.5 | Mismos datos y permisos |
 | 9.1 Negocio y propiedades | Dónde el propietario elige y ajusta su experiencia | Servicios de organización que la API ya tiene | Sin fase nueva en la API |
 | 10 Catálogo completo | Unidades, tallas, colores, códigos y presentaciones, con sugerencias por giro | API Fase 10 | Sin campos especiales por giro duplicados |

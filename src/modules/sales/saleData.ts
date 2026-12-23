@@ -50,6 +50,22 @@ export const SALE_LOCAL_TABLES: readonly LocalTable[] = [
   LOCAL_PROPERTIES,
 ];
 
+/**
+ * Las presentaciones por su código, para buscar lo que entrega un lector. El
+ * catálogo no tiene otro código que el SKU. La tabla ya baja como hija de los
+ * productos: aquí solo se lee.
+ */
+const LOCAL_VARIANT_CODES: LocalTable = {
+  table: 'ope_variante',
+  fields: {
+    sku: { column: 'sku', type: 'text' },
+    product_id: { column: 'id_producto_fk', type: 'text' },
+  },
+};
+
+/** Más coincidencias exactas que estas no se esperan: el SKU es único en el negocio. */
+const CODE_MATCH_LIMIT = 20;
+
 /** Clave y valor como los usa la API en `modules/sales/services.py` y `modules/org`. */
 const PRICES_INCLUDE_TAX = 'precios_incluyen_impuesto';
 const TRUE_VALUE = 'si';
@@ -117,6 +133,42 @@ export function usePricesIncludeTax(): boolean | null | undefined {
     queryFn: () => (source ? readPricesIncludeTax(source.database) : null),
     networkMode: 'always',
   }).data;
+}
+
+/** Una presentación activa de un producto activo cuyo código es el buscado. */
+export interface CodeMatch {
+  variantId: string;
+  product: Schemas['Product'];
+}
+
+async function readCodeMatches(
+  database: CommonPowerSyncDatabase,
+  local: LocalTable,
+  code: string,
+): Promise<CodeMatch[]> {
+  // Igualdad exacta: un código parecido no es el producto.
+  const page = await readPage<{ id: string; product_id: string }>(database, LOCAL_VARIANT_CODES, {
+    page: 1,
+    pageSize: CODE_MATCH_LIMIT,
+    filters: { sku: code },
+  });
+  const matches = await Promise.all(
+    page.results.map(async ({ id, product_id: productId }) => {
+      // Sin producto activo la presentación no se vende, aunque siga en el dispositivo.
+      const product = await readRow<Schemas['Product']>(database, local, productId);
+      return product ? [{ variantId: id, product }] : [];
+    }),
+  );
+  return matches.flat();
+}
+
+/**
+ * Busca en el dispositivo a qué presentaciones corresponde un código leído.
+ * `null` si el catálogo todavía no está en el dispositivo.
+ */
+export function useCodeLookup(): ((code: string) => Promise<CodeMatch[]>) | null {
+  const source = useLocalSource(products.path);
+  return source ? (code) => readCodeMatches(source.database, source.local, code) : null;
 }
 
 export interface SaleProducts {

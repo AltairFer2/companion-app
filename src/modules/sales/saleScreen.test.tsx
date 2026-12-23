@@ -8,6 +8,7 @@
 import type { QueryClient } from '@tanstack/react-query';
 import { useQueryClient } from '@tanstack/react-query';
 import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { useCameraPermissions } from 'expo-camera';
 import { useEffect, useState } from 'react';
 
 import type { CatalogRow } from '@/core/api';
@@ -46,6 +47,12 @@ jest.mock('expo-router', () => ({
     return null;
   },
 }));
+
+// El lector de teclado solo existe en web. Aquí se carga esa mitad, con un
+// `document` simulado al que las pruebas le entregan teclas fabricadas.
+jest.mock('@/ui/scanner/useKeyboardScanner', () =>
+  jest.requireActual('@/ui/scanner/useKeyboardScanner.web'),
+);
 
 const SELL = 'ventas.venta.crear';
 const SEE_CUSTOMERS = 'clientes.cliente.ver';
@@ -266,10 +273,120 @@ async function expectUnconfirmed(): Promise<void> {
   }
 }
 
+type KeyListener = (event: KeyboardEvent) => void;
+
+const browserGlobals = globalThis as { document?: Document };
+const originalDocument = browserGlobals.document;
+let keyListeners: KeyListener[] = [];
+let keyClock = 0;
+
+/** El mínimo de navegador que usa el lector de teclado: dónde escucha las teclas. */
+function installKeyboard(): void {
+  keyListeners = [];
+  keyClock = 1000;
+  browserGlobals.document = {
+    addEventListener: (type: string, listener: KeyListener) => {
+      if (type === 'keydown') {
+        keyListeners.push(listener);
+      }
+    },
+    removeEventListener: (_type: string, listener: KeyListener) => {
+      keyListeners = keyListeners.filter((kept) => kept !== listener);
+    },
+  } as unknown as Document;
+}
+
+const NO_FIELD = { tagName: 'BODY' };
+const TEXT_FIELD = { tagName: 'INPUT' };
+/** Pausa entre teclas de un lector y de una persona, en milisegundos. */
+const READER_PACE = 8;
+const PERSON_PACE = 250;
+
+function pressKey(key: string, target: object, pace: number) {
+  keyClock += pace;
+  const event = {
+    key,
+    timeStamp: keyClock,
+    target,
+    ctrlKey: false,
+    altKey: false,
+    metaKey: false,
+    preventDefault: jest.fn(),
+    stopPropagation: jest.fn(),
+  };
+  for (const listener of keyListeners) {
+    listener(event as unknown as KeyboardEvent);
+  }
+  return event;
+}
+
+/** Teclea el código y Enter, como un lector conectado como teclado. Devuelve su Enter. */
+async function typeCode(code: string, { target = NO_FIELD, pace = READER_PACE } = {}) {
+  let enter: ReturnType<typeof pressKey> | undefined;
+  await act(async () => {
+    for (const key of code) {
+      pressKey(key, target, pace);
+    }
+    enter = pressKey('Enter', target, pace);
+  });
+  await settle();
+  return enter;
+}
+
+const SCAN = 'Escanear código';
+const CAMERA = 'sale-camera';
+const CAMERA_GRANTED = { granted: true, status: 'granted', canAskAgain: true, expires: 'never' };
+
+function setCameraPermission(permission: object) {
+  const request = jest.fn(() => Promise.resolve(permission));
+  jest
+    .mocked(useCameraPermissions)
+    .mockImplementation(() => [permission, request, jest.fn()] as never);
+  return request;
+}
+
+async function openCamera(): Promise<void> {
+  await fireEvent.press(await screen.findByRole('button', { name: SCAN }));
+}
+
+const realNow = Date.now.bind(Date);
+/** Lo que se adelanta el reloj: el tiempo que la cámara pasa sin entregar cuadros. */
+let clockAhead = 0;
+const TEN_MINUTES_MS = 10 * 60_000;
+const SCAN_NEXT = 'Escanear siguiente';
+
+/** La única forma de leer otro código: pedirlo. */
+async function scanNext(): Promise<void> {
+  await fireEvent.press(screen.getByRole('button', { name: SCAN_NEXT }));
+}
+
+/** Varios cuadros en el mismo instante, antes de que la pantalla alcance a cambiar. */
+async function showTogether(...codes: string[]): Promise<void> {
+  const deliver = screen.getByTestId(CAMERA).props.onBarcodeScanned as
+    ((event: { data: string }) => void) | undefined;
+  await act(async () => {
+    codes.forEach((data) => deliver?.({ data }));
+  });
+  await settle();
+}
+
+/** Un cuadro de la cámara simulada con ese código a la vista. */
+async function showToCamera(code: string): Promise<void> {
+  await fireEvent(screen.getByTestId(CAMERA), 'barcodeScanned', { data: code, type: 'code128' });
+  await settle();
+}
+
 beforeEach(async () => {
   jest.clearAllMocks();
   client = null;
+  clockAhead = 0;
+  installKeyboard();
+  setCameraPermission(CAMERA_GRANTED);
   await setWindowWidth(WIDE_TEST_WIDTH);
+});
+
+afterEach(() => {
+  browserGlobals.document = originalDocument;
 });
 
 describe('permisos de la venta', () => {
@@ -949,6 +1066,64 @@ describe('carritos que no se mezclan', () => {
     expect(screen.queryByRole('button', { name: 'Retirar Cuaderno del carrito' })).toBeNull();
   });
 
+  it('una lectura que se resuelve tarde no agrega nada al negocio siguiente', async () => {
+    const { first, store } = await renderTwoSessions('business');
+    await tile('Cuaderno Uno');
+    await settle();
+    const release = first.holdReads();
+    await typeCode('AZU-1');
+
+    await act(() => store.switchBusiness('business-2'));
+    expect(await tile('Cuaderno Dos')).toBeOnTheScreen();
+    await act(async () => release());
+    await settle();
+
+    expect(screen.getByText(EMPTY_CART)).toBeOnTheScreen();
+    expect(screen.queryByText(/Se agregó/)).toBeNull();
+    expect(screen.queryByText(/Uno/)).toBeNull();
+    await expectTotals({ subtotal: '$0.00', tax: '$0.00', total: '$0.00' });
+  });
+
+  it('el mismo código se busca en el catálogo del negocio en que se está', async () => {
+    const { store } = await renderTwoSessions('business');
+    await tile('Cuaderno Uno');
+    await typeCode('CUA-R');
+    expect(
+      await screen.findByRole('button', { name: 'Retirar Cuaderno Uno Raya del carrito' }),
+    ).toBeOnTheScreen();
+
+    await act(() => store.switchBusiness('business-2'));
+    await tile('Cuaderno Dos');
+    await typeCode('CUA-R');
+
+    expect(
+      await screen.findByRole('button', { name: 'Retirar Cuaderno Dos Raya del carrito' }),
+    ).toBeOnTheScreen();
+    expect(screen.queryByText(/Uno/)).toBeNull();
+    // Una sola pieza, con la regla de precios del segundo negocio.
+    await expectTotals({ subtotal: '$58.00', tax: '$9.28', total: '$67.28' });
+  });
+
+  it('la cámara de otra persona lee en su catálogo y en su carrito', async () => {
+    const { store } = await renderTwoSessions('user');
+    await openCamera();
+    await showToCamera('AZU-1');
+    await expectTotals({ subtotal: '$187.90', tax: '$0.00', total: '$187.90' });
+
+    await act(() => store.switchBusiness('business-1'));
+    await tile('Cuaderno Dos');
+
+    // La cámara no sigue abierta para quien llega, y su carrito empieza vacío.
+    expect(screen.queryByTestId(CAMERA)).toBeNull();
+    expect(screen.getByText(EMPTY_CART)).toBeOnTheScreen();
+    await openCamera();
+    await showToCamera('CUA-C');
+    expect(
+      await screen.findByRole('button', { name: 'Retirar Cuaderno Dos Cuadro del carrito' }),
+    ).toBeOnTheScreen();
+    expect(screen.queryByText(/Uno/)).toBeNull();
+  });
+
   it('otra persona en el mismo negocio empieza con el carrito vacío', async () => {
     const { store } = await renderTwoSessions('user');
     await add('Cuaderno Uno Raya');
@@ -1037,5 +1212,557 @@ describe('según el ancho', () => {
 
     expect(screen.queryByTestId('sale-total')).toBeNull();
     expect(screen.getByRole('button', { name: 'Carrito' })).toBeOnTheScreen();
+  });
+});
+
+/** Otro producto con el mismo código que el lápiz: no debería pasar, pero no se elige por nadie. */
+async function seedSameCode(db: TestDatabase): Promise<void> {
+  const active = { id_estatus_fk: 1, version: 1 };
+  db.seed('ope_producto', {
+    id: 'eraser',
+    nombre: 'Borrador',
+    id_unidad_medida_fk: PIECE,
+    ...active,
+  });
+  db.seed('ope_variante', {
+    id: 'eraser-1',
+    id_producto_fk: 'eraser',
+    nombre: null,
+    sku: 'LAP-2',
+    precio: '5.00',
+    ...active,
+  });
+}
+
+const NOT_FOUND = (code: string) =>
+  `Ningún producto activo tiene el código «${code}». No se agregó nada.`;
+
+describe('identificar un código leído', () => {
+  it('el código exacto de una presentación agrega esa y no otra del mismo producto', async () => {
+    await renderSale(device());
+    await tile(NOTEBOOK);
+
+    await typeCode('CUA-C');
+
+    expect(
+      await screen.findByRole('button', { name: `Retirar ${SQUARED} del carrito` }),
+    ).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: `Retirar ${LINED} del carrito` })).toBeNull();
+    expect(screen.getByText(`Se agregó ${SQUARED}.`)).toBeOnTheScreen();
+    await expectTotals({ subtotal: '$51.72', tax: '$8.28', total: '$60.00' });
+  });
+
+  it.each([
+    ['un código que no existe', '7501000000000'],
+    ['solo el principio de un código', 'CUA'],
+    ['un código con un carácter de más', 'CUA-C1'],
+    ['el mismo código con otras mayúsculas', 'cua-c'],
+    ['parte del nombre de un producto', 'Cuaderno'],
+  ])('%s no agrega nada: no se agrega por semejanza', async (_case, code) => {
+    await renderSale(device());
+    await tile(NOTEBOOK);
+
+    await typeCode(code);
+
+    expect(await screen.findByText(NOT_FOUND(code))).toBeOnTheScreen();
+    expect(screen.getByText(EMPTY_CART)).toBeOnTheScreen();
+    await expectTotals({ subtotal: '$0.00', tax: '$0.00', total: '$0.00' });
+  });
+
+  it('una presentación inactiva no se agrega aunque su código coincida', async () => {
+    const db = device();
+    await db.execute("UPDATE ope_variante SET id_estatus_fk = 2 WHERE id = 'squared'");
+    await renderSale(db);
+    await tile(NOTEBOOK);
+
+    await typeCode('CUA-C');
+
+    expect(await screen.findByText(NOT_FOUND('CUA-C'))).toBeOnTheScreen();
+    expect(screen.getByText(EMPTY_CART)).toBeOnTheScreen();
+  });
+
+  it('la presentación de un producto inactivo tampoco', async () => {
+    const db = device();
+    await db.execute("UPDATE ope_producto SET id_estatus_fk = 2 WHERE id = 'sugar'");
+    await renderSale(db);
+    await tile(NOTEBOOK);
+
+    await typeCode('AZU-1');
+
+    expect(await screen.findByText(NOT_FOUND('AZU-1'))).toBeOnTheScreen();
+    expect(screen.getByText(EMPTY_CART)).toBeOnTheScreen();
+  });
+
+  it('si el código es de más de una presentación, pregunta cuál y no elige', async () => {
+    const db = device();
+    await seedSameCode(db);
+    await renderSale(db);
+    await tile(NOTEBOOK);
+
+    await typeCode('LAP-2');
+
+    const eraser = await screen.findByRole('button', { name: 'Agregar Borrador' });
+    expect(screen.getByRole('button', { name: `Agregar ${PENCIL}` })).toBeOnTheScreen();
+    // Nada entra al carrito hasta que la persona elige.
+    expect(screen.getByText(EMPTY_CART)).toBeOnTheScreen();
+
+    await fireEvent.press(eraser);
+
+    expect(
+      await screen.findByRole('button', { name: 'Retirar Borrador del carrito' }),
+    ).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: `Retirar ${PENCIL} del carrito` })).toBeNull();
+  });
+
+  it('cerrar esa pregunta sin elegir no agrega nada', async () => {
+    const db = device();
+    await seedSameCode(db);
+    await renderSale(db);
+    await tile(NOTEBOOK);
+    await typeCode('LAP-2');
+    await screen.findByRole('button', { name: 'Agregar Borrador' });
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Cerrar' }));
+
+    expect(screen.queryByRole('button', { name: 'Agregar Borrador' })).toBeNull();
+    expect(screen.getByText(EMPTY_CART)).toBeOnTheScreen();
+  });
+
+  it('sin el catálogo en el dispositivo lo dice y no agrega', async () => {
+    const { store } = await createSignedInStore(SELLER, {
+      ...ROUTES,
+      'GET /products/': () => ({ body: { count: 0, next: null, results: [] } }),
+    });
+    await renderWithApp(
+      <SaleProvider>
+        <ResourceListRoute />
+      </SaleProvider>,
+      store,
+    );
+    await screen.findByText(EMPTY_CART);
+
+    await typeCode('AZU-1');
+
+    expect(
+      await screen.findByText(/El catálogo todavía no está en el dispositivo/),
+    ).toBeOnTheScreen();
+    expect(screen.getByText(EMPTY_CART)).toBeOnTheScreen();
+  });
+
+  it('lee sin conexión y sin pedir nada a la API', async () => {
+    const { api } = await renderSale(device({ connected: false }));
+    await tile(NOTEBOOK);
+
+    await typeCode('AZU-1');
+
+    await expectTotals({ subtotal: '$187.90', tax: '$0.00', total: '$187.90' });
+    expect(api.requestsTo('GET /products/')).toHaveLength(0);
+    expect(api.requestsTo('GET /variants/')).toHaveLength(0);
+  });
+});
+
+describe('lector conectado como teclado', () => {
+  it('leer otra vez el mismo código suma una pieza a su partida', async () => {
+    await renderSale(device());
+    await tile(NOTEBOOK);
+
+    await typeCode('CUA-R');
+    await typeCode('CUA-R');
+    await typeCode('CUA-R');
+
+    expect(await screen.findByText('3 pza')).toBeOnTheScreen();
+    expect(screen.getAllByRole('button', { name: `Retirar ${LINED} del carrito` })).toHaveLength(1);
+    await expectTotals({ subtotal: '$150.00', tax: '$24.00', total: '$174.00' });
+  });
+
+  it('el Enter del lector no oprime el botón que tenga el foco', async () => {
+    await renderSale(device());
+    await tile(NOTEBOOK);
+
+    const enter = await typeCode('AZU-1');
+
+    expect(enter?.preventDefault).toHaveBeenCalledTimes(1);
+    expect(enter?.stopPropagation).toHaveBeenCalledTimes(1);
+  });
+
+  it('lo escrito en el buscador no se toma como lectura', async () => {
+    await renderSale(device());
+    await tile(NOTEBOOK);
+
+    const enter = await typeCode('AZU-1', { target: TEXT_FIELD });
+
+    expect(screen.getByText(EMPTY_CART)).toBeOnTheScreen();
+    expect(screen.queryByText(/Se agregó/)).toBeNull();
+    expect(enter?.preventDefault).not.toHaveBeenCalled();
+  });
+
+  it('una cantidad escrita en su campo no se toma como lectura', async () => {
+    const db = device();
+    // Una presentación cuyo código es justo lo que se va a escribir como cantidad.
+    await db.execute("UPDATE ope_variante SET sku = '125' WHERE id = 'pencil-2'");
+    await renderSale(db);
+    await add(LINED);
+    await screen.findByText('1 pza');
+    await setQuantity(LINED, '125');
+
+    await typeCode('125', { target: TEXT_FIELD });
+    await fireEvent.press(button('Guardar'));
+
+    expect(await screen.findByText('125 pza')).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: `Retirar ${PENCIL} del carrito` })).toBeNull();
+    expect(screen.queryByText(/Se agregó/)).toBeNull();
+  });
+
+  it('lo tecleado a mano, despacio y sin campo, no se toma como lectura', async () => {
+    await renderSale(device());
+    await tile(NOTEBOOK);
+
+    await typeCode('AZU-1', { pace: PERSON_PACE });
+
+    expect(screen.getByText(EMPTY_CART)).toBeOnTheScreen();
+    expect(screen.queryByText(/Ningún producto/)).toBeNull();
+  });
+
+  it('mientras se elige una presentación no se escucha el lector', async () => {
+    await renderSale(device());
+    await fireEvent.press(await tile(NOTEBOOK));
+    await screen.findByRole('button', { name: `Agregar ${LINED}` });
+
+    await typeCode('AZU-1');
+
+    expect(keyListeners).toHaveLength(0);
+    expect(screen.getByText(EMPTY_CART)).toBeOnTheScreen();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Cerrar' }));
+    await typeCode('AZU-1');
+
+    await expectTotals({ subtotal: '$187.90', tax: '$0.00', total: '$187.90' });
+  });
+
+  it('quien solo consulta el catálogo no tiene lector: sus teclas no se escuchan', async () => {
+    await renderSale(device(), [SEE_PRODUCTS, SEE_CUSTOMERS]);
+    await screen.findByRole('button', { name: `${SUGAR}, $187.90` });
+
+    await typeCode('AZU-1');
+
+    expect(keyListeners).toHaveLength(0);
+    expect(screen.queryByRole('button', { name: SCAN })).toBeNull();
+    expect(screen.queryByText(/Se agregó/)).toBeNull();
+  });
+
+  it('quien vende sin permiso sobre el catálogo también lee, del dispositivo', async () => {
+    const { api } = await renderSale(device(), [SELL]);
+    await tile(NOTEBOOK);
+
+    await typeCode('AZU-1');
+
+    await expectTotals({ subtotal: '$187.90', tax: '$0.00', total: '$187.90' });
+    expect(api.requestsTo('GET /products/')).toHaveLength(0);
+  });
+});
+
+describe('cámara del dispositivo', () => {
+  let clock: jest.SpyInstance;
+
+  beforeEach(() => {
+    clock = jest.spyOn(Date, 'now').mockImplementation(() => realNow() + clockAhead);
+  });
+
+  afterEach(() => clock.mockRestore());
+
+  /** La cámara pasa un buen rato sin entregar cuadros: eso no dice que el producto se retiró. */
+  const longSilence = () => {
+    clockAhead += TEN_MINUTES_MS;
+  };
+
+  it('no se enciende hasta que la persona lo pide', async () => {
+    const request = setCameraPermission({
+      ...CAMERA_GRANTED,
+      granted: false,
+      status: 'undetermined',
+    });
+    await renderSale(device());
+    await tile(NOTEBOOK);
+
+    expect(screen.queryByTestId(CAMERA)).toBeNull();
+    expect(request).not.toHaveBeenCalled();
+
+    await openCamera();
+
+    expect(request).toHaveBeenCalledTimes(1);
+  });
+
+  it('un código a la vista agrega su presentación y lo avisa en la misma ventana', async () => {
+    await renderSale(device());
+    await openCamera();
+
+    await showToCamera('CUA-C');
+
+    expect(await screen.findByText(`Se agregó ${SQUARED}.`)).toBeOnTheScreen();
+    // La ventana sigue abierta para el siguiente y dice cuánto lleva el carrito.
+    expect(screen.getByTestId(CAMERA)).toBeOnTheScreen();
+    expect(await screen.findByText('Carrito (1) · $60.00')).toBeOnTheScreen();
+    await expectTotals({ subtotal: '$51.72', tax: '$8.28', total: '$60.00' });
+  });
+
+  it('muchos cuadros del mismo código agregan una sola pieza', async () => {
+    await renderSale(device());
+    await openCamera();
+
+    for (let index = 0; index < 12; index += 1) {
+      await showToCamera('CUA-R');
+    }
+
+    expect(await screen.findByText('1 pza')).toBeOnTheScreen();
+    await expectTotals({ subtotal: '$50.00', tax: '$8.00', total: '$58.00' });
+  });
+
+  it('los cuadros que llegan juntos agregan una sola pieza', async () => {
+    await renderSale(device());
+    await openCamera();
+
+    await showTogether('CUA-R', 'CUA-R', 'CUA-R');
+
+    expect(await screen.findByText('1 pza')).toBeOnTheScreen();
+    await expectTotals({ subtotal: '$50.00', tax: '$8.00', total: '$58.00' });
+  });
+
+  it('esperar no suma otra pieza: una pausa larga de la cámara no rearma la lectura', async () => {
+    await renderSale(device());
+    await openCamera();
+    await showToCamera('CUA-R');
+
+    longSilence();
+    await showToCamera('CUA-R');
+    await showToCamera('CUA-R');
+    longSilence();
+    await showToCamera('CUA-R');
+
+    expect(await screen.findByText('1 pza')).toBeOnTheScreen();
+    await expectTotals({ subtotal: '$50.00', tax: '$8.00', total: '$58.00' });
+  });
+
+  it('solo «Escanear siguiente» suma otra pieza del mismo código', async () => {
+    await renderSale(device());
+    await openCamera();
+    expect(screen.queryByRole('button', { name: SCAN_NEXT })).toBeNull();
+    await showToCamera('CUA-R');
+    await showToCamera('CUA-R');
+
+    await scanNext();
+    await showToCamera('CUA-R');
+    await showToCamera('CUA-R');
+    await scanNext();
+    await showToCamera('CUA-R');
+
+    expect(await screen.findByText('3 pza')).toBeOnTheScreen();
+    expect(screen.getAllByRole('button', { name: `Retirar ${LINED} del carrito` })).toHaveLength(1);
+    await expectTotals({ subtotal: '$150.00', tax: '$24.00', total: '$174.00' });
+  });
+
+  it('con dos códigos a la vista se lee uno; el otro espera a «Escanear siguiente»', async () => {
+    await renderSale(device());
+    await openCamera();
+
+    for (let index = 0; index < 5; index += 1) {
+      await showToCamera('CUA-R');
+      await showToCamera('AZU-1');
+    }
+
+    await expectTotals({ subtotal: '$50.00', tax: '$8.00', total: '$58.00' });
+    expect(screen.queryByText('1 kg')).toBeNull();
+
+    await scanNext();
+    await showToCamera('AZU-1');
+    await showToCamera('CUA-R');
+
+    await expectTotals({ subtotal: '$237.90', tax: '$8.00', total: '$245.90' });
+    expect(screen.getByText('1 pza')).toBeOnTheScreen();
+    expect(screen.getByText('1 kg')).toBeOnTheScreen();
+  });
+
+  it('un código sin producto lo avisa en la ventana y no agrega nada', async () => {
+    await renderSale(device());
+    await openCamera();
+
+    await showToCamera('7501000000000');
+
+    expect(await screen.findByText(NOT_FOUND('7501000000000'))).toBeOnTheScreen();
+    expect(screen.getByText(EMPTY_CART)).toBeOnTheScreen();
+    expect(screen.getByTestId(CAMERA)).toBeOnTheScreen();
+  });
+
+  it('un código sin producto no cambia el carrito, por más que siga a la vista', async () => {
+    await renderSale(device());
+    await add(SUGAR);
+    await expectTotals({ subtotal: '$187.90', tax: '$0.00', total: '$187.90' });
+    await openCamera();
+
+    await showToCamera('7501000000000');
+    await screen.findByText(NOT_FOUND('7501000000000'));
+    longSilence();
+    await showToCamera('7501000000000');
+    await showToCamera('AZU-1');
+
+    // Tampoco pasa el código bueno que llegó detrás: la lectura sigue en pausa.
+    expect(screen.getByText(NOT_FOUND('7501000000000'))).toBeOnTheScreen();
+    expect(screen.getByText('1 kg')).toBeOnTheScreen();
+    await expectTotals({ subtotal: '$187.90', tax: '$0.00', total: '$187.90' });
+
+    await scanNext();
+    await showToCamera('CUA-R');
+
+    expect(await screen.findByText(`Se agregó ${LINED}.`)).toBeOnTheScreen();
+    await expectTotals({ subtotal: '$237.90', tax: '$8.00', total: '$245.90' });
+  });
+
+  it('si el código es de más de una presentación, cierra la cámara y pregunta cuál', async () => {
+    const db = device();
+    await seedSameCode(db);
+    await renderSale(db);
+    await openCamera();
+
+    await showToCamera('LAP-2');
+
+    expect(await screen.findByRole('button', { name: 'Agregar Borrador' })).toBeOnTheScreen();
+    expect(screen.queryByTestId(CAMERA)).toBeNull();
+    expect(screen.getByText(EMPTY_CART)).toBeOnTheScreen();
+
+    await fireEvent.press(screen.getByRole('button', { name: `Agregar ${PENCIL}` }));
+
+    expect(
+      await screen.findByRole('button', { name: `Retirar ${PENCIL} del carrito` }),
+    ).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: 'Retirar Borrador del carrito' })).toBeNull();
+  });
+
+  it('mientras se elige entre varias presentaciones no entra ninguna otra lectura', async () => {
+    const db = device();
+    await seedSameCode(db);
+    await renderSale(db);
+    await openCamera();
+
+    // El código ambiguo, repetido, y uno bueno detrás: todo en el mismo instante.
+    await showTogether('LAP-2', 'LAP-2', 'CUA-R');
+
+    expect(await screen.findByRole('button', { name: 'Agregar Borrador' })).toBeOnTheScreen();
+    expect(screen.queryByTestId(CAMERA)).toBeNull();
+    expect(screen.getByText(EMPTY_CART)).toBeOnTheScreen();
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Agregar Borrador' }));
+
+    // Entra solo lo elegido, una pieza.
+    expect(
+      await screen.findByRole('button', { name: 'Retirar Borrador del carrito' }),
+    ).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: `Retirar ${PENCIL} del carrito` })).toBeNull();
+    expect(screen.queryByRole('button', { name: `Retirar ${LINED} del carrito` })).toBeNull();
+    expect(screen.getAllByText(/^1 pza$/)).toHaveLength(1);
+
+    // Volver a abrir la cámara es pedir otra lectura: no arranca en pausa.
+    await openCamera();
+    expect(screen.queryByRole('button', { name: SCAN_NEXT })).toBeNull();
+    await showToCamera('CUA-R');
+    expect(await screen.findByText(`Se agregó ${LINED}.`)).toBeOnTheScreen();
+  });
+
+  it('con el permiso denegado no hay cámara ni lectura, y el catálogo sigue sirviendo', async () => {
+    const request = setCameraPermission({ ...CAMERA_GRANTED, granted: false, status: 'denied' });
+    await renderSale(device());
+    await openCamera();
+
+    expect(await screen.findByText('Sin permiso para usar la cámara')).toBeOnTheScreen();
+    expect(screen.queryByTestId(CAMERA)).toBeNull();
+    await fireEvent.press(button('Permitir la cámara'));
+    expect(request).toHaveBeenCalledTimes(1);
+
+    await fireEvent.press(button('Listo'));
+    await add(SUGAR);
+
+    await expectTotals({ subtotal: '$187.90', tax: '$0.00', total: '$187.90' });
+  });
+
+  it('con el permiso bloqueado ofrece abrir los ajustes y no vuelve a pedirlo', async () => {
+    const request = setCameraPermission({
+      ...CAMERA_GRANTED,
+      granted: false,
+      status: 'denied',
+      canAskAgain: false,
+    });
+    await renderSale(device());
+
+    await openCamera();
+
+    expect(await screen.findByRole('button', { name: 'Abrir ajustes' })).toBeOnTheScreen();
+    expect(screen.queryByTestId(CAMERA)).toBeNull();
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it('si el dispositivo no tiene cámara que sirva, lo dice', async () => {
+    await renderSale(device());
+    await openCamera();
+
+    await fireEvent(screen.getByTestId(CAMERA), 'mountError', { message: 'sin cámara' });
+
+    expect(await screen.findByText('La cámara no está disponible')).toBeOnTheScreen();
+    expect(screen.queryByTestId(CAMERA)).toBeNull();
+    expect(screen.getByText(EMPTY_CART)).toBeOnTheScreen();
+  });
+
+  it('cancelar apaga la cámara y deja el carrito como estaba', async () => {
+    await renderSale(device());
+    await add(SUGAR);
+    await expectTotals({ subtotal: '$187.90', tax: '$0.00', total: '$187.90' });
+    await openCamera();
+
+    await fireEvent.press(button('Listo'));
+
+    expect(screen.queryByTestId(CAMERA)).toBeNull();
+    await expectTotals({ subtotal: '$187.90', tax: '$0.00', total: '$187.90' });
+  });
+
+  it('al volver a abrirla no queda el aviso de la lectura anterior', async () => {
+    await renderSale(device());
+    await openCamera();
+    await showToCamera('7501000000000');
+    await screen.findByText(NOT_FOUND('7501000000000'));
+    await fireEvent.press(button('Listo'));
+
+    await openCamera();
+
+    expect(screen.queryByText(NOT_FOUND('7501000000000'))).toBeNull();
+  });
+
+  it('quien solo consulta el catálogo no tiene botón de escanear', async () => {
+    await renderSale(device(), [SEE_PRODUCTS, SEE_CUSTOMERS]);
+    await screen.findByRole('button', { name: `${SUGAR}, $187.90` });
+
+    expect(screen.queryByRole('button', { name: SCAN })).toBeNull();
+    expect(screen.queryByTestId(CAMERA)).toBeNull();
+  });
+
+  it('en el teléfono se escanea desde la barra del carrito', async () => {
+    await setWindowWidth(COMPACT_TEST_WIDTH);
+    await renderSale(device());
+    await tile(NOTEBOOK);
+
+    await openCamera();
+    await showToCamera('AZU-1');
+
+    // El total se ve en la ventana de la cámara y en la barra que queda debajo.
+    expect(await screen.findAllByText('Carrito (1) · $187.90')).toHaveLength(2);
+    await fireEvent.press(button('Listo'));
+    expect(await screen.findByRole('button', { name: 'Carrito (1) · $187.90' })).toBeOnTheScreen();
+  });
+
+  it('en una tableta angosta también, sin quitarle lugar al catálogo', async () => {
+    await setWindowWidth(EXPANDED_TEST_WIDTH);
+    await renderSale(device());
+    await tile(NOTEBOOK);
+
+    await openCamera();
+    await showToCamera('CUA-C');
+
+    expect(await screen.findByText(`Se agregó ${SQUARED}.`)).toBeOnTheScreen();
   });
 });

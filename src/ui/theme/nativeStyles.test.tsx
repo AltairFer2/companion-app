@@ -3,6 +3,7 @@
  * hace Metro para Android y revisa que las clases de los componentes se
  * conviertan en los estilos del tema. Las demás pruebas no cargan estilos.
  */
+import type { RenderResult } from '@testing-library/react-native';
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 import { execFileSync } from 'node:child_process';
 import path from 'node:path';
@@ -20,6 +21,7 @@ import { Icon } from '../icons/Icon';
 import { Tile } from '../data/Tile';
 import { Columns } from '../layout/Columns';
 import { NeonDivider } from '../neon/NeonDivider';
+import { CameraScanner } from '../scanner/CameraScanner';
 import { tailwindTheme as theme, THEME_NAMES, themeColor } from '../testing/tailwindTheme';
 import { COMPACT_TEST_WIDTH, EXPANDED_TEST_WIDTH } from '../testing/window';
 import { Text } from '../typography/Text';
@@ -48,6 +50,42 @@ const pixels = (value: string) => Number.parseInt(value, 10);
 /** Alto de diseño del mosaico de catálogo: 144 px en teléfono y 160 px en pantalla grande. */
 const TILE_HEIGHT_COMPACT = 144;
 const TILE_HEIGHT_EXPANDED = 160;
+
+/** Alto de diseño del recuadro de la cámara del lector de códigos. */
+const CAMERA_HEIGHT = 240;
+
+type Host = ReturnType<RenderResult['getByTestId']>;
+
+/** El lector abierto, con el aviso y la línea del carrito que le pone la venta. */
+const renderScanner = () =>
+  render(
+    <CameraScanner
+      caption="Carrito (1) · $10.00"
+      notice={{ tone: 'success', message: 'Se agregó Lápiz.' }}
+      onClose={jest.fn()}
+      onScan={jest.fn()}
+      testID="camera"
+      title="Escanear código"
+      visible
+    />,
+  );
+
+/** El recuadro negro donde se ve la cámara. */
+const cameraBox = () => screen.getByTestId('camera').parent as Host;
+
+/** El contenedor que acomoda la cámara y el resultado: sus hijos son las dos partes. */
+const scannerLayout = () => cameraBox().parent?.parent as Host;
+
+/** El primer contenedor, de adentro hacia afuera, que tiene ese estilo: sirve para la ventana. */
+function closestStyle(from: Host, key: 'maxWidth'): unknown {
+  for (let node: Host | null = from; node; node = node.parent) {
+    const value: unknown = StyleSheet.flatten(node.props.style)?.[key];
+    if (value !== undefined) {
+      return value;
+    }
+  }
+  return undefined;
+}
 
 describe('estilos nativos del tema', () => {
   let projectCss: string;
@@ -201,4 +239,60 @@ describe('estilos nativos del tema', () => {
 
     expect(screen.getByTestId('tile')).toHaveStyle({ height: TILE_HEIGHT_EXPANDED });
   });
+
+  it.each([
+    ['teléfono', COMPACT_TEST_WIDTH],
+    ['pantalla grande', EXPANDED_TEST_WIDTH],
+  ])('el recuadro de la cámara del lector tiene alto en %s', async (_size, width) => {
+    // Con una clase de alto que la escala no tenía, en Android el recuadro medía
+    // cero: la cámara se encendía y la vista previa no se veía.
+    native.vw[INTERNAL_SET](width);
+    await renderScanner();
+
+    expect(cameraBox()).toHaveStyle({ height: CAMERA_HEIGHT });
+  });
+
+  it('el lector apila la cámara y el resultado en teléfono y los pone lado a lado en pantalla ancha', async () => {
+    // Una tableta acostada es ancha pero baja: apilados, el aviso, el carrito y
+    // la ayuda quedaban ocultos bajo el pie de la ventana.
+    native.vw[INTERNAL_SET](COMPACT_TEST_WIDTH);
+    await renderScanner();
+    expect(scannerLayout()).toHaveStyle({ flexDirection: 'column' });
+    expect(scannerLayout().children).toHaveLength(2);
+
+    await act(async () => {
+      native.vw[INTERNAL_SET](EXPANDED_TEST_WIDTH);
+    });
+
+    expect(scannerLayout()).toHaveStyle({ flexDirection: 'row' });
+    // Las dos partes se reparten el ancho: ninguna se queda sin él.
+    for (const column of scannerLayout().children as Host[]) {
+      expect(column).toHaveStyle({ flexGrow: 1 });
+    }
+    expect(cameraBox()).toHaveStyle({ height: CAMERA_HEIGHT });
+    // La ventana se ensancha para que quepan las dos.
+    expect(closestStyle(cameraBox(), 'maxWidth')).toBe(pixels(theme.maxWidth['modal-lg']));
+  });
+
+  it.each([
+    ['teléfono', COMPACT_TEST_WIDTH],
+    ['pantalla grande', EXPANDED_TEST_WIDTH],
+  ])(
+    'en pausa, «Escanear siguiente» es la acción principal del lector en %s',
+    async (_size, width) => {
+      native.vw[INTERNAL_SET](width);
+      await renderScanner();
+
+      await fireEvent(screen.getByTestId('camera'), 'barcodeScanned', { data: 'P000018' });
+
+      const primary = { backgroundColor: nativeColor(themeColor('primary')) };
+      expect(screen.getByRole('button', { name: 'Escanear siguiente' })).toHaveStyle({
+        ...primary,
+        minHeight: pixels(theme.spacing.touch),
+      });
+      // Mientras hay pausa, cerrar es la acción secundaria.
+      expect(screen.getByRole('button', { name: 'Listo' })).not.toHaveStyle(primary);
+      expect(cameraBox()).toHaveStyle({ height: CAMERA_HEIGHT });
+    },
+  );
 });

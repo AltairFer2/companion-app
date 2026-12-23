@@ -7,6 +7,7 @@ import { DEFAULT_THEME } from '../theme/theme.types';
 export interface TailwindTheme {
   screens: { expanded: string };
   spacing: Record<string, string>;
+  maxWidth: Record<string, string>;
   fontSize: Record<string, [string, { lineHeight: string }]>;
 }
 

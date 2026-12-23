@@ -24,9 +24,15 @@ const config: ExpoConfig = {
     'expo-status-bar',
     'expo-font',
     'expo-secure-store',
-    // Solo se elige una foto de la galería (`ImageField`): la app no usa la
-    // cámara ni el micrófono, así que esos permisos no se piden.
-    ['expo-image-picker', { cameraPermission: false, microphonePermission: false }],
+    // Solo se elige una foto de la galería (`ImageField`). `microphonePermission:
+    // false` además bloquea el micrófono para toda la app. La cámara no se
+    // bloquea aquí: ese bloqueo también es de toda la app y dejaría sin permiso
+    // al lector de códigos.
+    ['expo-image-picker', { microphonePermission: false }],
+    // Lector de códigos con la cámara (`CameraScanner`). Solo vista previa: sin
+    // micrófono ni grabación. `microphonePermission` es el texto de iOS, que
+    // está fuera de alcance; en Android el sistema muestra el suyo.
+    ['expo-camera', { microphonePermission: false, recordAudioAndroid: false }],
     // Selector de cuentas de Google en Android. Sin opciones toma la
     // configuración de `google-services.json`.
     '@react-native-google-signin/google-signin',

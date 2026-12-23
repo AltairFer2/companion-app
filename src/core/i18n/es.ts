@@ -467,7 +467,35 @@ export const es = {
   'sales.pos.unitPrice': '{price} c/u',
   'sales.pos.unconfirmed': 'Por confirmar',
   'sales.pos.wholeOnly': 'Se vende por pieza: sin decimales.',
+  'sales.scan.added': 'Se agregó {name}.',
+  'sales.scan.ambiguous': 'Varios productos tienen el código «{code}». Elige cuál agregar.',
+  'sales.scan.ambiguousTitle': 'Código «{code}»',
+  'sales.scan.failed': 'No se pudo buscar el código «{code}» en el dispositivo.',
+  'sales.scan.hintCamera': 'También puedes leer su código con la cámara.',
+  'sales.scan.hintKeyboard': 'También puedes leer su código con el lector.',
+  'sales.scan.notFound': 'Ningún producto activo tiene el código «{code}». No se agregó nada.',
+  'sales.scan.notReady':
+    'El catálogo todavía no está en el dispositivo: no se puede buscar el código «{code}».',
+  'sales.scan.open': 'Escanear',
+  'sales.scan.title': 'Escanear código',
   'sales.title': 'Ventas',
+
+  'scanner.allow': 'Permitir la cámara',
+  'scanner.blockedDescription':
+    'El permiso de la cámara está bloqueado para esta app. Actívalo en los ajustes del dispositivo para leer códigos.',
+  'scanner.deniedDescription':
+    'Para leer códigos hace falta la cámara. Solo se usa mientras esta ventana está abierta y no se guardan fotos.',
+  'scanner.deniedTitle': 'Sin permiso para usar la cámara',
+  'scanner.done': 'Listo',
+  'scanner.hint': 'Acerca el código a la cámara. Se lee un código a la vez.',
+  'scanner.hintPaused':
+    'Lectura en pausa. Toca «Escanear siguiente» para leer otro código o el mismo otra vez.',
+  'scanner.next': 'Escanear siguiente',
+  'scanner.openSettings': 'Abrir ajustes',
+  'scanner.preparing': 'Preparando la cámara…',
+  'scanner.unavailableDescription':
+    'No se encontró una cámara que se pueda usar en este dispositivo. Puedes buscar el producto por nombre o SKU.',
+  'scanner.unavailableTitle': 'La cámara no está disponible',
 
   'search.clear': 'Borrar búsqueda',
   'search.placeholder': 'Buscar',

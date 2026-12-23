@@ -162,6 +162,9 @@ module.exports = {
       sidebar: '264px',
       // Panel lateral de una pantalla, como el carrito junto al catálogo.
       aside: '380px',
+      // Alto del recuadro de la cámara del lector de códigos. Cabe también en
+      // una tableta acostada, que es ancha pero baja.
+      camera: '240px',
     },
     maxWidth: {
       none: 'none',
