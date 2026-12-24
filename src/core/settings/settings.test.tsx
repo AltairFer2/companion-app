@@ -2,11 +2,16 @@
  * Lo que cada quien ajusta: su perfil, el tema ligado a su cuenta y los datos
  * del negocio, contra una API simulada.
  */
+import type { CrudEntry } from '@powersync/common';
+import { UpdateType } from '@powersync/common';
 import { fireEvent, screen, waitFor } from '@testing-library/react-native';
 import type { ImagePickerResult } from 'expo-image-picker';
 import { launchImageLibraryAsync } from 'expo-image-picker';
 
 import type { SessionSummary } from '@/core/api';
+import type { LocalTable } from '@/core/sync';
+import { LeaveGuardProvider, SyncProvider } from '@/core/sync';
+import { TestDatabase } from '@/core/sync/testDatabase';
 import type { FakeHandler } from '@/core/testing';
 import { createGrant, createSignedInStore, createSummary, renderWithApp } from '@/core/testing';
 import { ThemeToggle } from '@/ui';
@@ -351,6 +356,89 @@ describe('Tus negocios', () => {
     await waitFor(() => expect(api.requestsTo('POST /auth/switch/')).toHaveLength(1));
     expect(api.requestsTo('POST /auth/switch/')[0]?.body).toEqual({
       business: { name: 'Ferretería El Clavo', business_type_id: 2, time_zone_id: 1 },
+    });
+  });
+
+  describe('con cambios sin subir en el negocio actual', () => {
+    const BRANDS: LocalTable = {
+      table: 'ope_marca',
+      fields: { name: { column: 'nombre', type: 'text' } },
+    };
+    const LEAVE_DIALOG = 'sync-leave-dialog';
+    const ENTER = { name: 'Entrar a Papelería Sol' };
+
+    /** El perfil con la base del negocio abierta y un guardado que no ha subido. */
+    async function renderWithPending() {
+      const db = new TestDatabase([BRANDS]);
+      db.enqueue([
+        {
+          table: 'ope_marca',
+          id: 'marca-1',
+          op: UpdateType.PUT,
+          opData: { nombre: 'Norma', id_estatus_fk: 1 },
+          clientId: 1,
+        } as unknown as CrudEntry,
+      ]);
+      const { store, api } = await createSignedInStore([], {
+        'PATCH /auth/me/': saveProfile,
+        'POST /auth/switch/': () => ({ body: OTHER_BUSINESS }),
+        'GET /catalogs/': CATALOGS,
+        'POST /sync/token/': () => ({
+          body: { token: 't', expires_at: '2026-12-18T12:15:00Z', endpoint: 'http://ps.test' },
+        }),
+      });
+      await renderWithApp(
+        <LeaveGuardProvider>
+          <SyncProvider
+            dbName="prueba"
+            onLocalChange={jest.fn()}
+            open={() => db.opened()}
+            resources={[['/brands/', BRANDS]]}
+          >
+            <ProfileScreen />
+          </SyncProvider>
+        </LeaveGuardProvider>,
+        store,
+      );
+      await screen.findByRole('button', ENTER);
+      return { api, db };
+    }
+
+    it('antes de entrar a otro negocio pregunta, y cancelar no cambia de negocio', async () => {
+      const { api } = await renderWithPending();
+
+      await fireEvent.press(screen.getByRole('button', ENTER));
+
+      expect(await screen.findByTestId(LEAVE_DIALOG)).toBeOnTheScreen();
+      expect(screen.getByRole('button', { name: 'Sincronizar antes' })).toBeOnTheScreen();
+      expect(api.requestsTo('POST /auth/switch/')).toHaveLength(0);
+      await fireEvent.press(screen.getByRole('button', { name: 'Cancelar' }));
+      expect(screen.queryByTestId(LEAVE_DIALOG)).toBeNull();
+      expect(api.requestsTo('POST /auth/switch/')).toHaveLength(0);
+    });
+
+    it('«Cambiar de todos modos» entra al otro negocio y deja la cola de este en su base', async () => {
+      const { api, db } = await renderWithPending();
+      await fireEvent.press(screen.getByRole('button', ENTER));
+      await screen.findByTestId(LEAVE_DIALOG);
+
+      await fireEvent.press(screen.getByRole('button', { name: 'Cambiar de todos modos' }));
+
+      await waitFor(() => expect(api.requestsTo('POST /auth/switch/')).toHaveLength(1));
+      await waitFor(() => expect(db.closed).toBe(true));
+      expect(db.cleared).toBe(false);
+      expect(db.queued).toHaveLength(1);
+    });
+
+    it('registrar otro negocio también pregunta antes de abrir su formulario', async () => {
+      await renderWithPending();
+
+      await fireEvent.press(screen.getByRole('button', { name: 'Agregar negocio' }));
+
+      expect(await screen.findByTestId(LEAVE_DIALOG)).toBeOnTheScreen();
+      expect(screen.queryByLabelText('Nombre del negocio (obligatorio)')).toBeNull();
+      await fireEvent.press(screen.getByRole('button', { name: 'Cambiar de todos modos' }));
+      expect(await screen.findByLabelText('Nombre del negocio (obligatorio)')).toBeOnTheScreen();
     });
   });
 });

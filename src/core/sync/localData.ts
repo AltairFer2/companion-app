@@ -10,6 +10,7 @@ import {
   STATUS_INACTIVE,
   toApiPayload,
   toLocalColumns,
+  VERSION_COLUMN,
 } from './rows';
 import type { LocalChild, LocalTable } from './types';
 
@@ -204,6 +205,18 @@ export async function readRow<Result>(
   return result as Result;
 }
 
+/**
+ * Los registros activos de un recurso que nacieron en este dispositivo y todavía
+ * no bajan del servidor: no traen la versión, que solo pone la API.
+ */
+export async function readUnsyncedIds(db: DBGetUtils, local: LocalTable): Promise<string[]> {
+  const rows = await db.getAll<{ id: string }>(
+    `SELECT id FROM ${quoted(local.table)} WHERE ${quoted(VERSION_COLUMN)} IS NULL AND ${quoted(STATUS_COLUMN)} = ? ORDER BY id`,
+    [STATUS_ACTIVE],
+  );
+  return rows.map((row) => row.id);
+}
+
 /** Identificador para un registro que nace en el dispositivo. */
 export async function newId(tx: Pick<LockContext, 'get'>): Promise<string> {
   // PowerSync trae uuid() en su SQLite: la app genera la llave y la API la respeta.
@@ -324,6 +337,55 @@ export async function saveRow(
     }
     return recordId;
   });
+}
+
+const POSITION_DIGITS = 4;
+
+/**
+ * Da de alta un registro que ya trae su identificador, con sus hijas en el orden
+ * capturado. Es para lo que solo se crea y nunca se edita, como una venta: su
+ * identificador nace antes de guardarla, para que repetir el guardado no la
+ * duplique.
+ *
+ * La API pone sus propios ids a las hijas de un registro así. Los de aquí solo
+ * viven hasta que baja el registro del servidor: llevan la posición para que la
+ * cola las mande en el orden en que se capturaron.
+ */
+export async function createRow(
+  db: CommonPowerSyncDatabase,
+  local: LocalTable,
+  id: string,
+  body: Readonly<Record<string, unknown>>,
+): Promise<void> {
+  await db.writeTransaction((tx) => createRowIn(tx, local, id, body));
+}
+
+/** `createRow` dentro de una transacción que ya está abierta. */
+export async function createRowIn(
+  tx: LockContext,
+  local: LocalTable,
+  id: string,
+  body: Readonly<Record<string, unknown>>,
+): Promise<void> {
+  await insert(tx, local.table, {
+    id,
+    ...toLocalColumns(local.fields, body),
+    [STATUS_COLUMN]: STATUS_ACTIVE,
+  });
+  for (const [field, child] of Object.entries(local.children ?? {})) {
+    const items = Array.isArray(body[field]) ? (body[field] as Row[]) : [];
+    for (const [index, item] of items.entries()) {
+      const position = String(index).padStart(POSITION_DIGITS, '0');
+      await insert(tx, child.table, {
+        id: `${id}:${field}:${position}`,
+        ...(child.kind === 'rows'
+          ? toLocalColumns(child.fields, item)
+          : { [child.valueColumn]: item }),
+        [child.parentColumn]: id,
+        [STATUS_COLUMN]: STATUS_ACTIVE,
+      });
+    }
+  }
 }
 
 /** Inactiva un registro en el dispositivo. En la app nada se borra. */

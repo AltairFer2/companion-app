@@ -320,7 +320,9 @@ describe('paso de la base en claro a la cifrada', () => {
 
       expect(device.steps).toEqual([]);
       expectDiscarded(device);
-      await waitFor(() => expect(plain.cleared).toBe(true));
+      // Su cola no alcanzó a subir: la base en claro se cierra y se conserva con ella.
+      await waitFor(() => expect(plain.closed).toBe(true));
+      expect(plain.cleared).toBe(false);
     });
 
     it('durante la descarga de la base cifrada: se descarta con su llave y no pide nada con la sesión nueva', async () => {

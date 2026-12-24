@@ -12,7 +12,7 @@ import { modules } from '@/modules';
 import { SaleProvider } from '@/modules/sales';
 import { profileIcon } from '@/core/settings';
 import type { LocalResources } from '@/core/sync';
-import { SyncProvider } from '@/core/sync';
+import { LeaveGuardProvider, SyncProvider, useLeaveGuard } from '@/core/sync';
 import { resourceKeys } from '@/resources';
 import { AppShell, Button, LoadingState, Screen, ThemeToggle } from '@/ui';
 
@@ -42,13 +42,26 @@ function PreloadCatalogs() {
   return null;
 }
 
+/** Cierra la sesión. Si la base tiene cambios sin subir, antes pregunta qué hacer con ellos. */
+function SignOutButton() {
+  const store = useSessionStore();
+  const leave = useLeaveGuard();
+  return (
+    <Button
+      icon="logout"
+      label={t('auth.signOut')}
+      onPress={() => leave('signOut', () => void store.signOut())}
+      variant="ghost"
+    />
+  );
+}
+
 /**
  * Marco de las pantallas con sesión: menú según permisos, negocio y persona.
  * Sin sesión manda al inicio de sesión.
  */
 export function ProtectedLayout() {
   const session = useSession();
-  const store = useSessionStore();
   const router = useRouter();
   const pathname = usePathname();
   const can = usePermissions();
@@ -77,38 +90,33 @@ export function ProtectedLayout() {
   // pantalla a otra ni al girar el dispositivo, que cambia el marco de tamaño.
   return (
     <SaleProvider>
-      <AppShell
-        activeKey={activeEntryKey(entries, pathname)}
-        entries={entries}
-        headerActions={<ThemeToggle />}
-        logoUrl={mediaUrl(business.logo_url)}
-        menuFooter={
-          <Button
-            icon="logout"
-            label={t('auth.signOut')}
-            onPress={() => void store.signOut()}
-            variant="ghost"
-          />
-        }
-        onNavigate={(entry) => router.push(entry.href)}
-        onProfilePress={() => router.push(PROFILE_PATH)}
-        title={business.name}
-        user={{
-          name: user.name,
-          role: role.name,
-          avatarUrl: mediaUrl(user.photo_url),
-          avatarIcon: profileIcon(user.icon),
-        }}
-      >
-        <SyncProvider
-          dbName={`companion_${getConfig().env}`}
-          onLocalChange={refreshLocal}
-          resources={LOCAL_RESOURCES}
+      <LeaveGuardProvider>
+        <AppShell
+          activeKey={activeEntryKey(entries, pathname)}
+          entries={entries}
+          headerActions={<ThemeToggle />}
+          logoUrl={mediaUrl(business.logo_url)}
+          menuFooter={<SignOutButton />}
+          onNavigate={(entry) => router.push(entry.href)}
+          onProfilePress={() => router.push(PROFILE_PATH)}
+          title={business.name}
+          user={{
+            name: user.name,
+            role: role.name,
+            avatarUrl: mediaUrl(user.photo_url),
+            avatarIcon: profileIcon(user.icon),
+          }}
         >
-          <PreloadCatalogs />
-          <Slot />
-        </SyncProvider>
-      </AppShell>
+          <SyncProvider
+            dbName={`companion_${getConfig().env}`}
+            onLocalChange={refreshLocal}
+            resources={LOCAL_RESOURCES}
+          >
+            <PreloadCatalogs />
+            <Slot />
+          </SyncProvider>
+        </AppShell>
+      </LeaveGuardProvider>
     </SaleProvider>
   );
 }

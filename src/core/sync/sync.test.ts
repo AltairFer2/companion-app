@@ -128,6 +128,7 @@ describe('esquema local', () => {
       'local_envio_pendiente',
       'local_paso_a_cifrada',
       'local_rechazo',
+      'local_rechazo_por_atender',
       'local_version_aceptada',
       'ope_marca',
       'ope_producto',
@@ -137,6 +138,7 @@ describe('esquema local', () => {
     // Lo que la cola guarda para sí no baja ni sube.
     expect(byName.get('local_envio_pendiente')?.localOnly).toBe(true);
     expect(byName.get('local_version_aceptada')?.localOnly).toBe(true);
+    expect(byName.get('local_rechazo_por_atender')?.localOnly).toBe(true);
     expect(byName.get('ope_producto')?.localOnly).toBe(false);
     const products = byName.get('ope_producto');
     expect(products?.trackMetadata).toBe(true);

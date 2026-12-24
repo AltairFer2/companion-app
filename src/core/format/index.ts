@@ -16,6 +16,14 @@ const dateFormat = new Intl.DateTimeFormat(LOCALE, {
   month: '2-digit',
   year: 'numeric',
 });
+const dateTimeFormat = new Intl.DateTimeFormat(LOCALE, {
+  day: '2-digit',
+  month: '2-digit',
+  year: 'numeric',
+  hour: '2-digit',
+  minute: '2-digit',
+  hourCycle: 'h23',
+});
 /** Una fecha sin hora, como la entrega la API: `2026-12-31`. */
 const DATE_ONLY = /^(\d{4})-(\d{2})-(\d{2})$/;
 
@@ -74,4 +82,12 @@ export function formatDate(value: string | null | undefined): string {
     ? new Date(Number(parts[1]), Number(parts[2]) - 1, Number(parts[3]))
     : new Date(value);
   return Number.isNaN(date.getTime()) ? t('common.emptyValue') : dateFormat.format(date);
+}
+
+/** Un momento con su hora, en la del dispositivo: «31/12/2026, 14:05». */
+export function formatDateTime(value: string | null | undefined): string {
+  const date = value ? new Date(value) : null;
+  return !date || Number.isNaN(date.getTime())
+    ? t('common.emptyValue')
+    : dateTimeFormat.format(date);
 }

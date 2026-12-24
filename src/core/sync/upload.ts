@@ -9,7 +9,7 @@ import { childPayload } from './localData';
 import type { LocalRow } from './rows';
 import { STATUS_ACTIVE, STATUS_COLUMN, STATUS_INACTIVE, toApiPayload } from './rows';
 import { ACCEPTED_TABLE, SENT_TABLE } from './schema';
-import type { LocalChild, LocalTable, RejectedChange } from './types';
+import type { LocalChild, LocalTable, RejectedChange, RejectedOperation } from './types';
 
 /**
  * Sube la cola de cambios hechos sin conexión a `/sync/upload/`.
@@ -377,6 +377,19 @@ async function send(
   }
 }
 
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+
+function sentOf(operation: SyncOperation, error: Record<string, unknown>): RejectedOperation {
+  return {
+    action: operation.action,
+    payload: operation.payload ?? {},
+    fields: isRecord(error.fields) ? Object.keys(error.fields) : [],
+    data: isRecord(error.data) ? error.data : {},
+  };
+}
+
 function rejectionOf(operation: SyncOperation, result: UploadResult): RejectedChange {
   const error = result.error ?? {};
   return {
@@ -384,6 +397,7 @@ function rejectionOf(operation: SyncOperation, result: UploadResult): RejectedCh
     id: operation.id,
     code: typeof error.code === 'string' ? error.code : 'error',
     message: typeof error.message === 'string' ? error.message : '',
+    sent: sentOf(operation, error),
   };
 }
 

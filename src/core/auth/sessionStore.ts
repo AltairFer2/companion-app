@@ -26,7 +26,15 @@ const BUSINESS_SELECTION_REQUIRED = 'seleccion_de_negocio_requerida';
 export type SessionState =
   /** Al abrir la app, mientras se intenta recuperar la sesión guardada. */
   | { status: 'restoring' }
-  | { status: 'signedOut'; notice?: string }
+  | {
+      status: 'signedOut';
+      notice?: string;
+      /**
+       * Cambios sin subir que la sesión que acaba de terminar dejó guardados en este
+       * equipo. Suben cuando esa cuenta vuelve a entrar aquí.
+       */
+      keptChanges?: number;
+    }
   /** La persona ya se identificó con Google pero no pertenece a ningún negocio. */
   | { status: 'registrationRequired' }
   /** La persona pertenece a varios negocios y debe elegir a cuál entrar. */
@@ -205,6 +213,16 @@ export class SessionStore implements TokenSource {
     await this.closeOnServer();
     await this.identity.signOut().catch(() => undefined);
     await this.close();
+  }
+
+  /**
+   * La base de la sesión que terminó se conservó con cambios sin subir: la
+   * pantalla de acceso lo dice. Si ya se abrió otra sesión, no hay a quién decirlo.
+   */
+  reportKeptChanges(count: number): void {
+    if (this.state.status === 'signedOut') {
+      this.setState({ ...this.state, keptChanges: count });
+    }
   }
 
   /** Cambia el perfil de la persona (nombre, foto o icono, portada, tema). */

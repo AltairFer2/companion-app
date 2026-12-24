@@ -34,6 +34,21 @@ export const es = {
   'sync.rejectedConfirm': 'Entendido',
   'sync.keptOnSignOut':
     'Cerraste sesión con cambios sin subir ({count}). Se conservan cifrados en este dispositivo y se subirán cuando vuelvas a entrar con esta cuenta en este negocio.',
+  'sync.keptRejection':
+    'El servidor no registró una venta que ya se cobró. Quedó guardada en este dispositivo: revísala en Productos.',
+  'sync.leave.offline': 'No hay conexión: ahora no se puede sincronizar.',
+  'sync.leave.signOutLeave': 'Salir y dejar pendientes en este dispositivo',
+  'sync.leave.signOutMessage':
+    'Este dispositivo tiene cambios que no han subido al servidor ({count}). Si sales, se quedan guardados aquí y subirán cuando vuelvas a entrar con esta cuenta en este equipo.',
+  'sync.leave.signOutSync': 'Sincronizar y salir',
+  'sync.leave.signOutTitle': 'Hay cambios sin subir',
+  'sync.leave.stillPending':
+    'Todavía quedan pendientes. Los que el servidor no registró no suben solos: revísalos en Productos.',
+  'sync.leave.switchLeave': 'Cambiar de todos modos',
+  'sync.leave.switchMessage':
+    'Este negocio tiene cambios que no han subido al servidor ({count}). Si cambias de negocio, se quedan guardados en este dispositivo y subirán cuando vuelvas a este negocio.',
+  'sync.leave.switchSync': 'Sincronizar antes',
+  'sync.leave.switchTitle': 'Hay cambios sin subir',
 
   'app.name': 'Companion Mitsu',
 
@@ -59,6 +74,8 @@ export const es = {
   'auth.secureNote': 'Entras con tu cuenta de Google: aquí no se guarda ninguna contraseña.',
   'auth.select.subtitle': 'Tu cuenta pertenece a más de un negocio.',
   'auth.select.title': '¿A qué negocio quieres entrar?',
+  'auth.keptChanges':
+    'En este equipo quedaron guardados cambios sin subir de la cuenta que salió ({count}). Subirán cuando esa cuenta vuelva a entrar aquí.',
   'auth.sessionExpired': 'Tu sesión venció. Inicia sesión de nuevo.',
   'auth.signInAgain': 'Vuelve a iniciar sesión con Google para continuar.',
   'auth.signInHelp':

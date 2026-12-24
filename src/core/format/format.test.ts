@@ -1,4 +1,4 @@
-import { formatDate, formatDecimal, formatMoney, formatRate } from './index';
+import { formatDate, formatDateTime, formatDecimal, formatMoney, formatRate } from './index';
 
 describe('formatos', () => {
   it('muestra el dinero con separadores y dos decimales', () => {
@@ -15,6 +15,16 @@ describe('formatos', () => {
     expect(formatDate('2027-01-05')).toBe('05/01/2027');
     expect(formatDate(null)).toBe('—');
     expect(formatDate('no-es-fecha')).toBe('—');
+  });
+
+  it('muestra un momento con su hora, en la del dispositivo', () => {
+    // Armado con la hora local, para que no dependa de la zona de quien corre la prueba.
+    const moment = new Date(2026, 11, 31, 14, 5).toISOString();
+
+    expect(formatDateTime(moment)).toBe('31/12/2026, 14:05');
+    expect(formatDateTime(new Date(2027, 0, 5, 0, 7).toISOString())).toBe('05/01/2027, 00:07');
+    expect(formatDateTime(null)).toBe('—');
+    expect(formatDateTime('no-es-fecha')).toBe('—');
   });
 });
 

@@ -67,6 +67,12 @@ export interface LocalTable {
   children?: Readonly<Record<string, LocalChild>>;
   lookups?: Readonly<Record<string, LocalLookup>>;
   /**
+   * Columnas que también bajan de esta tabla y que este recurso no muestra, no
+   * cambia y no sube. Las lee otra parte de la app con su propia definición: la
+   * venta, el descuento del cliente; el cobro, el folio que asignó el servidor.
+   */
+  readOnly?: LocalFields;
+  /**
    * Campos que la API calcula de otros, como `is_service` del tipo de producto.
    * Se calculan al leer; al guardar se convierten con `prepare`.
    */
@@ -91,6 +97,12 @@ export interface LocalTable {
    * una vez para que existan; llegan al dispositivo por sincronización.
    */
   seededOnList?: boolean;
+  /**
+   * Lo que la API rechaza de este recurso se guarda completo en el dispositivo
+   * hasta que alguien lo atiende. Es para lo que no puede irse con un aviso
+   * pasajero: una venta que ya se cobró.
+   */
+  keepsRejections?: boolean;
 }
 
 /** Un cambio que el servidor no aceptó, para avisarle a la persona. */
@@ -99,4 +111,19 @@ export interface RejectedChange {
   id: string;
   code: string;
   message: string;
+  /**
+   * Lo que se mandó y lo que la API contestó de más. No lo trae un cambio que la
+   * app no llegó a mandar.
+   */
+  sent?: RejectedOperation;
+}
+
+/** La operación rechazada, con lo que hace falta para dejar constancia o repetirla. */
+export interface RejectedOperation {
+  action: 'create' | 'update' | 'deactivate';
+  payload: Readonly<Record<string, unknown>>;
+  /** Los campos que la API señaló como inválidos. */
+  fields: readonly string[];
+  /** Datos del error, como los dos totales de una venta que ya no coincide. */
+  data: Readonly<Record<string, unknown>>;
 }

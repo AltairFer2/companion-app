@@ -7,6 +7,7 @@ import type {
   PowerSyncDBListener,
   SyncStatus,
 } from '@powersync/common';
+import { UpdateType } from '@powersync/common';
 
 import type {
   EncryptedTarget,
@@ -22,7 +23,8 @@ import type { ReadLocal } from './upload';
 /**
  * Solo para las pruebas: lo que la app usa de PowerSync, sobre un SQLite de
  * verdad en memoria (`node:sqlite`) con las tablas que arma `buildSchema`. Los
- * disparadores de PowerSync no corren aquí: la cola se llena a mano.
+ * disparadores de PowerSync no corren aquí: la cola se llena a mano, o con
+ * `tracksWrites`, que apunta lo que cada transacción de escritura cambió.
  */
 
 type Params = readonly unknown[];
@@ -68,11 +70,20 @@ interface PendingTransaction {
   complete: jest.Mock<Promise<void>, []>;
 }
 
+type TableRows = Map<string, Record<string, SqlValue>>;
+
+/** Tablas que no pasan por la cola: las del dispositivo y la cola misma. */
+const DEVICE_TABLE_PREFIX = 'local_';
+const QUEUE_TABLE = 'ps_crud';
+const METADATA = '_metadata';
+
 /** Lo que vive en el archivo: lo comparten todas las instancias abiertas sobre él. */
 interface TestFile {
   sqlite: DatabaseSync;
   pending: PendingTransaction[];
   lastTransaction: number;
+  /** El número de la última entrada que `tracksWrites` puso en la cola. */
+  lastEntry: number;
 }
 
 function createFile(tables: readonly LocalTable[]): TestFile {
@@ -86,7 +97,7 @@ function createFile(tables: readonly LocalTable[]): TestFile {
   }
   // La cola de PowerSync: una fila por cambio, agrupadas por transacción.
   sqlite.exec('CREATE TABLE ps_crud (id INTEGER PRIMARY KEY, tx_id INTEGER, data TEXT)');
-  return { sqlite, pending: [], lastTransaction: 0 };
+  return { sqlite, pending: [], lastTransaction: 0, lastEntry: 0 };
 }
 
 export class TestDatabase {
@@ -125,6 +136,12 @@ export class TestDatabase {
   checkpointRequests = 0;
   /** Con esto, la espera de un punto de control queda pendiente hasta `confirmCheckpoints`. */
   holdsCheckpoints = false;
+  /**
+   * Con esto, cada transacción de escritura deja en la cola lo que cambió en las
+   * tablas que bajan, como los disparadores de PowerSync: un `PUT` por fila nueva y
+   * un `PATCH` con las columnas que cambiaron.
+   */
+  tracksWrites = false;
 
   /**
    * `label`: con qué nombre se abrió, para saber qué base expone la app.
@@ -176,14 +193,66 @@ export class TestDatabase {
   }
 
   async writeTransaction<T>(callback: (tx: TestDatabase) => Promise<T>): Promise<T> {
+    const before = this.tracksWrites ? this.syncedRows() : null;
     this.file.sqlite.exec('BEGIN');
     try {
       const result = await callback(this);
       this.file.sqlite.exec('COMMIT');
+      if (before) {
+        this.enqueueChanges(before);
+      }
       return result;
     } catch (error) {
       this.file.sqlite.exec('ROLLBACK');
       throw error;
+    }
+  }
+
+  /** Las filas de las tablas que bajan, por tabla y por id. */
+  private syncedRows(): Map<string, TableRows> {
+    const tables = this.file.sqlite
+      .prepare("SELECT name FROM sqlite_master WHERE type = 'table'")
+      .all() as { name: string }[];
+    const rows = new Map<string, TableRows>();
+    for (const { name } of tables) {
+      if (name === QUEUE_TABLE || name.startsWith(DEVICE_TABLE_PREFIX)) {
+        continue;
+      }
+      const found = this.file.sqlite.prepare(`SELECT * FROM "${name}"`).all() as Record<
+        string,
+        SqlValue
+      >[];
+      rows.set(name, new Map(found.map((row) => [String(row.id), row])));
+    }
+    return rows;
+  }
+
+  /** Pone en la cola, como una sola transacción, lo que cambió desde `before`. */
+  private enqueueChanges(before: Map<string, TableRows>): void {
+    const crud: CrudEntry[] = [];
+    for (const [table, rows] of this.syncedRows()) {
+      for (const [id, row] of rows) {
+        const previous = before.get(table)?.get(id);
+        const { id: _id, [METADATA]: metadata, ...columns } = row;
+        const changed = Object.entries(columns).filter(([name, value]) =>
+          previous ? previous[name] !== value : value !== null,
+        );
+        if (previous && changed.length === 0 && previous[METADATA] === metadata) {
+          continue;
+        }
+        this.file.lastEntry += 1;
+        crud.push({
+          table,
+          id,
+          op: previous ? UpdateType.PATCH : UpdateType.PUT,
+          opData: Object.fromEntries(changed),
+          clientId: this.file.lastEntry,
+          metadata: typeof metadata === 'string' ? metadata : undefined,
+        } as CrudEntry);
+      }
+    }
+    if (crud.length > 0) {
+      this.enqueue(crud);
     }
   }
 
@@ -348,6 +417,11 @@ export class TestDatabase {
 
   async getNextCrudTransaction(): Promise<PendingTransaction | null> {
     return this.file.pending[0] ?? null;
+  }
+
+  /** Las transacciones que esperan en la cola, en orden. */
+  get queued(): readonly PendingTransaction[] {
+    return this.file.pending;
   }
 
   get powerSync(): CommonPowerSyncDatabase {

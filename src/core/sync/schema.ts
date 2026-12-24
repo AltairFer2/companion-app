@@ -38,6 +38,7 @@ function collectColumns(tables: readonly LocalTable[]): Map<string, Columns> {
   };
   for (const local of tables) {
     addFields(columnsOf(local.table), local.fields);
+    addFields(columnsOf(local.table), local.readOnly ?? {});
     for (const child of Object.values(local.children ?? {})) {
       const columns = columnsOf(child.table);
       columns.set(child.parentColumn, 'text');
@@ -68,11 +69,15 @@ function collectColumns(tables: readonly LocalTable[]): Map<string, Columns> {
  *   queda otra constancia de que el cambio no se guardó.
  * - `TRANSITION_TABLE`: en la base cifrada que nace de ese paso, de quién es y
  *   si ya se verificó.
+ * - `KEPT_TABLE`: lo que la API rechazó de un recurso que guarda sus rechazos
+ *   (`LocalTable.keepsRejections`), completo y con el motivo, hasta que alguien
+ *   lo atiende. Nada se borra de aquí: cada registro cambia de estado.
  */
 export const SENT_TABLE = 'local_envio_pendiente';
 export const ACCEPTED_TABLE = 'local_version_aceptada';
 export const REJECTED_TABLE = 'local_rechazo';
 export const TRANSITION_TABLE = 'local_paso_a_cifrada';
+export const KEPT_TABLE = 'local_rechazo_por_atender';
 
 const DEVICE_TABLES: Record<string, Table> = {
   [SENT_TABLE]: new Table(
@@ -89,6 +94,20 @@ const DEVICE_TABLES: Record<string, Table> = {
   ),
   [TRANSITION_TABLE]: new Table(
     { dueno: column.text, verificada: column.integer },
+    { localOnly: true },
+  ),
+  [KEPT_TABLE]: new Table(
+    {
+      tabla: column.text,
+      registro: column.text,
+      carga: column.text,
+      codigo: column.text,
+      mensaje: column.text,
+      datos: column.text,
+      rechazado_en: column.text,
+      estado: column.text,
+      resuelto_en: column.text,
+    },
     { localOnly: true },
   ),
 };

@@ -277,6 +277,30 @@ describe('SessionStore', () => {
       });
     });
 
+    it('lo que la sesión cerrada dejó guardado en el equipo queda dicho para la pantalla de acceso', async () => {
+      const { store } = setup(
+        {
+          'POST /auth/refresh/': () => ({ body: createGrant() }),
+          'POST /auth/logout/': () => ({ status: 204 }),
+        },
+        'refresh-0',
+      );
+      await store.restore();
+      const listener = jest.fn();
+      store.subscribe(listener);
+
+      // Con la sesión abierta no hay a quién decírselo.
+      store.reportKeptChanges(3);
+      expect(store.getState()).toMatchObject({ status: 'signedIn' });
+      expect(listener).not.toHaveBeenCalled();
+
+      await store.signOut();
+      store.reportKeptChanges(3);
+
+      expect(store.getState()).toEqual({ status: 'signedOut', notice: undefined, keptChanges: 3 });
+      expect(listener).toHaveBeenCalledTimes(2);
+    });
+
     it('cambiar de negocio abre la sesión del otro sin pasar por Google', async () => {
       const other = createGrant([], 2);
       other.summary.business = { ...other.summary.business, id: 'business-2', name: 'Sol' };

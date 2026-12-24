@@ -5,6 +5,7 @@ import { useState } from 'react';
 import { errorMessage } from '@/core/api';
 import { useSessionStore, useSessionSummary } from '@/core/auth';
 import { t } from '@/core/i18n';
+import { useLeaveGuard } from '@/core/sync';
 import { Badge, Banner, Button, Card, Modal, Row, Stack, Text } from '@/ui';
 
 import { BusinessRegistrationForm } from './BusinessRegistrationForm';
@@ -47,6 +48,8 @@ export function BusinessesCard() {
   const summary = useSessionSummary();
   const store = useSessionStore();
   const { busy, error, change, clearError } = useBusinessChange();
+  // Si este negocio tiene cambios sin subir, antes de dejarlo se pregunta qué hacer con ellos.
+  const leave = useLeaveGuard();
   const [adding, setAdding] = useState(false);
 
   if (!summary) {
@@ -78,7 +81,9 @@ export function BusinessesCard() {
                 accessibilityLabel={t('profile.enterBusinessNamed', { name: business.name })}
                 disabled={busy}
                 label={t('profile.enterBusiness')}
-                onPress={() => void change(() => store.switchBusiness(business.id))}
+                onPress={() =>
+                  leave('switch', () => void change(() => store.switchBusiness(business.id)))
+                }
                 size="sm"
                 variant="secondary"
               />
@@ -91,7 +96,7 @@ export function BusinessesCard() {
           disabled={busy}
           icon="plus"
           label={t('profile.addBusiness')}
-          onPress={openAdd}
+          onPress={() => leave('switch', openAdd)}
           variant="secondary"
         />
       </Row>

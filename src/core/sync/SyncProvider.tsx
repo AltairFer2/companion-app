@@ -22,6 +22,8 @@ import { ConfirmDialog, ErrorState, LoadingState, useToast } from '@/ui';
 import { ApiAuthenticator } from './authenticator';
 import { openDatabase } from './database';
 import type { EncryptedTarget, LockReason, OpenDatabase, OpenedDatabase } from './database.types';
+import { keepRejection, pendingWork } from './keptRejections';
+import { useGuardedDatabase } from './LeaveGuard';
 import { buildSchema } from './schema';
 import type { MoveOutcome, RecordedRejection } from './transition';
 import {
@@ -31,7 +33,7 @@ import {
   unconfirmedRejections,
 } from './transition';
 import type { LocalTable, RejectedChange } from './types';
-import { pendingSaves, UNVERIFIED_VERSION, uploadPending } from './upload';
+import { UNVERIFIED_VERSION, uploadPending } from './upload';
 
 /** Si al abrir no hay conexión, cada cuánto se vuelve a intentar. */
 const RECONNECT_DELAY_MS = 10_000;
@@ -103,29 +105,35 @@ type ReadyDatabase = Extract<OpenedDatabase, { status: 'ready' }>;
 /**
  * Suelta la base al desmontar. Si la sesión solo cambió de negocio (o se recargó
  * el código), la cierra y conserva su cola hasta que su dueño vuelva. Si la
- * sesión terminó:
- * - en claro, borra los datos y la cola: en el dispositivo no queda nada del negocio;
- * - cifrada y con cambios sin subir, la cierra y conserva el archivo y su llave,
- *   y avisa cuántos cambios quedaron;
- * - cifrada y con la cola vacía, borra los datos, el archivo y su llave.
+ * sesión terminó, porque la persona salió o porque venció o se revocó:
+ * - con pendientes (guardados sin subir o rechazos sin atender), la cierra y la
+ *   conserva, y avisa cuántos quedaron. Nunca se descartan: suben cuando esa
+ *   cuenta vuelve a entrar. Vale igual en claro y cifrada, que conserva su llave;
+ * - sin pendientes y en claro, borra los datos: no queda nada del negocio;
+ * - sin pendientes y cifrada, borra los datos, el archivo y su llave.
  */
 async function release(
   { database, remove }: ReadyDatabase,
+  tables: readonly LocalTable[],
   signedOut: boolean,
-  onKept: (pending: number) => void,
+  onKept: (pending: number, encrypted: boolean) => void,
 ): Promise<void> {
   if (!signedOut) {
     await database.close();
     return;
   }
-  if (!remove) {
-    await database.disconnectAndClear().finally(() => database.close());
-    return;
-  }
-  const pending = await pendingSaves(database);
+  // Antes de contar se desconecta: `disconnect()` espera al envío que viaja, y lo
+  // que ese envío alcanzó a subir ya no es un pendiente. Si no se puede contar,
+  // tampoco se borra: la base se queda como está.
+  await database.disconnect();
+  const pending = await pendingWork(database, tables);
   if (pending > 0) {
     await database.close();
-    onKept(pending);
+    onKept(pending, remove !== undefined);
+    return;
+  }
+  if (!remove) {
+    await database.disconnectAndClear().finally(() => database.close());
     return;
   }
   await database.disconnectAndClear();
@@ -201,6 +209,7 @@ interface Opened {
 function useLocalDatabase(
   open: OpenDatabase,
   schema: Schema,
+  tables: readonly LocalTable[],
   filename: string | null,
 ): LocalDatabaseState {
   const store = useSessionStore();
@@ -208,13 +217,17 @@ function useLocalDatabase(
   const [opened, setOpened] = useState<Opened | null>(null);
   const [attempt, setAttempt] = useState(0);
   const reopen = useCallback(() => setAttempt((current) => current + 1), []);
-  const onKept = useEffectEvent((pending: number) =>
-    showToast({
-      tone: 'warning',
-      durationMs: KEPT_ON_SIGN_OUT_TOAST_MS,
-      message: t('sync.keptOnSignOut', { count: pending }),
-    }),
-  );
+  const onKept = useEffectEvent((pending: number, encrypted: boolean) => {
+    // La pantalla de acceso lo deja a la vista: quien entre después sabe que hay algo guardado.
+    store.reportKeptChanges(pending);
+    if (encrypted) {
+      showToast({
+        tone: 'warning',
+        durationMs: KEPT_ON_SIGN_OUT_TOAST_MS,
+        message: t('sync.keptOnSignOut', { count: pending }),
+      });
+    }
+  });
   useEffect(() => {
     if (!filename) {
       return undefined;
@@ -245,7 +258,7 @@ function useLocalDatabase(
         // La base se suelta ya, sin esperar a ese trabajo; lo que espera a los dos
         // es la apertura siguiente. Ninguno de los dos espera a esa apertura.
         const ended = await Promise.allSettled([
-          release(result, signedOut, (pending) => onKept(pending)),
+          release(result, tables, signedOut, (pending, encrypted) => onKept(pending, encrypted)),
           ...working,
         ]);
         if (ended.some(({ status }) => status === 'rejected')) {
@@ -259,7 +272,7 @@ function useLocalDatabase(
         }
       });
     };
-  }, [open, schema, filename, store, attempt]);
+  }, [open, schema, tables, filename, store, attempt]);
   // En cuanto la sesión cambia de dueño, la base anterior deja de entregarse,
   // aunque la nueva todavía no termine de abrir. Lo mismo al abrir de nuevo.
   const current = opened?.filename === filename && opened.attempt === attempt ? opened : null;
@@ -282,6 +295,8 @@ function useLocalDatabase(
 }
 
 interface ConnectionOptions {
+  /** Quedó una constancia en una tabla que no pasa por la cola: las pantallas la vuelven a leer. */
+  onKept: () => void;
   /**
    * Anota cada rechazo en la base antes de dar su transacción por atendida, y
    * avisa cuando quedó anotado. Sin él, el rechazo solo deja un aviso pasajero.
@@ -300,12 +315,25 @@ function useConnection(
   database: CommonPowerSyncDatabase,
   tables: readonly LocalTable[],
   owner: string,
-  { onRecorded, onFailed }: ConnectionOptions,
+  { onKept, onRecorded, onFailed }: ConnectionOptions,
 ) {
   const api = useApi();
   const store = useSessionStore();
   const { showToast } = useToast();
   const onRejected = useEffectEvent(async (change: RejectedChange) => {
+    const local = tables.find((table) => table.table === change.table);
+    if (local?.keepsRejections) {
+      // Queda escrito antes de dar la transacción por atendida: `uploadPending` espera.
+      if (await keepRejection(database, local, change)) {
+        showToast({
+          tone: 'warning',
+          durationMs: REJECTION_TOAST_MS,
+          message: t('sync.keptRejection'),
+        });
+      }
+      onKept();
+      return;
+    }
     if (onRecorded) {
       await recordRejection(database, change);
       onRecorded();
@@ -373,7 +401,7 @@ function useLocalChanges(database: CommonPowerSyncDatabase, schema: Schema, onCh
   );
 }
 
-interface ConnectedProps extends ConnectionOptions {
+interface ConnectedProps extends Omit<ConnectionOptions, 'onKept'> {
   database: CommonPowerSyncDatabase;
   owner: string;
   schema: Schema;
@@ -393,7 +421,7 @@ function Connected({
   onLocalChange,
   ...options
 }: ConnectedProps) {
-  useConnection(database, tables, owner, options);
+  useConnection(database, tables, owner, { ...options, onKept: onLocalChange });
   useLocalChanges(database, schema, onLocalChange);
   return <ConnectionLostNotice database={database} muted={isMoving} />;
 }
@@ -539,9 +567,10 @@ export function SyncProvider({
   const schema = useMemo(() => buildSchema(tables), [tables]);
   const owner = summary ? ownerOf(summary) : null;
   const filename = owner ? `${dbName}_${owner}.db` : null;
-  const local = useLocalDatabase(open, schema, filename);
+  const local = useLocalDatabase(open, schema, tables, filename);
   const ready = local.status === 'ready' ? local : null;
   const database = ready?.database ?? null;
+  useGuardedDatabase(database, tables);
   const value = useMemo(
     () => (database ? { database, localByPath: new Map(resources) } : null),
     [database, resources],

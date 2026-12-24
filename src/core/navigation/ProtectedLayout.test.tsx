@@ -1,4 +1,6 @@
-import { act, screen, waitFor } from '@testing-library/react-native';
+import type { CrudEntry } from '@powersync/common';
+import { UpdateType } from '@powersync/common';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 
 import type { CatalogRow } from '@/core/api';
 import { TestDatabase } from '@/core/sync/testDatabase';
@@ -38,6 +40,22 @@ const UNITS: CatalogRow[] = [
 
 /** Tiempo para que salga una petición de más, si la hubiera. */
 const SETTLE_MS = 50;
+
+const SIGN_OUT = 'Cerrar sesión';
+const LEAVE_DIALOG = 'sync-leave-dialog';
+
+/** Una marca dada de alta sin conexión, como queda en la cola. */
+function unsavedBrand(): CrudEntry[] {
+  return [
+    {
+      table: 'ope_marca',
+      id: 'marca-1',
+      op: UpdateType.PUT,
+      opData: { nombre: 'Norma', id_estatus_fk: 1 },
+      clientId: 1,
+    } as unknown as CrudEntry,
+  ];
+}
 
 describe('ProtectedLayout', () => {
   const originalEnv = { ...process.env };
@@ -80,5 +98,61 @@ describe('ProtectedLayout', () => {
     await act(() => new Promise((resolve) => setTimeout(resolve, SETTLE_MS)));
     expect(api.requestsTo('GET /catalogs/')).toHaveLength(2);
     expect(screen.getByText('Hola, Ana López')).toBeOnTheScreen();
+  });
+
+  describe('cerrar sesión', () => {
+    async function openApp() {
+      const database = new TestDatabase(LOCAL_RESOURCES.map(([, local]) => local));
+      mockLocal.database = database;
+      const { store } = await createSignedInStore([], {
+        'GET /catalogs/': () => ({ body: { units: UNITS } }),
+        'POST /auth/logout/': () => ({ status: 204 }),
+      });
+      await renderWithApp(<ProtectedLayout />, store);
+      expect(await screen.findByText('Hola, Ana López')).toBeOnTheScreen();
+      return { database, store };
+    }
+
+    it('sin cambios pendientes sale de inmediato y vacía la base', async () => {
+      const { database, store } = await openApp();
+
+      await fireEvent.press(screen.getByRole('button', { name: SIGN_OUT }));
+
+      await waitFor(() => expect(store.getState().status).toBe('signedOut'));
+      expect(screen.queryByTestId(LEAVE_DIALOG)).toBeNull();
+      await waitFor(() => expect(database.cleared).toBe(true));
+      expect(store.getState()).toEqual({ status: 'signedOut', notice: undefined });
+    });
+
+    it('con cambios sin subir pregunta antes; cancelar deja la sesión como estaba', async () => {
+      const { database, store } = await openApp();
+      database.enqueue(unsavedBrand());
+
+      await fireEvent.press(screen.getByRole('button', { name: SIGN_OUT }));
+
+      expect(await screen.findByTestId(LEAVE_DIALOG)).toBeOnTheScreen();
+      expect(store.getState().status).toBe('signedIn');
+      await fireEvent.press(screen.getByRole('button', { name: 'Cancelar' }));
+      expect(screen.queryByTestId(LEAVE_DIALOG)).toBeNull();
+      expect(store.getState().status).toBe('signedIn');
+      expect(database.closed).toBe(false);
+    });
+
+    it('con cambios sin subir, «Salir y dejar pendientes en este dispositivo» sale y conserva la base', async () => {
+      const { database, store } = await openApp();
+      database.enqueue(unsavedBrand());
+      await fireEvent.press(screen.getByRole('button', { name: SIGN_OUT }));
+      await screen.findByTestId(LEAVE_DIALOG);
+
+      await fireEvent.press(
+        screen.getByRole('button', { name: 'Salir y dejar pendientes en este dispositivo' }),
+      );
+
+      await waitFor(() => expect(store.getState().status).toBe('signedOut'));
+      await waitFor(() => expect(database.closed).toBe(true));
+      expect(database.cleared).toBe(false);
+      expect(database.queued).toHaveLength(1);
+      await waitFor(() => expect(store.getState()).toMatchObject({ keptChanges: 1 }));
+    });
   });
 });

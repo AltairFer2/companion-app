@@ -278,7 +278,7 @@ describe('SyncProvider', () => {
   });
 
   describe('de quién es la base', () => {
-    async function renderOwned() {
+    async function renderOwned(routes: Record<string, FakeHandler> = {}) {
       const opened = new Map<string, TestDatabase>();
       const open = jest.fn((_schema: unknown, filename: string) => {
         const db = new TestDatabase([BRANDS]);
@@ -291,6 +291,7 @@ describe('SyncProvider', () => {
         'POST /sync/token/': () => ({ body: TOKEN }),
         'POST /auth/switch/': () => ({ body: otherBusiness }),
         'POST /auth/logout/': () => ({ status: 204 }),
+        ...routes,
       });
       await renderWithApp(
         <SyncProvider
@@ -305,6 +306,15 @@ describe('SyncProvider', () => {
       );
       await screen.findByText('sin conexión');
       return { opened, store };
+    }
+
+    /** La renovación de abrir la app pasa; la siguiente ya no: la sesión venció o se revocó. */
+    function expiresAfterOpening(): FakeHandler {
+      let renewals = 0;
+      return () =>
+        renewals++ === 0
+          ? { body: createGrant() }
+          : { status: 401, body: { code: 'not_authenticated', message: 'Sesión cerrada.' } };
     }
 
     it('cada persona en cada negocio abre su propio archivo', async () => {
@@ -322,12 +332,58 @@ describe('SyncProvider', () => {
       expect(opened.has('prueba_business-2_user-1.db')).toBe(true);
     });
 
-    it('al cerrar sesión borra la base y su cola', async () => {
+    it('al cerrar sesión sin pendientes borra la base', async () => {
       const { opened, store } = await renderOwned();
       await act(() => store.signOut());
       const db = opened.get('prueba_business-1_user-1.db');
       await waitFor(() => expect(db?.cleared).toBe(true));
       expect(opened.size).toBe(1);
+      expect(store.getState()).toEqual({ status: 'signedOut', notice: undefined });
+    });
+
+    it('al cerrar sesión con cambios sin subir cierra la base sin vaciarla y deja dicho cuántos quedaron', async () => {
+      const { opened, store } = await renderOwned();
+      const db = opened.get('prueba_business-1_user-1.db') as TestDatabase;
+      // Un guardado con dos filas cuenta como un cambio.
+      db.enqueue([...deactivation(), ...deactivation()]);
+      db.enqueue(deactivation());
+      await act(() => store.signOut());
+      await waitFor(() => expect(db.closed).toBe(true));
+      expect(db.cleared).toBe(false);
+      expect(await pendingSaves(db.powerSync)).toBe(2);
+      await waitFor(() =>
+        expect(store.getState()).toMatchObject({ status: 'signedOut', keptChanges: 2 }),
+      );
+      // En claro no hay aviso pasajero: lo dice la pantalla de acceso.
+      expect(screen.queryByText(t('sync.keptOnSignOut', { count: 2 }))).toBeNull();
+    });
+
+    it('si la sesión vence o se revoca con cambios sin subir, la base también se conserva', async () => {
+      const { opened, store } = await renderOwned({ 'POST /auth/refresh/': expiresAfterOpening() });
+      const db = opened.get('prueba_business-1_user-1.db') as TestDatabase;
+      db.enqueue(deactivation());
+      await act(async () => {
+        await store.refresh();
+      });
+      await waitFor(() => expect(db.closed).toBe(true));
+      expect(db.cleared).toBe(false);
+      await waitFor(() =>
+        expect(store.getState()).toEqual({
+          status: 'signedOut',
+          notice: t('auth.sessionExpired'),
+          keptChanges: 1,
+        }),
+      );
+    });
+
+    it('si la sesión vence sin pendientes, la base se vacía como al salir', async () => {
+      const { opened, store } = await renderOwned({ 'POST /auth/refresh/': expiresAfterOpening() });
+      const db = opened.get('prueba_business-1_user-1.db') as TestDatabase;
+      await act(async () => {
+        await store.refresh();
+      });
+      await waitFor(() => expect(db.cleared).toBe(true));
+      expect(store.getState()).toEqual({ status: 'signedOut', notice: t('auth.sessionExpired') });
     });
   });
 
@@ -629,7 +685,26 @@ describe('SyncProvider', () => {
       return { ...app, first, releaseUpload };
     }
 
-    it.each(['failed', 'accepted'] as const)(
+    it('si el envío anterior falló, su cambio sigue pendiente: la base se cierra sin vaciarse y la misma cuenta la abre con él', async () => {
+      const { opened, first, store, releaseUpload } = await signedOutWhileUploading('failed');
+
+      await act(() => store.signInWithGoogle());
+      await settle();
+      // Mientras la anterior no termina de soltarse, no hay otra instancia.
+      expect(filenames(opened)).toEqual([FILE]);
+      expect(screen.queryByText('sin conexión')).toBeNull();
+
+      releaseUpload();
+      expect(await screen.findByText('sin conexión')).toBeTruthy();
+      expect(filenames(opened)).toEqual([FILE, FILE]);
+      expect(opened[1].previous).toEqual({ cleared: false, closed: true });
+      expect(first.cleared).toBe(false);
+      const second = opened[1].db;
+      expect(await second.getAll('SELECT id FROM "ope_marca"')).toEqual([{ id: BRAND_ID }]);
+      expect(await pendingSaves(second.powerSync)).toBe(1);
+    });
+
+    it.each(['accepted'] as const)(
       'la misma cuenta no abre su base hasta que la anterior terminó de vaciarse, y lo que guarda después se conserva (envío anterior: %s)',
       async (reply) => {
         const { opened, first, store, api, releaseUpload } = await signedOutWhileUploading(reply);
@@ -662,7 +737,7 @@ describe('SyncProvider', () => {
     );
 
     it('otra base no espera: quien entra a otro negocio abre la suya de inmediato', async () => {
-      const { opened, first, store, releaseUpload } = await signedOutWhileUploading('failed', {
+      const { opened, first, store, releaseUpload } = await signedOutWhileUploading('accepted', {
         grants: [grantIn('business-2', 2)],
       });
 
@@ -679,7 +754,7 @@ describe('SyncProvider', () => {
     it('con dos liberaciones seguidas del mismo archivo, la apertura siguiente espera a la última', async () => {
       let releaseSecond = () => undefined as void;
       const { opened, delivered, first, store, releaseUpload } = await signedOutWhileUploading(
-        'failed',
+        'accepted',
         {
           grants: [createGrant([], 2), createGrant([], 3)],
           onOpen: (db, index) => {
@@ -797,11 +872,11 @@ describe('SyncProvider', () => {
       });
 
       it('el vaciado falla después de esperar a un envío: quien ya esperaba tampoco la abre, y lo que había se conserva', async () => {
-        const { opened, first, store, releaseUpload } = await signedOutWhileUploading('failed', {
+        const { opened, first, store, releaseUpload } = await signedOutWhileUploading('accepted', {
           grants: grants(),
           onOpen: (db, index) => {
             if (index === 0) {
-              // Ya desconectada, el vaciado falla: los datos y la cola se quedan.
+              // Ya desconectada, el vaciado falla: los datos se quedan.
               jest.spyOn(db, 'disconnectAndClear').mockImplementation(async () => {
                 await db.disconnect();
                 throw new Error('disco');
@@ -817,14 +892,14 @@ describe('SyncProvider', () => {
         releaseUpload();
         await expectBlocked(store, opened);
         expect(await first.getAll('SELECT id FROM "ope_marca"')).toEqual([{ id: BRAND_ID }]);
-        expect(await pendingSaves(first.powerSync)).toBe(1);
+        expect(first.cleared).toBe(false);
       });
     });
 
     describe('con otro árbol y otro almacén de sesión, sobre la misma función de apertura', () => {
       it('el segundo árbol espera la liberación pendiente del primero', async () => {
         const { opened, first, store, recreate, releaseUpload } =
-          await signedOutWhileUploading('failed');
+          await signedOutWhileUploading('accepted');
 
         const next = await recreate();
         await settle();
@@ -855,6 +930,172 @@ describe('SyncProvider', () => {
         expect(filenames(opened)).toEqual([FILE]);
         expect(remove).toHaveBeenCalledTimes(1);
       });
+    });
+  });
+
+  describe('un recurso que guarda sus rechazos', () => {
+    const SALES: LocalTable = {
+      table: 'ope_venta',
+      fields: { expected_total: { column: 'total', type: 'text' } },
+      keepsRejections: true,
+    };
+    const SALE_ID = 'venta-1';
+    const KEPT =
+      'SELECT registro, carga, codigo, mensaje, datos, estado FROM "local_rechazo_por_atender"';
+
+    function sale(): CrudEntry[] {
+      return [
+        {
+          table: 'ope_venta',
+          id: SALE_ID,
+          op: UpdateType.PUT,
+          opData: { total: '58.00', id_estatus_fk: 1 },
+          clientId: 1,
+        } as unknown as CrudEntry,
+      ];
+    }
+
+    function rejectedSale(error: Record<string, unknown>): FakeResponse {
+      return {
+        body: { results: [{ key: 'cliente-1:1', id: SALE_ID, status: 'rejected', error }] },
+      };
+    }
+
+    async function renderKept(upload: FakeHandler) {
+      const db = new TestDatabase([BRANDS, SALES]);
+      const onLocalChange = jest.fn();
+      const { store } = await createSignedInStore([], {
+        'POST /sync/token/': () => ({ body: TOKEN }),
+        'POST /auth/logout/': () => ({ status: 204 }),
+        'POST /sync/upload/': upload,
+      });
+      await renderWithApp(
+        <SyncProvider
+          dbName="prueba"
+          onLocalChange={onLocalChange}
+          open={() => db.opened()}
+          resources={[
+            ['/brands/', BRANDS],
+            ['ope_venta', SALES],
+          ]}
+        >
+          <Status />
+        </SyncProvider>,
+        store,
+      );
+      await screen.findByText('sin conexión');
+      await waitFor(() => expect(db.connections).toHaveLength(1));
+      return { db, store, onLocalChange };
+    }
+
+    it('anota el rechazo completo antes de dar la transacción por atendida, avisa y pide refrescar', async () => {
+      const { db, onLocalChange } = await renderKept(() =>
+        rejectedSale({
+          code: 'total_distinto',
+          message: 'El total cambió.',
+          data: { total: '60.00', expected_total: '58.00' },
+        }),
+      );
+      const complete = db.enqueue(sale());
+      const finish = complete.getMockImplementation();
+      let keptAtComplete: unknown[] = [];
+      complete.mockImplementation(async () => {
+        keptAtComplete = await db.getAll(KEPT);
+        // Sin esto la transacción no sale de la cola y la subida no termina nunca.
+        await finish?.();
+      });
+
+      await uploadWith(db);
+
+      expect(keptAtComplete).toEqual([
+        {
+          registro: SALE_ID,
+          carga: JSON.stringify({ expected_total: '58.00' }),
+          codigo: 'total_distinto',
+          mensaje: 'El total cambió.',
+          datos: JSON.stringify({ total: '60.00', expected_total: '58.00' }),
+          estado: 'pendiente',
+        },
+      ]);
+      expect(complete).toHaveBeenCalledTimes(1);
+      expect(await screen.findByText(t('sync.keptRejection'))).toBeTruthy();
+      // No es un cambio descartado más: no sale el aviso pasajero de los demás recursos.
+      expect(screen.queryByText(t('sync.rejected', { message: 'El total cambió.' }))).toBeNull();
+      expect(onLocalChange).toHaveBeenCalled();
+    });
+
+    it('si no se pudo anotar, la transacción no se da por atendida', async () => {
+      const { db } = await renderKept(() =>
+        rejectedSale({ code: 'total_distinto', message: 'El total cambió.' }),
+      );
+      const complete = db.enqueue(sale());
+      const execute = db.execute.bind(db);
+      jest.spyOn(db, 'execute').mockImplementation(async (sql, params) => {
+        if (sql.includes('local_rechazo_por_atender')) {
+          throw new Error('disco');
+        }
+        return execute(sql, params);
+      });
+
+      const [connection] = db.connections;
+      await act(async () => {
+        await expect(connection.upload({ database: db.powerSync })).rejects.toThrow('disco');
+      });
+
+      expect(complete).not.toHaveBeenCalled();
+      expect(await pendingSaves(db.powerSync)).toBe(1);
+    });
+
+    it('el reenvío de lo que ya bajó registrado no deja constancia ni aviso', async () => {
+      const { db } = await renderKept(() =>
+        rejectedSale({
+          code: 'datos_invalidos',
+          message: 'Revisa los datos enviados.',
+          fields: { id: ['Ya existe.'] },
+        }),
+      );
+      db.seed('ope_venta', { id: SALE_ID, total: '58.00', id_estatus_fk: 1, version: 1 });
+      const complete = db.enqueue(sale());
+
+      await uploadWith(db);
+
+      expect(complete).toHaveBeenCalledTimes(1);
+      expect(await db.getAll(KEPT)).toEqual([]);
+      expect(screen.queryByText(t('sync.keptRejection'))).toBeNull();
+      expect(
+        screen.queryByText(t('sync.rejected', { message: 'Revisa los datos enviados.' })),
+      ).toBeNull();
+    });
+
+    it('el rechazo de otro recurso sigue yéndose con su aviso, sin constancia', async () => {
+      const { db } = await renderKept(() => rejected('validacion', 'El nombre ya existe.'));
+      db.seed('ope_marca', { id: BRAND_ID, nombre: 'Norma', id_estatus_fk: 1, version: 3 });
+      db.enqueue(deactivation());
+
+      await uploadWith(db);
+
+      expect(
+        await screen.findByText(t('sync.rejected', { message: 'El nombre ya existe.' })),
+      ).toBeTruthy();
+      expect(await db.getAll(KEPT)).toEqual([]);
+    });
+
+    it('al cerrar sesión con la cola vacía pero un rechazo sin atender, la base se conserva', async () => {
+      const { db, store } = await renderKept(() =>
+        rejectedSale({ code: 'total_distinto', message: 'El total cambió.' }),
+      );
+      db.enqueue(sale());
+      await uploadWith(db);
+      expect(await pendingSaves(db.powerSync)).toBe(0);
+
+      await act(() => store.signOut());
+
+      await waitFor(() => expect(db.closed).toBe(true));
+      expect(db.cleared).toBe(false);
+      await waitFor(() =>
+        expect(store.getState()).toMatchObject({ status: 'signedOut', keptChanges: 1 }),
+      );
+      expect(await db.getAll(KEPT)).toHaveLength(1);
     });
   });
 

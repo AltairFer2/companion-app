@@ -56,7 +56,13 @@ function signInErrorMessage(error: unknown): string {
     : errorMessage(error);
 }
 
-function SignInCard({ notice }: { notice?: string }) {
+interface SignInCardProps {
+  notice?: string;
+  /** Cambios sin subir que la sesión anterior dejó guardados en este equipo. */
+  keptChanges?: number;
+}
+
+function SignInCard({ notice, keptChanges = 0 }: SignInCardProps) {
   const store = useSessionStore();
   const { busy, error, run } = useSessionAction();
   const message = error ? signInErrorMessage(error) : notice;
@@ -68,6 +74,13 @@ function SignInCard({ notice }: { notice?: string }) {
         <Text tone="muted">{t('auth.signInHelp')}</Text>
       </Stack>
       {message ? <Banner message={message} tone={error ? 'danger' : 'warning'} /> : null}
+      {keptChanges > 0 ? (
+        <Banner
+          message={t('auth.keptChanges', { count: keptChanges })}
+          testID="access-kept-changes"
+          tone="warning"
+        />
+      ) : null}
       <GoogleButton
         label={t('auth.signInWithGoogle')}
         loading={busy}
@@ -153,7 +166,9 @@ export function AccessScreen() {
       tagline={t('auth.tagline')}
     >
       {session.status === 'restoring' ? <LoadingState /> : null}
-      {session.status === 'signedOut' ? <SignInCard notice={session.notice} /> : null}
+      {session.status === 'signedOut' ? (
+        <SignInCard keptChanges={session.keptChanges} notice={session.notice} />
+      ) : null}
       {session.status === 'registrationRequired' ? <RegisterBusinessCard /> : null}
       {session.status === 'businessSelectionRequired' ? (
         <SelectBusinessCard businesses={session.businesses} />
