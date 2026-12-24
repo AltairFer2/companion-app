@@ -1,4 +1,4 @@
-export { deactivateRow, readPage, readRow, saveRow } from './localData';
+export { deactivateRow, newId, readPage, readRow, saveRow } from './localData';
 export type { LocalSave, PageQuery } from './localData';
 export { STATUS_ACTIVE, STATUS_INACTIVE } from './rows';
 export { buildSchema } from './schema';

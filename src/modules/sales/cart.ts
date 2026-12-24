@@ -4,7 +4,8 @@ import { customerDiscount, grossAmount, lineTotals, saleTotals } from './saleTot
 
 /**
  * El carrito de la venta en curso y lo que suma. Vive en la memoria de la
- * pantalla: no se guarda en el dispositivo ni se envía a la API.
+ * pantalla y no se guarda en el dispositivo: al cobrar, de él sale la venta que
+ * se envía a la API.
  */
 
 export interface CartLine {
@@ -18,7 +19,8 @@ export interface CartLine {
 export type CartAction =
   | { type: 'add'; line: Omit<CartLine, 'quantity'> }
   | { type: 'setQuantity'; variantId: string; quantity: number }
-  | { type: 'remove'; variantId: string };
+  | { type: 'remove'; variantId: string }
+  | { type: 'clear' };
 
 export const EMPTY_CART: readonly CartLine[] = [];
 
@@ -44,6 +46,8 @@ export function cartReducer(lines: readonly CartLine[], action: CartAction): rea
       );
     case 'remove':
       return lines.filter((line) => line.variantId !== action.variantId);
+    case 'clear':
+      return EMPTY_CART;
   }
 }
 

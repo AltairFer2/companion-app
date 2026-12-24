@@ -81,7 +81,13 @@ function centsOf(amount: Exact): bigint {
   return toCents(amount.value, amount.scale);
 }
 
-function centsText(cents: bigint): string {
+/** Un importe decimal no negativo, en centavos enteros. */
+export function amountCents(amount: string): bigint {
+  return centsOf(exact(amount));
+}
+
+/** Centavos enteros como el importe decimal que usa la API: `1250n` → `12.50`. */
+export function centsText(cents: bigint): string {
   return `${cents / CENTS}.${String(cents % CENTS).padStart(CENT_DIGITS, '0')}`;
 }
 

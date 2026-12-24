@@ -5,7 +5,7 @@ import type { LocalTable } from '@/core/sync';
 import type { ModuleConfig } from '@/resources';
 import { defineResource } from '@/resources';
 
-import { SALE_LOCAL_TABLES } from './saleData';
+import { PAYMENT_METHODS_PATH, SALE_LOCAL_TABLES } from './saleData';
 
 export { SaleProvider } from './SaleProvider';
 export { SALE_PERMISSION, SaleScreen } from './SaleScreen';
@@ -23,7 +23,7 @@ const LOCAL_PAYMENT_METHODS: LocalTable = {
 
 const paymentMethods = defineResource<Schemas['PaymentMethod']>({
   key: 'payment-methods',
-  path: '/payment-methods/',
+  path: PAYMENT_METHODS_PATH,
   local: LOCAL_PAYMENT_METHODS,
   icon: 'credit-card-outline',
   title: t('sales.paymentMethods.title'),

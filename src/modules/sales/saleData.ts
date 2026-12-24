@@ -1,12 +1,14 @@
 import type { CommonPowerSyncDatabase } from '@powersync/common';
 import { useQueries, useQuery } from '@tanstack/react-query';
+import { useEffect, useState } from 'react';
 
 import type { Schemas } from '@/core/api';
 import type { LocalTable } from '@/core/sync';
-import { readPage, readRow, useLocalSource } from '@/core/sync';
+import { newId, readPage, readRow, useLocalSource } from '@/core/sync';
 import { resourceKeys } from '@/resources';
 
 import { products } from '../catalog';
+import type { PaymentMethod } from './payments';
 
 /**
  * Lo que la venta necesita además del catálogo para calcular como la API: los
@@ -65,6 +67,12 @@ const LOCAL_VARIANT_CODES: LocalTable = {
 
 /** Más coincidencias exactas que estas no se esperan: el SKU es único en el negocio. */
 const CODE_MATCH_LIMIT = 20;
+
+/** Ruta del recurso de formas de pago: con ella se localiza su tabla en el dispositivo. */
+export const PAYMENT_METHODS_PATH = '/payment-methods/';
+
+/** Un negocio tiene unas cuantas formas de pago: caben en una sola lectura. */
+const PAYMENT_METHOD_LIMIT = 100;
 
 /** Clave y valor como los usa la API en `modules/sales/services.py` y `modules/org`. */
 const PRICES_INCLUDE_TAX = 'precios_incluyen_impuesto';
@@ -133,6 +141,58 @@ export function usePricesIncludeTax(): boolean | null | undefined {
     queryFn: () => (source ? readPricesIncludeTax(source.database) : null),
     networkMode: 'always',
   }).data;
+}
+
+/**
+ * Las formas de pago activas del negocio, leídas del dispositivo. `undefined`
+ * mientras se leen o si la tabla todavía no está en el dispositivo.
+ */
+export function usePaymentMethods(): PaymentMethod[] | undefined {
+  const source = useLocalSource(PAYMENT_METHODS_PATH);
+  return (
+    useQuery({
+      queryKey: [...resourceKeys.all(PAYMENT_METHODS_PATH), 'charge'],
+      queryFn: async () => {
+        if (!source) {
+          return null;
+        }
+        const page = await readPage<Schemas['PaymentMethod']>(source.database, source.local, {
+          page: 1,
+          pageSize: PAYMENT_METHOD_LIMIT,
+        });
+        return page.results.map((method) => ({
+          id: method.id as string,
+          name: method.name,
+          typeId: method.payment_type_id,
+        }));
+      },
+      networkMode: 'always',
+    }).data ?? undefined
+  );
+}
+
+/**
+ * El identificador de la venta que se va a cobrar. Nace en el dispositivo, como
+ * el de todo registro, y no cambia mientras el cobro siga abierto: reenviar la
+ * venta con él no la duplica. `undefined` mientras se genera.
+ */
+export function useNewSaleId(): string | undefined {
+  const database = useLocalSource(PAYMENT_METHODS_PATH)?.database;
+  const [id, setId] = useState<string>();
+  useEffect(() => {
+    let open = true;
+    if (database) {
+      void newId(database).then((made) => {
+        if (open) {
+          setId((kept) => kept ?? made);
+        }
+      });
+    }
+    return () => {
+      open = false;
+    };
+  }, [database]);
+  return id;
 }
 
 /** Una presentación activa de un producto activo cuyo código es el buscado. */

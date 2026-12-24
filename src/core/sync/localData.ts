@@ -204,7 +204,8 @@ export async function readRow<Result>(
   return result as Result;
 }
 
-async function newId(tx: LockContext): Promise<string> {
+/** Identificador para un registro que nace en el dispositivo. */
+export async function newId(tx: Pick<LockContext, 'get'>): Promise<string> {
   // PowerSync trae uuid() en su SQLite: la app genera la llave y la API la respeta.
   const row = await tx.get<{ id: string }>('SELECT uuid() AS id');
   return row.id;
