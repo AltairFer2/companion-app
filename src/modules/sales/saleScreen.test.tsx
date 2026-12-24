@@ -76,6 +76,7 @@ const EMPTY_CART = 'El carrito está vacío';
 const UNCONFIRMED = 'Por confirmar';
 const CUSTOMER_FIELD = { name: 'Cliente' };
 const VIP = 'Rosa Vip';
+const NEW_CUSTOMER = 'Ana Nueva';
 const REGULAR = 'Luis Normal';
 
 const CUSTOMERS = 'GET /customers/';
@@ -91,11 +92,12 @@ const ROUTES: Record<string, FakeHandler> = {
   'GET /catalogs/': () => ({ body: { units: UNITS } }),
   [CUSTOMERS]: () => ({
     body: {
-      count: 2,
+      count: 3,
       next: null,
       results: [
         { id: 'customer-vip', name: VIP },
         { id: 'customer-regular', name: REGULAR },
+        { id: 'customer-new', name: NEW_CUSTOMER },
       ],
     },
   }),
@@ -152,8 +154,23 @@ function device({ pricesIncludeTax = 'si', connected = true, owner = '' }: Devic
   taxed('notebook', 'vat');
   taxed('pencil', 'vat');
   taxed('pencil', 'ieps');
-  db.seed('ope_cliente', { id: 'customer-vip', nombre: VIP, ...active });
-  db.seed('ope_cliente', { id: 'customer-regular', nombre: REGULAR, ...active });
+  // El descuento del cliente baja con él: la venta lo lee del dispositivo.
+  db.seed('ope_cliente', {
+    id: 'customer-vip',
+    nombre: VIP,
+    es_vip: 1,
+    porcentaje_descuento: '12.50',
+    ...active,
+  });
+  db.seed('ope_cliente', {
+    id: 'customer-regular',
+    nombre: REGULAR,
+    es_vip: 0,
+    porcentaje_descuento: '0.00',
+    ...active,
+  });
+  // Dado de alta sin conexión: todavía no baja con lo que el servidor sabe de él.
+  db.seed('ope_cliente', { id: 'customer-new', nombre: NEW_CUSTOMER, id_estatus_fk: 1 });
   if (pricesIncludeTax !== null) {
     db.seed('sis_propiedad', {
       id: 'price-rule',
@@ -874,21 +891,19 @@ describe('nunca un total a medias', () => {
     await expectUnconfirmed();
   });
 
-  it('sin conexión no conoce el descuento del cliente y no confirma el total', async () => {
+  it('sin conexión el descuento del cliente VIP sale del dispositivo y el total se confirma', async () => {
     const { api } = await renderSale(device({ connected: false }));
     await add(LINED);
     await expectTotals({ subtotal: '$50.00', tax: '$8.00', total: '$58.00' });
 
     await chooseCustomer(VIP);
 
-    expect(
-      await screen.findByText(/El descuento de este cliente se consulta con conexión/),
-    ).toBeOnTheScreen();
-    await expectUnconfirmed();
+    await expectTotals({ subtotal: '$43.75', discount: '$7.25', tax: '$7.00', total: '$50.75' });
+    expect(screen.queryByText(/se consulta con conexión/)).toBeNull();
     expect(api.requestsTo(VIP_ROW)).toHaveLength(0);
   });
 
-  it('al perder la conexión con un cliente elegido, deja de confirmar el total', async () => {
+  it('al perder la conexión con un cliente elegido, el total sigue confirmado con su descuento', async () => {
     const db = device();
     await renderSale(db);
     await add(LINED);
@@ -897,22 +912,42 @@ describe('nunca un total a medias', () => {
 
     await act(() => db.emitStatus({ connected: false }));
 
-    await expectUnconfirmed();
-
-    await act(() => db.emitStatus({ connected: true }));
-
     await expectTotals({ subtotal: '$43.75', discount: '$7.25', tax: '$7.00', total: '$50.75' });
   });
 
-  it('si la API no entrega el descuento del cliente, no confirma el total', async () => {
-    await renderSale(device(), SELLER, {
+  it('el descuento no se le pide a la API ni con conexión: aunque falle, el total sale del dispositivo', async () => {
+    const { api } = await renderSale(device(), SELLER, {
       [VIP_ROW]: () => ({ status: 500, body: { detail: 'falló' } }),
     });
     await add(LINED);
 
     await chooseCustomer(VIP);
 
-    await expectUnconfirmed();
+    await expectTotals({ subtotal: '$43.75', discount: '$7.25', tax: '$7.00', total: '$50.75' });
+    expect(api.requestsTo(VIP_ROW)).toHaveLength(0);
+  });
+
+  it('un cliente dado de alta sin conexión, que todavía no baja con su descuento, cuenta sin descuento', async () => {
+    await renderSale(device({ connected: false }));
+    await add(LINED);
+
+    await chooseCustomer(NEW_CUSTOMER);
+
+    await expectTotals({ subtotal: '$50.00', tax: '$8.00', total: '$58.00' });
+  });
+
+  it('si el descuento del cliente cambia en el dispositivo, el total se recalcula con el nuevo', async () => {
+    const db = device();
+    await renderSale(db);
+    await add(LINED);
+    await chooseCustomer(VIP);
+    await expectTotals({ subtotal: '$43.75', discount: '$7.25', tax: '$7.00', total: '$50.75' });
+
+    // Dejó de ser VIP en el servidor y eso ya bajó: su porcentaje ya no cuenta.
+    await db.execute("UPDATE ope_cliente SET es_vip = 0 WHERE id = 'customer-vip'");
+    await localChanged();
+
+    await expectTotals({ subtotal: '$50.00', tax: '$8.00', total: '$58.00' });
   });
 
   it('un producto que dejó de estar activo se marca y no entra al total', async () => {

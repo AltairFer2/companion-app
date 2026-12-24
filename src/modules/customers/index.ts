@@ -1,7 +1,7 @@
 import type { Schemas } from '@/core/api';
 import { formatDate, formatMoney, formatRate } from '@/core/format';
 import { t } from '@/core/i18n';
-import type { LocalTable } from '@/core/sync';
+import type { LocalFields, LocalTable } from '@/core/sync';
 import type { ModuleConfig } from '@/resources';
 import { defineRelated, defineResource, defineSummary } from '@/resources';
 
@@ -84,6 +84,15 @@ const consumption = defineSummary<Customer, Consumption>({
 });
 
 /**
+ * Con qué se calcula el descuento de un cliente al venderle. Bajan con el cliente
+ * y solo se leen: Clientes sin conexión sigue mostrando y cambiando el nombre.
+ */
+export const CUSTOMER_DISCOUNT_FIELDS: LocalFields = {
+  is_vip: { column: 'es_vip', type: 'boolean' },
+  discount_rate: { column: 'porcentaje_descuento', type: 'text' },
+};
+
+/**
  * En el dispositivo solo vive el nombre. El teléfono y el correo nunca bajan: se
  * piden a la API, con conexión y con permiso, y no se guardan aquí ni viajan en
  * la cola. Lo demás del cliente también se consulta con conexión.
@@ -91,6 +100,7 @@ const consumption = defineSummary<Customer, Consumption>({
 const LOCAL_CUSTOMERS: LocalTable = {
   table: 'ope_cliente',
   fields: { name: { column: 'nombre', type: 'text' } },
+  readOnly: CUSTOMER_DISCOUNT_FIELDS,
   search: ['name'],
   partial: true,
 };

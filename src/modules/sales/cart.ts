@@ -5,7 +5,7 @@ import { customerDiscount, grossAmount, lineTotals, saleTotals } from './saleTot
 /**
  * El carrito de la venta en curso y lo que suma. Vive en la memoria de la
  * pantalla y no se guarda en el dispositivo: al cobrar, de él sale la venta que
- * se envía a la API.
+ * se guarda con su precio y su descuento.
  */
 
 export interface CartLine {
@@ -52,7 +52,7 @@ export function cartReducer(lines: readonly CartLine[], action: CartAction): rea
 }
 
 /** Un dato sin el cual el total que se mostrara no sería el que cobra la API. */
-export type MissingData = 'priceRule' | 'unavailable' | 'customerDiscount' | 'failed';
+export type MissingData = 'priceRule' | 'unavailable' | 'failed';
 
 /** Una partida como se muestra: con el precio que el dispositivo tiene hoy. */
 export interface CartRow {
@@ -65,8 +65,18 @@ export interface CartRow {
   unitPrice: string | null;
   /** Cantidad por precio, antes de descuentos e impuestos. */
   amount: string | null;
+  /** Lo que se le descuenta por el cliente de la venta; `null` mientras no se sabe. */
+  discount: string | null;
   /** El producto o su presentación ya no están activos en el dispositivo. */
   available: boolean;
+}
+
+/** Una partida con lo que se cobra por ella: así se guarda en la venta. */
+export interface ChargedLine {
+  variantId: string;
+  quantity: number;
+  unitPrice: string;
+  discount: string;
 }
 
 export interface CartSummary {
@@ -83,8 +93,8 @@ export interface CartSummaryInput {
   productsFailed: boolean;
   /** `null` si el dispositivo no lo tiene; `undefined` mientras se lee. */
   pricesIncludeTax: boolean | null | undefined;
-  /** Porcentaje de descuento del cliente: `null` si no se conoce; `undefined` mientras se pide. */
-  customerRate: string | null | undefined;
+  /** Porcentaje de descuento del cliente, como está en el dispositivo; `undefined` mientras se lee. */
+  customerRate: string | undefined;
 }
 
 /** El nombre de una presentación como lo arma la API al vender. */
@@ -101,7 +111,11 @@ interface PricedLine {
   taxRates: readonly string[];
 }
 
-function priceLine(line: CartLine, entry: SaleProduct | null | undefined): PricedLine {
+function priceLine(
+  line: CartLine,
+  entry: SaleProduct | null | undefined,
+  customerRate: string | undefined,
+): PricedLine {
   const variant = entry?.product.variants?.find((candidate) => candidate.id === line.variantId);
   if (!entry || !variant) {
     const row: CartRow = {
@@ -112,11 +126,13 @@ function priceLine(line: CartLine, entry: SaleProduct | null | undefined): Price
       unitId: null,
       unitPrice: null,
       amount: null,
+      discount: null,
       // Sin entrada todavía se está leyendo: no se da por perdido.
       available: entry === undefined,
     };
     return { row, taxRates: [] };
   }
+  const quantity = quantityText(line.quantity);
   return {
     row: {
       variantId: line.variantId,
@@ -125,27 +141,28 @@ function priceLine(line: CartLine, entry: SaleProduct | null | undefined): Price
       quantity: line.quantity,
       unitId: entry.product.unit_id ?? null,
       unitPrice: variant.price,
-      amount: grossAmount(quantityText(line.quantity), variant.price),
+      amount: grossAmount(quantity, variant.price),
+      discount:
+        customerRate === undefined ? null : customerDiscount(quantity, variant.price, customerRate),
       available: true,
     },
     taxRates: entry.taxRates,
   };
 }
 
-function totalsOf(
-  priced: readonly PricedLine[],
-  pricesIncludeTax: boolean,
-  customerRate: string,
-): SaleTotals | null {
+function totalsOf(priced: readonly PricedLine[], pricesIncludeTax: boolean): SaleTotals | null {
   const lines: LineTotals[] = [];
   for (const { row, taxRates } of priced) {
-    if (row.unitPrice === null) {
+    if (row.unitPrice === null || row.discount === null) {
       return null;
     }
-    const quantity = quantityText(row.quantity);
-    const discount = customerDiscount(quantity, row.unitPrice, customerRate);
     const totals = lineTotals(
-      { quantity, unitPrice: row.unitPrice, discount, taxRates },
+      {
+        quantity: quantityText(row.quantity),
+        unitPrice: row.unitPrice,
+        discount: row.discount,
+        taxRates,
+      },
       pricesIncludeTax,
     );
     if (!totals) {
@@ -159,7 +176,9 @@ function totalsOf(
 /** Las partidas con sus importes y, solo si no falta nada, los totales de la venta. */
 export function summarizeCart(input: CartSummaryInput): CartSummary {
   const { pricesIncludeTax, customerRate } = input;
-  const priced = input.lines.map((line) => priceLine(line, input.products.get(line.productId)));
+  const priced = input.lines.map((line) =>
+    priceLine(line, input.products.get(line.productId), customerRate),
+  );
   const rows = priced.map(({ row }) => row);
   const missing: MissingData[] = [];
   if (pricesIncludeTax === null) {
@@ -168,21 +187,29 @@ export function summarizeCart(input: CartSummaryInput): CartSummary {
   if (rows.some((row) => !row.available)) {
     missing.push('unavailable');
   }
-  if (customerRate === null) {
-    missing.push('customerDiscount');
-  }
   if (input.productsFailed) {
     missing.push('failed');
   }
-  if (
-    missing.length > 0 ||
-    typeof pricesIncludeTax !== 'boolean' ||
-    typeof customerRate !== 'string'
-  ) {
+  if (missing.length > 0 || typeof pricesIncludeTax !== 'boolean' || customerRate === undefined) {
     return { rows, totals: null, missing };
   }
-  const totals = totalsOf(priced, pricesIncludeTax, customerRate);
+  const totals = totalsOf(priced, pricesIncludeTax);
   // Todo se leyó y aun así no hay total: la API rechazaría esta venta.
   const reading = rows.some((row) => row.unitPrice === null);
   return { rows, totals, missing: totals || reading ? [] : ['failed'] };
+}
+
+/**
+ * Las partidas con el precio y el descuento que se cobran, o `null` si a alguna
+ * le falta: una venta así no se guarda.
+ */
+export function chargedLines(rows: readonly CartRow[]): ChargedLine[] | null {
+  const lines: ChargedLine[] = [];
+  for (const { variantId, quantity, unitPrice, discount } of rows) {
+    if (unitPrice === null || discount === null) {
+      return null;
+    }
+    lines.push({ variantId, quantity, unitPrice, discount });
+  }
+  return lines;
 }

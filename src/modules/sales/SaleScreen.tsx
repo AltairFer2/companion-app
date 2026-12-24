@@ -8,7 +8,7 @@ import { formatDecimal, formatMoney } from '@/core/format';
 import { t } from '@/core/i18n';
 import { usePermissions } from '@/core/permissions';
 import { useSyncStatus } from '@/core/sync';
-import { ResourceListScreen, useFieldOptions, useResourceRow } from '@/resources';
+import { ResourceListScreen, useFieldOptions } from '@/resources';
 import type { DataTableColumn, ScanNotice } from '@/ui';
 import {
   Banner,
@@ -36,6 +36,7 @@ import { products } from '../catalog';
 import { customers } from '../customers';
 import type { CartAction, CartLine, CartRow, CartSummary, MissingData } from './cart';
 import {
+  chargedLines,
   MAX_QUANTITY,
   MIN_QUANTITY,
   QUANTITY_DECIMALS,
@@ -46,16 +47,24 @@ import { ChargeDialog } from './ChargeDialog';
 import { DeviceSetupDialog } from './DeviceSetupDialog';
 import type { PaymentMethod } from './payments';
 import { chargeable } from './payments';
-import { useCodeLookup, usePaymentMethods, usePricesIncludeTax, useSaleProducts } from './saleData';
+import {
+  useCodeLookup,
+  useCustomerRate,
+  usePaymentMethods,
+  usePricesIncludeTax,
+  useSaleProducts,
+  useSalesToUpload,
+  useUnattendedSales,
+} from './saleData';
 import { useCurrentSale } from './SaleProvider';
 import { amountCents } from './saleTotals';
+import { UnattendedSalesDialog } from './UnattendedSalesDialog';
 
 /** El permiso que la API pide para registrar una venta. */
 export const SALE_PERMISSION = 'ventas.venta.crear';
 /** El permiso que la API pide para enrolar un dispositivo. */
 const DEVICE_PERMISSION = 'acceso.dispositivo.crear';
 
-const NO_DISCOUNT = '0';
 const NO_TOTAL = '0.00';
 /** Cómo se lee un código aquí: con la cámara en Android y con un lector de teclado en web. */
 const SCAN_HINT = CAMERA_SCANNER_SUPPORTED
@@ -87,7 +96,6 @@ const SELLABLE_COLUMNS: DataTableColumn<SellableRow>[] = [
 const MISSING_MESSAGE: Record<MissingData, string> = {
   priceRule: t('sales.pos.missingPriceRule'),
   unavailable: t('sales.pos.missingUnavailable'),
-  customerDiscount: t('sales.pos.missingCustomerDiscount'),
   failed: t('sales.pos.missingFailed'),
 };
 
@@ -215,26 +223,6 @@ function CustomerField({ value, onChange }: CustomerFieldProps) {
   );
 }
 
-/**
- * El porcentaje que la API descuenta al cliente: el suyo si es VIP y cero si
- * no. `null` cuando no se conoce (el dispositivo solo guarda su nombre) y
- * `undefined` mientras se pide.
- */
-function useCustomerRate(customerId: string | null): string | null | undefined {
-  const customer = useResourceRow(customers, customerId ?? undefined);
-  if (customerId === null) {
-    return NO_DISCOUNT;
-  }
-  if (customer.isPending) {
-    return undefined;
-  }
-  const { is_vip: isVip, discount_rate: rate } = customer.data ?? {};
-  if (isVip === false) {
-    return NO_DISCOUNT;
-  }
-  return isVip === true && rate !== undefined ? rate : null;
-}
-
 interface TotalsProps {
   summary: CartSummary;
 }
@@ -283,10 +271,12 @@ interface ChargeState {
   block: ChargeBlock | null;
 }
 
-/** Si la venta en curso se puede cobrar ahora, y si no, por qué. */
+/**
+ * Si la venta en curso se puede cobrar ahora, y si no, por qué. La conexión no
+ * cuenta: la venta se guarda en el dispositivo y sube después.
+ */
 function useChargeState(summary: CartSummary): ChargeState {
   const device = useSessionDevice();
-  const connected = useSyncStatus()?.connected ?? false;
   const saved = usePaymentMethods();
   const methods = saved ? chargeable(saved) : undefined;
   const total = summary.totals?.total;
@@ -297,8 +287,6 @@ function useChargeState(summary: CartSummary): ChargeState {
     block = { message: t('sales.charge.blockedUnconfirmed') };
   } else if (amountCents(total) === 0n) {
     block = { message: t('sales.charge.blockedZero') };
-  } else if (!connected) {
-    block = { message: t('sales.charge.blockedOffline') };
   } else if (!device) {
     block = 'device';
   } else if (methods?.length === 0) {
@@ -316,25 +304,33 @@ interface ChargeAreaProps {
 /** El botón de cobrar y, cuando no se puede, el motivo a la vista. */
 function ChargeArea({ charge, onCharge, onSetupDevice }: ChargeAreaProps) {
   const can = usePermissions();
-  const { pendingCharge } = useCurrentSale();
-  // Un cobro sin respuesta se termina antes que cualquier otra cosa, se pueda o no cobrar.
-  const block = pendingCharge ? null : charge.block;
+  const connected = useSyncStatus()?.connected ?? false;
+  const { block } = charge;
   const canSetup = can(DEVICE_PERMISSION);
+  // El dispositivo lo enrola la API: sin conexión se dice, y no se ofrece prepararlo.
+  const offersSetup = canSetup && connected;
+  const deviceMessage = canSetup
+    ? connected
+      ? t('sales.charge.needsSetup')
+      : t('sales.charge.needsSetupOffline')
+    : connected
+      ? t('sales.charge.blockedDevice')
+      : t('sales.charge.blockedDeviceOffline');
   return (
     <Stack gap="sm">
       {block === 'device' ? (
         <Banner
-          actionLabel={canSetup ? t('sales.device.setup') : undefined}
-          message={canSetup ? t('sales.charge.needsSetup') : t('sales.charge.blockedDevice')}
-          onAction={canSetup ? onSetupDevice : undefined}
+          actionLabel={offersSetup ? t('sales.device.setup') : undefined}
+          message={deviceMessage}
+          onAction={offersSetup ? onSetupDevice : undefined}
           testID="charge-device"
           tone="warning"
         />
       ) : null}
       <Button
-        disabled={block !== null || (!pendingCharge && !charge.methods)}
+        disabled={block !== null || !charge.methods}
         icon="cash-register"
-        label={pendingCharge ? t('sales.charge.pending') : t('sales.charge.open')}
+        label={t('sales.charge.open')}
         onPress={onCharge}
         size="lg"
         testID="charge-open"
@@ -485,7 +481,46 @@ function cartLabel(summary: CartSummary): string {
       });
 }
 
-interface CartPlaceProps extends CartProps, ChargeAreaProps {
+interface SaleNoticesProps {
+  /** Abre las ventas por atender. */
+  onAttend: () => void;
+}
+
+/**
+ * Lo que quedó de las ventas ya cobradas: las que el servidor no registró, que
+ * no se quitan de la vista hasta atenderlas, y cuántas esperan subir.
+ */
+function SaleNotices({ onAttend }: SaleNoticesProps) {
+  const unattended = useUnattendedSales().length;
+  const toUpload = useSalesToUpload();
+  if (unattended === 0 && toUpload === 0) {
+    return null;
+  }
+  return (
+    <Stack gap="sm">
+      {unattended > 0 ? (
+        <Banner
+          actionLabel={t('sales.unattended.open')}
+          message={
+            unattended === 1
+              ? t('sales.unattended.bannerOne')
+              : t('sales.unattended.banner', { count: unattended })
+          }
+          onAction={onAttend}
+          testID="sales-unattended"
+          tone="danger"
+        />
+      ) : null}
+      {toUpload > 0 ? (
+        <Text size="sm" testID="sales-to-upload" tone="muted">
+          {t('sales.toUpload', { count: toUpload })}
+        </Text>
+      ) : null}
+    </Stack>
+  );
+}
+
+interface CartPlaceProps extends CartProps, ChargeAreaProps, SaleNoticesProps {
   /** Abre la cámara para leer códigos. Sin él, el dispositivo no lee con cámara. */
   onOpenScanner?: () => void;
 }
@@ -503,7 +538,7 @@ function ScanButton({ onPress }: { onPress: () => void }) {
 }
 
 /** El carrito al costado del catálogo: las partidas se desplazan y los totales quedan fijos. */
-function CartAside({ summary, onOpenScanner, ...chargeArea }: CartPlaceProps) {
+function CartAside({ summary, onOpenScanner, onAttend, ...chargeArea }: CartPlaceProps) {
   return (
     <Stack grow>
       <Row justify="between" padding="md">
@@ -516,6 +551,7 @@ function CartAside({ summary, onOpenScanner, ...chargeArea }: CartPlaceProps) {
       </ScrollArea>
       <Divider />
       <Stack gap="md" padding="md">
+        <SaleNotices onAttend={onAttend} />
         <Totals summary={summary} />
         <ChargeArea {...chargeArea} />
       </Stack>
@@ -524,7 +560,14 @@ function CartAside({ summary, onOpenScanner, ...chargeArea }: CartPlaceProps) {
 }
 
 /** Donde el carrito no cabe al costado: una barra que dice cuánto lleva y lo abre encima. */
-function CartBar({ summary, onOpenScanner, charge, onCharge, onSetupDevice }: CartPlaceProps) {
+function CartBar({
+  summary,
+  onOpenScanner,
+  onAttend,
+  charge,
+  onCharge,
+  onSetupDevice,
+}: CartPlaceProps) {
   const [open, setOpen] = useState(false);
   // Una ventana no se abre sobre otra: el carrito se cierra antes de cobrar.
   const leaving = (next: () => void) => () => {
@@ -533,18 +576,21 @@ function CartBar({ summary, onOpenScanner, charge, onCharge, onSetupDevice }: Ca
   };
   return (
     <>
-      <Row gap="sm">
-        {onOpenScanner ? <ScanButton onPress={onOpenScanner} /> : null}
-        <Stack grow>
-          <Button
-            accessibilityHint={t('sales.pos.cartOpen')}
-            icon="cart-outline"
-            label={cartLabel(summary)}
-            onPress={() => setOpen(true)}
-            size="lg"
-          />
-        </Stack>
-      </Row>
+      <Stack gap="sm">
+        <SaleNotices onAttend={onAttend} />
+        <Row gap="sm">
+          {onOpenScanner ? <ScanButton onPress={onOpenScanner} /> : null}
+          <Stack grow>
+            <Button
+              accessibilityHint={t('sales.pos.cartOpen')}
+              icon="cart-outline"
+              label={cartLabel(summary)}
+              onPress={() => setOpen(true)}
+              size="lg"
+            />
+          </Stack>
+        </Row>
+      </Stack>
       <Modal
         footer={
           <Stack gap="md" grow>
@@ -574,8 +620,9 @@ export interface SaleScreenProps {
 /**
  * Productos para quien puede vender: el mismo catálogo de mosaicos, donde tocar
  * un producto o leer su código lo agrega al carrito. Ver, crear, importar y
- * editar siguen aparte y con sus permisos. Cobrar registra la venta en la API:
- * pide conexión y que la sesión esté ligada a un dispositivo enrolado.
+ * editar siguen aparte y con sus permisos. Cobrar guarda la venta en el
+ * dispositivo, de donde sube sola: no pide conexión, pero sí que la sesión esté
+ * ligada a un dispositivo enrolado, que es de quien salen los folios.
  */
 export function SaleScreen({ basePath }: SaleScreenProps) {
   const fitsAside = useFitsAside();
@@ -584,6 +631,7 @@ export function SaleScreen({ basePath }: SaleScreenProps) {
   const summary = useCartSummary(lines, customerId);
   const charge = useChargeState(summary);
   const [settingUp, setSettingUp] = useState(false);
+  const [attending, setAttending] = useState(false);
   const lookup = useCodeLookup();
   const [choice, setChoice] = useState<Choice | null>(null);
   const [scanning, setScanning] = useState(false);
@@ -671,7 +719,7 @@ export function SaleScreen({ basePath }: SaleScreenProps) {
         }
       });
     },
-    choice === null && !charging && !settingUp,
+    choice === null && !charging && !settingUp && !attending,
   );
 
   const openScanner = CAMERA_SCANNER_SUPPORTED
@@ -687,6 +735,7 @@ export function SaleScreen({ basePath }: SaleScreenProps) {
     onOpenScanner: openScanner,
     onCharge: () => setCharging(true),
     onSetupDevice: () => setSettingUp(true),
+    onAttend: () => setAttending(true),
   };
 
   return (
@@ -723,13 +772,14 @@ export function SaleScreen({ basePath }: SaleScreenProps) {
       {charging ? (
         <ChargeDialog
           customerId={customerId}
-          lines={lines}
+          lines={chargedLines(summary.rows) ?? []}
           methods={charge.methods ?? []}
           onClose={() => setCharging(false)}
-          // Ya cobrada, el carrito queda vacío y la ventana muestra las cifras de la API.
+          // Ya cobrada, el carrito queda vacío y la ventana muestra lo que se cobró.
           total={summary.totals?.total ?? NO_TOTAL}
         />
       ) : null}
+      {attending ? <UnattendedSalesDialog onClose={() => setAttending(false)} /> : null}
       {settingUp ? <DeviceSetupDialog onClose={() => setSettingUp(false)} /> : null}
     </>
   );

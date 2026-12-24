@@ -1,8 +1,5 @@
 import { useRef, useState } from 'react';
 
-import type { Schemas } from '@/core/api';
-import { ApiError, errorMessage, NetworkError } from '@/core/api';
-import { useApi, useSessionStore } from '@/core/auth';
 import { formatMoney } from '@/core/format';
 import { t } from '@/core/i18n';
 import {
@@ -21,7 +18,7 @@ import {
   TextField,
 } from '@/ui';
 
-import type { CartLine } from './cart';
+import type { ChargedLine } from './cart';
 import type { Payment, PaymentCheck, PaymentMethod, PaymentProblem } from './payments';
 import {
   cashSuggestions,
@@ -30,18 +27,12 @@ import {
   PAYMENT_TYPE_CASH,
   REFERENCE_MAX,
 } from './payments';
-import type { PendingCharge } from './SaleProvider';
 import { useCurrentSale } from './SaleProvider';
-import { useNewSaleId } from './saleData';
-import { buildSaleRequest } from './saleRequest';
-import { amountCents } from './saleTotals';
-
-type Sale = Schemas['Sale'];
+import { useNewSaleId, useRecordSale, useSaleFolio, useUnattendedSales } from './saleData';
+import { buildSaleBody } from './saleRequest';
 
 const MONEY_DECIMALS = 2;
 const MIN_PAYMENT = 0.01;
-const SERVER_ERROR = 500;
-const SALES_PATH = '/sales/';
 
 /** Un pago como se captura: puede estar a medias. */
 interface Entry {
@@ -51,12 +42,16 @@ interface Entry {
   reference: string;
 }
 
+/** Lo que se cobró en una venta que ya quedó guardada en el dispositivo. */
+interface Charged {
+  saleId: string;
+  total: string;
+  paid: string;
+  change: string;
+}
+
 type Phase =
-  | { kind: 'editing'; error?: string }
-  | { kind: 'sending' }
-  /** El cobro salió y no llegó respuesta: solo se puede reenviar igual. */
-  | { kind: 'unconfirmed'; retrying: boolean }
-  | { kind: 'done'; sale: Sale; expectedTotal: string };
+  { kind: 'editing'; error?: string } | { kind: 'saving' } | { kind: 'done'; charged: Charged };
 
 /** Lo que impide enviar los pagos y se le dice a la persona. Lo que falta ya se ve en «Falta». */
 const PROBLEM_MESSAGE: Partial<Record<PaymentProblem, string>> = {
@@ -117,48 +112,74 @@ function Balance({ check }: BalanceProps) {
   );
 }
 
-interface ResultProps {
-  sale: Sale;
-  expectedTotal: string;
+interface ResultDialogProps {
+  charged: Charged;
+  onClose: () => void;
 }
 
-/** La venta como quedó registrada: las cifras son las de la API, no las del carrito. */
-function Result({ sale, expectedTotal }: ResultProps) {
-  const differs = amountCents(sale.total) !== amountCents(expectedTotal);
+/**
+ * La venta ya cobrada. Las cifras son las que se cobraron y se ven de inmediato;
+ * el folio lo asigna el servidor y aparece cuando la venta baja con él. Si el
+ * servidor la rechaza, lo dice aquí y la venta queda en la lista por atender.
+ */
+function ResultDialog({ charged, onClose }: ResultDialogProps) {
+  const folio = useSaleFolio(charged.saleId);
+  const rejection = useUnattendedSales().find((kept) => kept.id === charged.saleId);
+  const title = folio
+    ? t('sales.charge.registered')
+    : rejection
+      ? t('sales.charge.notRegistered')
+      : t('sales.charge.saved');
   return (
-    <Stack gap="md">
-      {differs ? (
-        <Banner
-          message={t('sales.charge.differentTotal', {
-            registered: formatMoney(sale.total),
-            shown: formatMoney(expectedTotal),
-          })}
-          tone="warning"
+    <Modal
+      footer={
+        <Stack grow>
+          <Button label={t('sales.charge.newSale')} onPress={onClose} size="lg" />
+        </Stack>
+      }
+      onClose={onClose}
+      testID="charge-dialog"
+      title={title}
+      visible
+    >
+      <Stack gap="md">
+        {folio ? (
+          <Row justify="between">
+            <Text tone="muted">{t('sales.charge.folio')}</Text>
+            <Text size="lg" testID="charge-folio" weight="bold">
+              {folio}
+            </Text>
+          </Row>
+        ) : rejection ? (
+          <Banner
+            message={t('sales.charge.rejected', { message: rejection.message })}
+            testID="charge-rejected"
+            tone="danger"
+          />
+        ) : (
+          <Text testID="charge-folio" tone="muted">
+            {t('sales.charge.folioPending')}
+          </Text>
+        )}
+        <AmountLine amount={charged.total} label={t('sales.pos.total')} testID="charge-total" />
+        <AmountLine amount={charged.paid} label={t('sales.charge.paid')} testID="charge-paid" />
+        <Divider />
+        <AmountLine
+          amount={charged.change}
+          label={t('sales.charge.change')}
+          strong
+          testID="charge-change"
         />
-      ) : null}
-      <Row justify="between">
-        <Text tone="muted">{t('sales.charge.folio')}</Text>
-        <Text size="lg" testID="charge-folio" weight="bold">
-          {sale.folio}
-        </Text>
-      </Row>
-      <AmountLine amount={sale.total} label={t('sales.pos.total')} testID="charge-total" />
-      <AmountLine amount={sale.paid_total} label={t('sales.charge.paid')} testID="charge-paid" />
-      <Divider />
-      <AmountLine
-        amount={sale.change}
-        label={t('sales.charge.change')}
-        strong
-        testID="charge-change"
-      />
-    </Stack>
+      </Stack>
+    </Modal>
   );
 }
 
 export interface ChargeDialogProps {
   /** Total de la venta, ya confirmado, como texto decimal. */
   total: string;
-  lines: readonly CartLine[];
+  /** Las partidas con el precio y el descuento que se cobran. */
+  lines: readonly ChargedLine[];
   customerId: string | null;
   /** Formas de pago con que se puede cobrar; al menos una. */
   methods: readonly PaymentMethod[];
@@ -167,26 +188,24 @@ export interface ChargeDialogProps {
 
 /**
  * Cobra la venta en curso: con qué se paga, cuánto se recibe y cuánto cambio se
- * entrega; la registra en la API y muestra el folio que le tocó. La venta lleva
- * un identificador que nace aquí y viaja también como llave de idempotencia:
- * un doble toque o un reintento nunca registran dos ventas.
+ * entrega. La venta se guarda en el dispositivo y de ahí sube sola, haya o no
+ * conexión: cobrar nunca espera a la API. Lleva un identificador que nace al
+ * abrir esta ventana: un doble toque no guarda dos ventas, y lo que la cola
+ * reenvíe llega a la API como la misma venta.
  */
 export function ChargeDialog({ total, lines, customerId, methods, onClose }: ChargeDialogProps) {
-  const api = useApi();
-  const store = useSessionStore();
-  const { dispatch, setCustomerId, pendingCharge, setPendingCharge } = useCurrentSale();
+  const { dispatch, setCustomerId } = useCurrentSale();
   const saleId = useNewSaleId();
+  const record = useRecordSale();
   const [split, setSplit] = useState(false);
   const nextKey = useRef(1);
   const [entries, setEntries] = useState<Entry[]>([
     // El cobro más común queda listo al abrir: la primera forma de pago por el total.
     { key: 0, methodId: methods[0]?.id ?? null, amount: Number(total), reference: '' },
   ]);
-  const [phase, setPhase] = useState<Phase>(
-    pendingCharge ? { kind: 'unconfirmed', retrying: false } : { kind: 'editing' },
-  );
+  const [phase, setPhase] = useState<Phase>({ kind: 'editing' });
   // Un segundo toque llega antes de que el botón se vea deshabilitado.
-  const sending = useRef(false);
+  const saving = useRef(false);
 
   const typeOf = (methodId: string | null) =>
     methods.find((method) => method.id === methodId)?.typeId;
@@ -208,105 +227,35 @@ export function ChargeDialog({ total, lines, customerId, methods, onClose }: Cha
       current.map((entry) => (entry.key === key ? { ...entry, ...changes } : entry)),
     );
 
-  const send = async (charge: PendingCharge, retry: boolean) => {
-    if (sending.current) {
+  const ready =
+    saleId !== undefined && record !== null && lines.length > 0 && check?.problem === null;
+  const confirm = async () => {
+    if (!ready || saving.current) {
       return;
     }
-    sending.current = true;
-    setPhase(retry ? { kind: 'unconfirmed', retrying: true } : { kind: 'sending' });
-    setPendingCharge(charge);
-    const state = store.getState();
-    const owner = state.status === 'signedIn' ? state.summary.session_id : null;
+    saving.current = true;
+    setPhase({ kind: 'saving' });
     try {
-      const sale = await api.post<Sale>(SALES_PATH, charge.request, {
-        idempotencyKey: charge.request.id,
-        // Si la sesión cambió mientras se renovaba el token, la venta no se repite en otra.
-        retryIf: () => {
-          const current = store.getState();
-          return current.status === 'signedIn' && current.summary.session_id === owner;
-        },
-      });
-      setPendingCharge(null);
-      dispatch({ type: 'clear' });
-      setCustomerId(null);
-      setPhase({ kind: 'done', sale, expectedTotal: charge.expectedTotal });
-    } catch (error) {
-      // Sin respuesta, o con un error del servidor, no se sabe si la venta quedó.
-      const unknown =
-        error instanceof NetworkError ||
-        (error instanceof ApiError && error.status >= SERVER_ERROR);
-      if (unknown) {
-        setPhase({ kind: 'unconfirmed', retrying: false });
-      } else {
-        setPendingCharge(null);
-        setPhase({ kind: 'editing', error: errorMessage(error) });
-      }
-    } finally {
-      sending.current = false;
-    }
-  };
-
-  const ready = saleId !== undefined && check?.problem === null;
-  const confirm = () => {
-    if (ready) {
-      void send(
-        {
-          request: buildSaleRequest({ id: saleId, lines, customerId, payments }),
-          expectedTotal: total,
-        },
-        false,
+      await record(
+        saleId,
+        buildSaleBody({ lines, customerId, payments, total, occurredAt: new Date() }),
       );
+    } catch {
+      saving.current = false;
+      setPhase({ kind: 'editing', error: t('sales.charge.saveFailed') });
+      return;
     }
+    // Ya guardada no se vuelve a cobrar: `saving` se queda puesto con la ventana.
+    dispatch({ type: 'clear' });
+    setCustomerId(null);
+    setPhase({
+      kind: 'done',
+      charged: { saleId, total, paid: check.paid, change: check.change },
+    });
   };
 
   if (phase.kind === 'done') {
-    return (
-      <Modal
-        footer={
-          <Stack grow>
-            <Button label={t('sales.charge.newSale')} onPress={onClose} size="lg" />
-          </Stack>
-        }
-        onClose={onClose}
-        testID="charge-dialog"
-        title={t('sales.charge.registered')}
-        visible
-      >
-        <Result expectedTotal={phase.expectedTotal} sale={phase.sale} />
-      </Modal>
-    );
-  }
-
-  if (pendingCharge && phase.kind === 'unconfirmed') {
-    return (
-      <Modal
-        footer={
-          <Stack grow>
-            <Button
-              label={t('sales.charge.retry')}
-              loading={phase.retrying}
-              onPress={() => void send(pendingCharge, true)}
-              size="lg"
-              testID="charge-retry"
-            />
-          </Stack>
-        }
-        onClose={phase.retrying ? undefined : onClose}
-        testID="charge-dialog"
-        title={t('sales.charge.title')}
-        visible
-      >
-        <Stack gap="md">
-          <AmountLine
-            amount={pendingCharge.expectedTotal}
-            label={t('sales.pos.total')}
-            strong
-            testID="charge-total"
-          />
-          <Banner message={t('sales.charge.unconfirmed')} tone="warning" />
-        </Stack>
-      </Modal>
-    );
+    return <ResultDialog charged={phase.charged} onClose={onClose} />;
   }
 
   const [first] = entries;
@@ -330,14 +279,14 @@ export function ChargeDialog({ total, lines, customerId, methods, onClose }: Cha
           <Button
             disabled={!ready}
             label={t('sales.charge.confirm', { total: formatMoney(total) })}
-            loading={phase.kind === 'sending'}
-            onPress={confirm}
+            loading={phase.kind === 'saving'}
+            onPress={() => void confirm()}
             size="lg"
             testID="charge-confirm"
           />
         </Stack>
       }
-      onClose={phase.kind === 'sending' ? undefined : onClose}
+      onClose={phase.kind === 'saving' ? undefined : onClose}
       testID="charge-dialog"
       title={t('sales.charge.title')}
       visible

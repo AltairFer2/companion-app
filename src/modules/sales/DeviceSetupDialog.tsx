@@ -72,7 +72,7 @@ export function DeviceSetupDialog({ onClose }: DeviceSetupDialogProps) {
         <Stack grow>
           <Button
             disabled={!linkPending && incomplete}
-            label={linkPending ? t('sales.charge.retry') : t('sales.device.submit')}
+            label={linkPending ? t('sales.device.retry') : t('sales.device.submit')}
             loading={phase.kind === 'saving'}
             onPress={() => void submit()}
             size="lg"

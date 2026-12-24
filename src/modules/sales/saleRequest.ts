@@ -1,40 +1,54 @@
 import type { Schemas } from '@/core/api';
 
-import type { CartLine } from './cart';
+import type { ChargedLine } from './cart';
 import { QUANTITY_DECIMALS } from './cart';
 import type { Payment } from './payments';
 
-/** La venta como la recibe la API. */
-export type SaleRequest = Schemas['SaleRequest'];
+/**
+ * La venta como se guarda en el dispositivo y como la recibe la API al subir. Su
+ * identificador va aparte: es el del registro.
+ */
+export type SaleBody = Omit<Schemas['SaleRequest'], 'id'>;
 
 export interface SaleDraft {
-  /** Lo genera el dispositivo: reenviar la misma venta no la duplica. */
-  id: string;
-  lines: readonly CartLine[];
+  lines: readonly ChargedLine[];
   customerId: string | null;
   payments: readonly Payment[];
+  /** El total que se mostró y se cobró. */
+  total: string;
+  /** Cuándo se cobró, según el reloj del dispositivo. */
+  occurredAt: Date;
 }
 
 /**
- * La venta lista para enviarse. Lleva qué se vende, a quién y con qué se paga;
- * el precio, los impuestos y el descuento los pone la API con su catálogo.
- * No depende de cómo se envía: es la misma carga con y sin conexión.
+ * La venta lista para guardarse. Lleva lo que se cobró: el precio y el descuento
+ * de cada partida, la hora y el total. La API registra la venta con ese precio y
+ * ese descuento, calcula los impuestos con su catálogo y, si su total no es el
+ * que se cobró, no la registra: nunca queda una venta por un importe distinto
+ * del que pagó el cliente.
  */
-export function buildSaleRequest({ id, lines, customerId, payments }: SaleDraft): SaleRequest {
+export function buildSaleBody({
+  lines,
+  customerId,
+  payments,
+  total,
+  occurredAt,
+}: SaleDraft): SaleBody {
   return {
-    id,
-    ...(customerId ? { customer_id: customerId } : {}),
+    customer_id: customerId,
+    occurred_at: occurredAt.toISOString(),
+    expected_total: total,
     lines: lines.map((line) => ({
       variant_id: line.variantId,
       quantity: line.quantity.toFixed(QUANTITY_DECIMALS),
+      unit_price: line.unitPrice,
+      // Siempre va, aunque sea cero: sin él la API aplicaría el descuento que tenga hoy el cliente.
+      discount: line.discount,
     })),
-    payments: payments.map((payment) => {
-      const reference = payment.reference.trim();
-      return {
-        payment_method: payment.methodId,
-        amount: payment.amount,
-        ...(reference ? { reference } : {}),
-      };
-    }),
+    payments: payments.map((payment) => ({
+      payment_method: payment.methodId,
+      amount: payment.amount,
+      reference: payment.reference.trim() || null,
+    })),
   };
 }

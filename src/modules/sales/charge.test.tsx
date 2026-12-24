@@ -1,17 +1,26 @@
 /**
- * El cobro de la 6.5, con la pantalla real de Productos, la base del
- * dispositivo y una API simulada: cuándo se puede cobrar, qué se envía a
- * `POST /sales/` y qué pasa cuando la respuesta falla o no llega.
+ * El cobro, con la pantalla real de Productos, la base del dispositivo y una API
+ * simulada: cuándo se puede cobrar, qué venta queda guardada en el dispositivo,
+ * qué sube por `/sync/upload/` y qué pasa cuando la API la rechaza, la respuesta
+ * se pierde o la sesión termina antes de que suba.
  */
+import type { QueryClient } from '@tanstack/react-query';
+import { useQueryClient } from '@tanstack/react-query';
 import { act, fireEvent, screen, waitFor, within } from '@testing-library/react-native';
+import type { ReactNode } from 'react';
+import { useEffect } from 'react';
 
-import type { SessionGrant } from '@/core/api';
+import type { Schemas, SessionGrant } from '@/core/api';
+import { useSessionSummary } from '@/core/auth';
+import { t } from '@/core/i18n';
 import { LOCAL_RESOURCES, ResourceListRoute } from '@/core/navigation';
-import { SyncProvider } from '@/core/sync';
+import type { SyncOperation } from '@/core/sync';
+import { buildOperations, SyncProvider } from '@/core/sync';
 import { TestDatabase } from '@/core/sync/testDatabase';
-import type { FakeHandler, FakeRequest, FakeResponse } from '@/core/testing';
+import type { FakeHandler } from '@/core/testing';
 import { createGrant, createSignedInStore, renderWithApp } from '@/core/testing';
 import { SaleProvider } from '@/modules/sales';
+import { resourceKeys } from '@/resources';
 import { Button, Text } from '@/ui';
 import {
   COMPACT_TEST_WIDTH,
@@ -42,9 +51,11 @@ const SELL = 'ventas.venta.crear';
 const SEE_CUSTOMERS = 'clientes.cliente.ver';
 const SEE_PRODUCTS = 'catalogo.producto.ver';
 const ENROLL_DEVICES = 'acceso.dispositivo.crear';
+const CANCEL_SALES = 'ventas.venta.cancelar';
 const SELLER = [SELL, SEE_CUSTOMERS, SEE_PRODUCTS];
 
 const NOTEBOOK = 'Cuaderno';
+const PEN = 'Pluma';
 const GIFT = 'Muestra';
 const REGULAR = 'Luis Normal';
 const EMPTY_CART = 'El carrito está vacío';
@@ -58,6 +69,7 @@ const CARD_TYPE = 2;
 const TRANSFER_TYPE = 3;
 const CREDIT_TYPE = 5;
 
+const UPLOAD = 'POST /sync/upload/';
 const SALES = 'POST /sales/';
 const REFRESH = 'POST /auth/refresh/';
 const ENROLL = 'POST /devices/';
@@ -66,8 +78,14 @@ const ATTACH = 'POST /auth/device/';
 const OPEN = 'Cobrar';
 const CONFIRM = 'Cobrar $58.00';
 const RETRY = 'Reintentar';
-const PENDING = 'Terminar el cobro pendiente';
 const NEW_SALE = 'Nueva venta';
+const FOLIO_PENDING = 'Folio pendiente: se asigna al subir la venta';
+const CHARGED = 'Venta cobrada';
+const REGISTERED = 'Venta registrada';
+const ONE_UNATTENDED = /1 venta no se registró en el servidor/;
+const ATTEND = 'Atender';
+const MARK_ATTENDED = 'Dar por atendida';
+const UUID = /^[0-9a-f-]{36}$/;
 const SPLIT = 'Dividir el pago';
 const ADD_PAYMENT = 'Agregar otro pago';
 const RECEIVED = 'Recibido (obligatorio)';
@@ -76,7 +94,6 @@ const REFERENCE = 'Referencia';
 const METHOD_FIELD = { name: 'Forma de pago (obligatorio)' };
 const SETUP = 'Preparar este dispositivo';
 const ASK_ADMIN = 'Pide al administrador que prepare este dispositivo para vender.';
-const UNCONFIRMED = /no se sabe si la venta se registró/;
 
 const DEVICE = { id: 'device-1', name: 'Caja 1', series: 'A', branch_id: 'branch-1' };
 const BRANCHES = [
@@ -117,7 +134,10 @@ const ALL_METHODS: [string, number][] = [
   [CASH, CASH_TYPE],
 ];
 
-/** Lo que ya bajó al dispositivo: un cuaderno de $58.00, una muestra gratis y las formas de pago. */
+/**
+ * Lo que ya bajó al dispositivo: un cuaderno de $58.00, una pluma de $12.50, una
+ * muestra gratis y las formas de pago. Lo que la app guarda queda en su cola.
+ */
 function shop({
   methods = ALL_METHODS,
   connected = true,
@@ -125,6 +145,7 @@ function shop({
   owner = '',
 }: Shop = {}) {
   const db = new TestDatabase(LOCAL_TABLES, owner);
+  db.tracksWrites = true;
   const active = { id_estatus_fk: 1, version: 1 };
   db.seed('ope_producto', {
     id: 'notebook',
@@ -138,6 +159,15 @@ function shop({
     nombre: null,
     sku: 'CUA-R',
     precio: '58.00',
+    ...active,
+  });
+  db.seed('ope_producto', { id: 'pen', nombre: PEN, id_unidad_medida_fk: 1, ...active });
+  db.seed('ope_variante', {
+    id: 'pen-1',
+    id_producto_fk: 'pen',
+    nombre: null,
+    sku: 'PLU-1',
+    precio: '12.50',
     ...active,
   });
   db.seed('ope_producto', { id: 'gift', nombre: GIFT, id_unidad_medida_fk: 1, ...active });
@@ -188,6 +218,25 @@ function grant(
   return made;
 }
 
+let client: QueryClient | null = null;
+
+/** Deja avisar que la base local cambió, como hace la app cuando baja o se anota algo. */
+function CacheProbe() {
+  const current = useQueryClient();
+  useEffect(() => {
+    client = current;
+  }, [current]);
+  return null;
+}
+
+function refreshLocal(): void {
+  void client?.invalidateQueries({ queryKey: resourceKeys.root });
+}
+
+async function localChanged(): Promise<void> {
+  await act(() => client?.invalidateQueries({ queryKey: resourceKeys.root }));
+}
+
 async function renderShop(
   db: TestDatabase,
   routes: Record<string, FakeHandler> = {},
@@ -198,20 +247,21 @@ async function renderShop(
     [REFRESH]: () => ({ body: grant(session) }),
     ...routes,
   });
-  await renderWithApp(
+  const view = await renderWithApp(
     <SyncProvider
       dbName="prueba"
-      onLocalChange={jest.fn()}
+      onLocalChange={refreshLocal}
       open={() => db.opened()}
       resources={LOCAL_RESOURCES}
     >
+      <CacheProbe />
       <SaleProvider>
         <ResourceListRoute />
       </SaleProvider>
     </SyncProvider>,
     store,
   );
-  return { api, store };
+  return { api, store, view };
 }
 
 const button = (name: string) => screen.getByRole('button', { name });
@@ -251,48 +301,143 @@ async function typeAmount(payment: number, label: string, amount: string): Promi
   await fireEvent.changeText(row.getByLabelText(label), amount);
 }
 
-/** La venta como la devuelve la API: con su folio y sus propias cifras. */
-function registered(overrides: Record<string, string> = {}): FakeHandler {
-  return ({ body }) => ({
-    status: 201,
-    body: {
-      id: (body as { id: string }).id,
-      folio: 'A-000001',
-      total: '58.00',
-      paid_total: '58.00',
-      change: '0.00',
-      lines: [],
-      payments: [],
-      ...overrides,
-    },
+/** Lo que la cola mandaría a la API por lo que el dispositivo tiene guardado sin subir. */
+async function queuedOperations(db: TestDatabase): Promise<SyncOperation[]> {
+  const operations: SyncOperation[] = [];
+  for (const { crud } of db.queued) {
+    operations.push(...(await buildOperations(crud, LOCAL_TABLES, 'cliente-1', db.read)));
+  }
+  return operations;
+}
+
+type UploadResult = Schemas['UploadResult'];
+
+interface Rejection {
+  code: string;
+  message: string;
+  fields?: Record<string, string[]>;
+  data?: Record<string, string>;
+}
+
+const TOTAL_MISMATCH: Rejection = {
+  code: 'total_distinto',
+  message: 'El total de la venta ya no es el que se cobró.',
+  data: { total: '60.00', expected_total: '58.00' },
+};
+
+/**
+ * La API con lo que importa aquí: registra cada venta una vez y le da folio, una
+ * llave repetida devuelve su primera respuesta, y un identificador que ya existe
+ * con otra llave se rechaza como dato inválido en `id`.
+ */
+class SaleServer {
+  readonly sales = new Map<string, { folio: string; payload: unknown }>();
+  /** Las operaciones de cada petición que llegó, en orden. */
+  readonly requests: SyncOperation[][] = [];
+  private readonly answered = new Map<string, UploadResult>();
+  /** Con esto rechaza las ventas nuevas. */
+  rejection: Rejection | null = null;
+  /** La siguiente respuesta se pierde aunque la venta ya quedó registrada. */
+  losesNextResponse = false;
+
+  readonly route: FakeHandler = ({ body }) => {
+    const { operations } = body as { operations: SyncOperation[] };
+    this.requests.push(JSON.parse(JSON.stringify(operations)) as SyncOperation[]);
+    const results = operations.map((operation) => this.answer(operation));
+    if (this.losesNextResponse) {
+      this.losesNextResponse = false;
+      throw new TypeError('Network request failed');
+    }
+    return { body: { results } };
+  };
+
+  private answer(operation: SyncOperation): UploadResult {
+    const previous = this.answered.get(operation.key);
+    if (previous) {
+      return previous;
+    }
+    const result = this.register(operation);
+    this.answered.set(operation.key, result);
+    return result;
+  }
+
+  private register(operation: SyncOperation): UploadResult {
+    const { key, id } = operation;
+    const reject = (error: Rejection): UploadResult => ({
+      key,
+      id,
+      status: 'rejected',
+      error: { ...error },
+    });
+    if (this.sales.has(id)) {
+      return reject({
+        code: 'datos_invalidos',
+        message: 'Revisa los datos enviados.',
+        fields: { id: ['Ya existe un registro con este identificador.'] },
+      });
+    }
+    if (this.rejection) {
+      return reject(this.rejection);
+    }
+    const folio = `A-${String(this.sales.size + 1).padStart(6, '0')}`;
+    this.sales.set(id, { folio, payload: operation.payload });
+    return { key, id, status: 'accepted' };
+  }
+
+  /**
+   * Lo que el dispositivo recibe al bajar: cada venta registrada llega con su
+   * folio y su versión, y la que el servidor no tiene y ya no espera en la cola
+   * desaparece del dispositivo.
+   */
+  async download(db: TestDatabase): Promise<void> {
+    const waiting = new Set(db.queued.flatMap(({ crud }) => crud.map((entry) => entry.id)));
+    for (const { id } of await db.getAll<{ id: string }>('SELECT id FROM "ope_venta"')) {
+      const sale = this.sales.get(id);
+      if (sale) {
+        await db.execute('UPDATE "ope_venta" SET version = 1, folio = ? WHERE id = ?', [
+          sale.folio,
+          id,
+        ]);
+      } else if (!waiting.has(id)) {
+        await db.execute('DELETE FROM "ope_venta_partida" WHERE id_venta_fk = ?', [id]);
+        await db.execute('DELETE FROM "ope_venta_pago" WHERE id_venta_fk = ?', [id]);
+        await db.execute('DELETE FROM "ope_venta" WHERE id = ?', [id]);
+      }
+    }
+    await localChanged();
+  }
+}
+
+/** PowerSync sube la cola: aquí, cuando la prueba lo decide. */
+async function upload(db: TestDatabase): Promise<void> {
+  await waitFor(() => expect(db.connections.length).toBeGreaterThan(0));
+  await act(async () => {
+    await db.runUpload();
+    // Lo que la subida haya anotado se vuelve a leer antes de seguir.
+    await client?.invalidateQueries({ queryKey: resourceKeys.root });
   });
 }
 
-const NO_NETWORK: FakeHandler = () => {
-  throw new TypeError('Network request failed');
-};
-
-const rejected = (status: number, code: string, message: string): FakeHandler => {
-  return () => ({ status, body: { code, message } });
-};
-
-/** Una ruta que no contesta hasta soltarla, como una red lenta. */
-function held(handler: FakeHandler) {
-  let release: () => void = () => undefined;
-  const route: FakeHandler = (request: FakeRequest) =>
-    new Promise<FakeResponse>((resolve) => {
-      release = () => resolve(handler(request));
-    });
-  return { route, release: () => act(async () => release()) };
-}
-
-async function expectResult(folio: string, total: string, paid: string, change: string) {
-  expect(await screen.findByText('Venta registrada')).toBeOnTheScreen();
-  expect(screen.getByTestId('charge-folio')).toHaveTextContent(folio);
+/** La venta quedó cobrada y guardada: se ven sus cifras y el folio sigue pendiente. */
+async function expectCharged(total: string, paid: string, change: string) {
+  expect(await screen.findByText(CHARGED)).toBeOnTheScreen();
+  expect(screen.getByTestId('charge-folio')).toHaveTextContent(FOLIO_PENDING);
   expect(screen.getByTestId('charge-total')).toHaveTextContent(total);
   expect(screen.getByTestId('charge-paid')).toHaveTextContent(paid);
   expect(screen.getByTestId('charge-change')).toHaveTextContent(change);
 }
+
+/** Cobra el cuaderno en efectivo exacto y deja la ventana del resultado abierta. */
+async function chargeNotebook(): Promise<void> {
+  await openCharge();
+  await confirm();
+  await expectCharged('$58.00', '$58.00', '$0.00');
+}
+
+const constancias = (db: TestDatabase) =>
+  db.getAll<{ registro: string; codigo: string; estado: string }>(
+    'SELECT registro, codigo, estado FROM "local_rechazo_por_atender" ORDER BY rechazado_en, id',
+  );
 
 type KeyListener = (event: KeyboardEvent) => void;
 
@@ -379,20 +524,13 @@ describe('cuándo se puede cobrar', () => {
     await expectBlocked('No hay nada que cobrar: el total es $0.00.');
   });
 
-  it('sin conexión no se cobra, y al volver sí', async () => {
-    const db = shop({ connected: false });
-    const { api } = await renderShop(db, { [SALES]: registered() });
-    await add(NOTEBOOK);
+  it('sin conexión también se cobra: la falta de conexión no bloquea', async () => {
+    await renderShop(shop({ connected: false }));
+    await addNotebook();
 
-    await expectBlocked('Sin conexión todavía no se puede cobrar. El carrito se conserva.');
-    await fireEvent.press(button(OPEN));
-    expect(screen.queryByTestId('charge-confirm')).toBeNull();
-
-    await act(() => db.emitStatus({ connected: true }));
-
-    await waitFor(() => expect(button(OPEN)).toBeEnabled());
+    expect(button(OPEN)).toBeEnabled();
     expect(screen.queryByTestId('charge-blocked')).toBeNull();
-    expect(api.requestsTo(SALES)).toHaveLength(0);
+    expect(screen.queryByTestId('charge-device')).toBeNull();
   });
 
   it('si el negocio solo cobra a crédito, aquí no hay con qué cobrar', async () => {
@@ -422,26 +560,68 @@ describe('cuándo se puede cobrar', () => {
     expect(screen.queryByText(ASK_ADMIN)).toBeNull();
     expect(button(OPEN)).toBeDisabled();
   });
+
+  it.each([
+    ['quien puede enrolar', [...SELLER, ENROLL_DEVICES], /todavía no está preparado para vender/],
+    ['quien no puede enrolar', SELLER, /Pide al administrador/],
+  ])(
+    'sin conexión y sin dispositivo ligado sigue bloqueado: %s lee que prepararlo requiere conexión',
+    async (_who, permissions, message) => {
+      const db = shop({ connected: false });
+      await renderShop(db, {}, { linked: false, permissions });
+      await add(NOTEBOOK);
+
+      await waitFor(() => expect(screen.getByTestId('charge-device')).toHaveTextContent(message));
+      expect(screen.getByTestId('charge-device')).toHaveTextContent(/Prepararlo requiere conexión/);
+      // Enrolar lo hace la API: sin conexión no se ofrece.
+      expect(screen.queryByRole('button', { name: SETUP })).toBeNull();
+      expect(button(OPEN)).toBeDisabled();
+      expect(db.queued).toHaveLength(0);
+    },
+  );
 });
 
 describe('pago único', () => {
-  it('el efectivo exacto queda listo al abrir: un toque registra la venta', async () => {
-    const { api } = await renderShop(shop(), { [SALES]: registered() });
+  it('el efectivo exacto queda listo al abrir: un toque guarda la venta, sin pedirle nada a la API', async () => {
+    const db = shop();
+    const { api } = await renderShop(db);
     await openCharge();
 
     expect(screen.getByLabelText(RECEIVED)).toHaveDisplayValue('58.00');
     expect(screen.getByTestId('charge-change')).toHaveTextContent('$0.00');
+    const before = Date.now();
     await confirm();
 
-    await expectResult('A-000001', '$58.00', '$58.00', '$0.00');
-    const [sale] = api.requestsTo(SALES);
-    expect(sale?.body).toEqual({
-      id: expect.stringMatching(/^[0-9a-f-]{36}$/),
-      lines: [{ variant_id: 'lined', quantity: '1.000' }],
-      payments: [{ payment_method: 'method-efectivo', amount: '58.00' }],
+    await expectCharged('$58.00', '$58.00', '$0.00');
+    const [sale, ...others] = await queuedOperations(db);
+    expect(others).toEqual([]);
+    expect(sale).toEqual({
+      key: expect.stringMatching(/^cliente-1:\d+$/),
+      table: 'ope_venta',
+      action: 'create',
+      id: expect.stringMatching(UUID),
+      payload: {
+        occurred_at: expect.any(String),
+        expected_total: '58.00',
+        lines: [
+          {
+            id: expect.any(String),
+            variant_id: 'lined',
+            quantity: '1.000',
+            unit_price: '58.00',
+            discount: '0.00',
+          },
+        ],
+        payments: [{ id: expect.any(String), payment_method: 'method-efectivo', amount: '58.00' }],
+      },
     });
-    // El identificador de la venta es también su llave de idempotencia.
-    expect(sale?.headers['Idempotency-Key']).toBe((sale?.body as { id: string }).id);
+    // La hora es la del dispositivo al cobrar.
+    const occurredAt = Date.parse(String(sale?.payload?.occurred_at));
+    expect(occurredAt).toBeGreaterThanOrEqual(before);
+    expect(occurredAt).toBeLessThanOrEqual(Date.now());
+    // Cobrar ya no registra la venta en la API: sube después, por la cola.
+    expect(api.requestsTo(SALES)).toHaveLength(0);
+    expect(api.requestsTo(UPLOAD)).toHaveLength(0);
   });
 
   it('ofrece primero el efectivo y nunca el crédito', async () => {
@@ -459,9 +639,8 @@ describe('pago único', () => {
   });
 
   it('un importe rápido llena lo recibido y dice el cambio', async () => {
-    const { api } = await renderShop(shop(), {
-      [SALES]: registered({ paid_total: '100.00', change: '42.00' }),
-    });
+    const db = shop();
+    await renderShop(db);
     await openCharge();
 
     const quick = within(screen.getByTestId('charge-quick')).getAllByRole('button');
@@ -478,8 +657,8 @@ describe('pago único', () => {
     expect(screen.getByTestId('charge-change')).toHaveTextContent('$42.00');
     await confirm();
 
-    await expectResult('A-000001', '$58.00', '$100.00', '$42.00');
-    expect(api.requestsTo(SALES)[0]?.body).toMatchObject({
+    await expectCharged('$58.00', '$100.00', '$42.00');
+    expect((await queuedOperations(db))[0]?.payload).toMatchObject({
       payments: [{ payment_method: 'method-efectivo', amount: '100.00' }],
     });
   });
@@ -496,7 +675,8 @@ describe('pago único', () => {
   });
 
   it('si lo recibido no alcanza dice cuánto falta y no deja cobrar', async () => {
-    const { api } = await renderShop(shop(), { [SALES]: registered() });
+    const db = shop();
+    await renderShop(db);
     await openCharge();
 
     await fireEvent.changeText(screen.getByLabelText(RECEIVED), '57.99');
@@ -504,11 +684,12 @@ describe('pago único', () => {
     expect(screen.getByTestId('charge-missing')).toHaveTextContent('$0.01');
     expect(button(CONFIRM)).toBeDisabled();
     await confirm();
-    expect(api.requestsTo(SALES)).toHaveLength(0);
+    expect(db.queued).toHaveLength(0);
   });
 
   it('tocar otra forma de pago cubre el total con ella, con su referencia', async () => {
-    const { api } = await renderShop(shop(), { [SALES]: registered() });
+    const db = shop();
+    await renderShop(db);
     await openCharge();
 
     await fireEvent.press(screen.getByRole('checkbox', { name: CARD }));
@@ -519,14 +700,15 @@ describe('pago único', () => {
     await fireEvent.changeText(screen.getByLabelText(REFERENCE), ' AUT 4471 ');
     await confirm();
 
-    await expectResult('A-000001', '$58.00', '$58.00', '$0.00');
-    expect(api.requestsTo(SALES)[0]?.body).toMatchObject({
+    await expectCharged('$58.00', '$58.00', '$0.00');
+    expect((await queuedOperations(db))[0]?.payload).toMatchObject({
       payments: [{ payment_method: 'method-tarjeta', amount: '58.00', reference: 'AUT 4471' }],
     });
   });
 
   it('la venta lleva al cliente elegido, y «Nueva venta» vacía carrito y cliente', async () => {
-    const { api } = await renderShop(shop(), { [SALES]: registered() });
+    const db = shop();
+    await renderShop(db);
     await addNotebook();
     await fireEvent.press(screen.getByRole('combobox', { name: 'Cliente' }));
     await fireEvent.press(await screen.findByRole('radio', { name: REGULAR }));
@@ -534,12 +716,14 @@ describe('pago único', () => {
     await fireEvent.press(button(OPEN));
     await waitFor(() => expect(button(CONFIRM)).toBeEnabled());
     await confirm();
-    await expectResult('A-000001', '$58.00', '$58.00', '$0.00');
+    await expectCharged('$58.00', '$58.00', '$0.00');
 
     await fireEvent.press(button(NEW_SALE));
 
-    expect(api.requestsTo(SALES)[0]?.body).toMatchObject({ customer_id: 'customer-regular' });
-    expect(screen.queryByText('Venta registrada')).toBeNull();
+    expect((await queuedOperations(db))[0]?.payload).toMatchObject({
+      customer_id: 'customer-regular',
+    });
+    expect(screen.queryByText(CHARGED)).toBeNull();
     expect(screen.getByText(EMPTY_CART)).toBeOnTheScreen();
     expect(screen.getByRole('combobox', { name: 'Cliente' })).not.toHaveAccessibilityValue({
       text: REGULAR,
@@ -548,14 +732,15 @@ describe('pago único', () => {
   });
 
   it('cerrar la ventana sin cobrar conserva el carrito', async () => {
-    const { api } = await renderShop(shop(), { [SALES]: registered() });
+    const db = shop();
+    await renderShop(db);
     await openCharge();
 
     await fireEvent.press(button('Cerrar'));
 
     expect(screen.queryByTestId('charge-confirm')).toBeNull();
     expect(screen.getByTestId('sale-total')).toHaveTextContent('$58.00');
-    expect(api.requestsTo(SALES)).toHaveLength(0);
+    expect(db.queued).toHaveLength(0);
   });
 });
 
@@ -566,9 +751,8 @@ describe('dividir el pago', () => {
   }
 
   it('reparte el total entre varias formas de pago y da cambio del efectivo', async () => {
-    const { api } = await renderShop(shop(), {
-      [SALES]: registered({ paid_total: '80.00', change: '22.00' }),
-    });
+    const db = shop();
+    await renderShop(db);
     await openSplit();
     await chooseMethod(1, CARD);
     await typeAmount(1, AMOUNT, '30');
@@ -586,8 +770,8 @@ describe('dividir el pago', () => {
     expect(screen.getByTestId('charge-change')).toHaveTextContent('$22.00');
     await confirm();
 
-    await expectResult('A-000001', '$58.00', '$80.00', '$22.00');
-    expect(api.requestsTo(SALES)[0]?.body).toMatchObject({
+    await expectCharged('$58.00', '$80.00', '$22.00');
+    expect((await queuedOperations(db))[0]?.payload).toMatchObject({
       payments: [
         { payment_method: 'method-tarjeta', amount: '30.00' },
         { payment_method: 'method-efectivo', amount: '50.00' },
@@ -596,7 +780,8 @@ describe('dividir el pago', () => {
   });
 
   it('lo que no es efectivo no puede pasar del total', async () => {
-    const { api } = await renderShop(shop(), { [SALES]: registered() });
+    const db = shop();
+    await renderShop(db);
     await openSplit();
     await chooseMethod(1, CARD);
 
@@ -605,7 +790,7 @@ describe('dividir el pago', () => {
     expect(screen.getByText(/Solo se da cambio de lo recibido en efectivo/)).toBeOnTheScreen();
     expect(button(CONFIRM)).toBeDisabled();
     await confirm();
-    expect(api.requestsTo(SALES)).toHaveLength(0);
+    expect(db.queued).toHaveLength(0);
   });
 
   it('cada pago es de al menos un centavo', async () => {
@@ -676,11 +861,12 @@ describe('dividir el pago', () => {
   });
 });
 
-describe('el envío de la venta', () => {
-  it('un doble toque no registra dos ventas', async () => {
-    const slow = held(registered());
-    const { api } = await renderShop(shop(), { [SALES]: slow.route });
+describe('la venta guardada en el dispositivo', () => {
+  it('un doble toque guarda una sola venta', async () => {
+    const db = shop();
+    await renderShop(db);
     await openCharge();
+    const write = jest.spyOn(db, 'writeTransaction');
 
     // Los toques llegan juntos, antes de que el botón alcance a verse ocupado.
     const { onClick } = button(CONFIRM).props as { onClick: (event: object) => void };
@@ -688,165 +874,33 @@ describe('el envío de la venta', () => {
       onClick({});
       onClick({});
     });
-    await confirm();
 
-    expect(api.requestsTo(SALES)).toHaveLength(1);
-    await slow.release();
-    await expectResult('A-000001', '$58.00', '$58.00', '$0.00');
-    expect(api.requestsTo(SALES)).toHaveLength(1);
+    await expectCharged('$58.00', '$58.00', '$0.00');
+    // El segundo toque ni siquiera intenta guardar: fallaría por el identificador
+    // repetido y diría que la venta no se guardó, cuando sí quedó.
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(t('sales.charge.saveFailed'))).toBeNull();
+    expect(await db.getAll('SELECT id FROM "ope_venta"')).toHaveLength(1);
+    expect(await db.getAll('SELECT id FROM "ope_venta_pago"')).toHaveLength(1);
+    expect(await queuedOperations(db)).toHaveLength(1);
   });
 
-  it('mientras se envía la ventana no se puede cerrar', async () => {
-    const slow = held(registered());
-    await renderShop(shop(), { [SALES]: slow.route });
+  it('si el dispositivo no puede guardarla lo dice, conserva el carrito y deja intentarlo otra vez', async () => {
+    const db = shop();
+    await renderShop(db);
     await openCharge();
+    jest.spyOn(db, 'writeTransaction').mockRejectedValueOnce(new Error('disco'));
 
     await confirm();
 
-    expect(screen.queryByRole('button', { name: 'Cerrar' })).toBeNull();
-    await slow.release();
-  });
-
-  it('si la red falla conserva el cobro y reintenta con la misma carga y la misma llave', async () => {
-    let online = false;
-    const { api } = await renderShop(shop(), {
-      [SALES]: (request) => (online ? registered()(request) : NO_NETWORK(request)),
-    });
-    await openCharge();
-    await fireEvent.press(button('$100.00'));
-
-    await confirm();
-
-    expect(await screen.findByText(UNCONFIRMED)).toBeOnTheScreen();
-    // Ya no se puede cambiar nada del cobro: solo reintentar.
-    expect(screen.queryByLabelText(RECEIVED)).toBeNull();
-    expect(screen.queryByTestId('charge-confirm')).toBeNull();
-    expect(screen.getByTestId('charge-total')).toHaveTextContent('$58.00');
-
-    await fireEvent.press(button(RETRY));
-    expect(await screen.findByText(UNCONFIRMED)).toBeOnTheScreen();
-    online = true;
-    await fireEvent.press(button(RETRY));
-
-    await expectResult('A-000001', '$58.00', '$58.00', '$0.00');
-    const attempts = api.requestsTo(SALES);
-    expect(attempts).toHaveLength(3);
-    const [first] = attempts;
-    for (const attempt of attempts) {
-      expect(JSON.stringify(attempt.body)).toBe(JSON.stringify(first?.body));
-      expect(attempt.headers['Idempotency-Key']).toBe(first?.headers['Idempotency-Key']);
-    }
-    expect(first?.body).toMatchObject({ payments: [{ amount: '100.00' }] });
-  });
-
-  it('un error del servidor tampoco dice si la venta quedó: se reintenta igual', async () => {
-    let healthy = false;
-    const { api } = await renderShop(shop(), {
-      [SALES]: (request) =>
-        healthy
-          ? registered()(request)
-          : { status: 500, body: { code: 'error', message: 'Error interno.' } },
-    });
-    await openCharge();
-
-    await confirm();
-    expect(await screen.findByText(UNCONFIRMED)).toBeOnTheScreen();
-    healthy = true;
-    await fireEvent.press(button(RETRY));
-
-    await expectResult('A-000001', '$58.00', '$58.00', '$0.00');
-    const [first, second] = api.requestsTo(SALES);
-    expect(second?.body).toEqual(first?.body);
-    expect(second?.headers['Idempotency-Key']).toBe(first?.headers['Idempotency-Key']);
-  });
-
-  it('un cobro sin respuesta sigue pendiente aunque se cierre la ventana o cambie el carrito', async () => {
-    let online = false;
-    const { api } = await renderShop(shop(), {
-      [SALES]: (request) => (online ? registered()(request) : NO_NETWORK(request)),
-    });
-    await openCharge();
-    await confirm();
-    expect(await screen.findByText(UNCONFIRMED)).toBeOnTheScreen();
-
-    await fireEvent.press(button('Cerrar'));
-    // El carrito sigue ahí y se puede tocar, pero lo que se reenvía no cambia.
-    await add(NOTEBOOK);
-    await waitFor(() => expect(screen.getByTestId('sale-total')).toHaveTextContent('$116.00'));
-    expect(screen.queryByRole('button', { name: OPEN })).toBeNull();
-    online = true;
-    await fireEvent.press(button(PENDING));
-    expect(await screen.findByText(UNCONFIRMED)).toBeOnTheScreen();
-    await fireEvent.press(button(RETRY));
-
-    await expectResult('A-000001', '$58.00', '$58.00', '$0.00');
-    const [first, second] = api.requestsTo(SALES);
-    expect(second?.body).toEqual(first?.body);
-    expect(second?.body).toMatchObject({ lines: [{ variant_id: 'lined', quantity: '1.000' }] });
-    expect(second?.headers['Idempotency-Key']).toBe(first?.headers['Idempotency-Key']);
-  });
-
-  it('si la API rechaza la venta dice por qué y deja corregir, con el carrito intacto', async () => {
-    let fixed = false;
-    const { api } = await renderShop(shop(), {
-      [SALES]: (request) =>
-        fixed
-          ? registered()(request)
-          : rejected(422, 'pago_insuficiente', 'El pago no cubre el total de la venta.')(request),
-    });
-    await openCharge();
-
-    await confirm();
-
-    expect(await screen.findByText('El pago no cubre el total de la venta.')).toBeOnTheScreen();
-    expect(screen.queryByText(UNCONFIRMED)).toBeNull();
-    expect(screen.getByLabelText(RECEIVED)).toHaveDisplayValue('58.00');
+    expect(await screen.findByText(t('sales.charge.saveFailed'))).toBeOnTheScreen();
+    expect(screen.queryByText(CHARGED)).toBeNull();
     expect(screen.getByTestId('sale-total')).toHaveTextContent('$58.00');
-
-    fixed = true;
-    await confirm();
-    await expectResult('A-000001', '$58.00', '$58.00', '$0.00');
-    expect(api.requestsTo(SALES)).toHaveLength(2);
-  });
-
-  it('si la API dice que falta el dispositivo, lo muestra y no deja un cobro pendiente', async () => {
-    await renderShop(shop(), {
-      [SALES]: rejected(422, 'dispositivo_requerido', 'La venta necesita un dispositivo enrolado.'),
-    });
-    await openCharge();
+    expect(db.queued).toHaveLength(0);
 
     await confirm();
-
-    expect(await screen.findByText('La venta necesita un dispositivo enrolado.')).toBeOnTheScreen();
-    await fireEvent.press(button('Cerrar'));
-    expect(button(OPEN)).toBeEnabled();
-    expect(screen.queryByRole('button', { name: PENDING })).toBeNull();
-  });
-
-  it('si la API registra otro total, muestra sus cifras y avisa de la diferencia', async () => {
-    await renderShop(shop(), {
-      [SALES]: registered({ total: '60.00', paid_total: '100.00', change: '40.00' }),
-    });
-    await openCharge();
-    await fireEvent.press(button('$100.00'));
-    expect(screen.getByTestId('charge-change')).toHaveTextContent('$42.00');
-
-    await confirm();
-
-    await expectResult('A-000001', '$60.00', '$100.00', '$40.00');
-    expect(
-      screen.getByText(/La venta se registró por \$60\.00, no por los \$58\.00 que se mostraban/),
-    ).toBeOnTheScreen();
-  });
-
-  it('si el total coincide no avisa de ninguna diferencia', async () => {
-    await renderShop(shop(), { [SALES]: registered() });
-    await openCharge();
-
-    await confirm();
-
-    await expectResult('A-000001', '$58.00', '$58.00', '$0.00');
-    expect(screen.queryByText(/La venta se registró por/)).toBeNull();
+    await expectCharged('$58.00', '$58.00', '$0.00');
+    expect(await queuedOperations(db)).toHaveLength(1);
   });
 
   it('un código leído con la ventana de cobro abierta no cambia la venta que se cobra', async () => {
@@ -864,28 +918,493 @@ describe('el envío de la venta', () => {
     expect(screen.getByTestId('sale-total')).toHaveTextContent('$116.00');
   });
 
-  it('cada cobro nuevo lleva otro identificador', async () => {
-    const { api } = await renderShop(shop(), { [SALES]: registered() });
-    await openCharge();
-    await confirm();
-    await expectResult('A-000001', '$58.00', '$58.00', '$0.00');
+  it('cada cobro nuevo lleva otro identificador y queda como otra venta por subir', async () => {
+    const db = shop();
+    await renderShop(db);
+    await chargeNotebook();
+    await fireEvent.press(button(NEW_SALE));
+    expect(await screen.findByTestId('sales-to-upload')).toHaveTextContent('Ventas por subir: 1');
+
+    await chargeNotebook();
     await fireEvent.press(button(NEW_SALE));
 
-    await openCharge();
-    await confirm();
-    await waitFor(() => expect(api.requestsTo(SALES)).toHaveLength(2));
-
-    const [first, second] = api.requestsTo(SALES).map((request) => request.body as { id: string });
+    const [first, second, ...others] = await queuedOperations(db);
+    expect(others).toEqual([]);
     expect(second?.id).not.toBe(first?.id);
+    expect(second?.key).not.toBe(first?.key);
+    await waitFor(() =>
+      expect(screen.getByTestId('sales-to-upload')).toHaveTextContent('Ventas por subir: 2'),
+    );
+  });
+});
+
+describe('ventas sin conexión', () => {
+  it('dos productos y dos pagos cobrados sin conexión suben al reconectar en una sola operación', async () => {
+    const server = new SaleServer();
+    const db = shop({ connected: false });
+    const { api } = await renderShop(db, { [UPLOAD]: server.route });
+    await addNotebook();
+    await add(PEN);
+    await waitFor(() => expect(screen.getByTestId('sale-total')).toHaveTextContent('$70.50'));
+    await fireEvent.press(button(OPEN));
+    await waitFor(() => expect(button('Cobrar $70.50')).toBeEnabled());
+    await fireEvent.press(button(SPLIT));
+    await chooseMethod(1, CARD);
+    await typeAmount(1, AMOUNT, '30');
+    await fireEvent.changeText(
+      within(screen.getByTestId('charge-payment-1')).getByLabelText(REFERENCE),
+      'AUT 9',
+    );
+    await fireEvent.press(button(ADD_PAYMENT));
+    await chooseMethod(2, CASH);
+    await typeAmount(2, RECEIVED, '50');
+
+    await fireEvent.press(button('Cobrar $70.50'));
+
+    // Total, pagado y cambio se ven de inmediato, sin folio todavía.
+    await expectCharged('$70.50', '$80.00', '$9.50');
+    await fireEvent.press(button(NEW_SALE));
+    expect(await screen.findByTestId('sales-to-upload')).toHaveTextContent('Ventas por subir: 1');
+    expect(screen.getByText(EMPTY_CART)).toBeOnTheScreen();
+    expect(api.requestsTo(UPLOAD)).toHaveLength(0);
+
+    await act(() => db.emitStatus({ connected: true }));
+    await upload(db);
+
+    expect(server.requests).toHaveLength(1);
+    const [operation, ...others] = server.requests[0] ?? [];
+    expect(others).toEqual([]);
+    expect(operation).toMatchObject({
+      table: 'ope_venta',
+      action: 'create',
+      payload: {
+        expected_total: '70.50',
+        lines: [
+          { variant_id: 'lined', quantity: '1.000', unit_price: '58.00', discount: '0.00' },
+          { variant_id: 'pen-1', quantity: '1.000', unit_price: '12.50', discount: '0.00' },
+        ],
+        payments: [
+          { payment_method: 'method-tarjeta', amount: '30.00', reference: 'AUT 9' },
+          { payment_method: 'method-efectivo', amount: '50.00' },
+        ],
+      },
+    });
+    expect(server.sales.size).toBe(1);
+    expect(db.queued).toHaveLength(0);
+
+    await server.download(db);
+    await waitFor(() => expect(screen.queryByTestId('sales-to-upload')).toBeNull());
+    expect(screen.queryByTestId('sales-unattended')).toBeNull();
+  });
+
+  it('con la ventana del resultado abierta, el folio aparece cuando la venta baja del servidor', async () => {
+    const server = new SaleServer();
+    const db = shop();
+    await renderShop(db, { [UPLOAD]: server.route });
+    await chargeNotebook();
+
+    await upload(db);
+    // Subió, pero mientras no baja sigue sin folio.
+    expect(screen.getByTestId('charge-folio')).toHaveTextContent(FOLIO_PENDING);
+    await server.download(db);
+
+    await waitFor(() => expect(screen.getByTestId('charge-folio')).toHaveTextContent('A-000001'));
+    expect(screen.getByText(REGISTERED)).toBeOnTheScreen();
+    expect(screen.queryByText(CHARGED)).toBeNull();
+    expect(screen.getByTestId('charge-total')).toHaveTextContent('$58.00');
+  });
+
+  it('si la respuesta se pierde y la app se cierra, al volver sube la misma operación y queda una sola venta', async () => {
+    const server = new SaleServer();
+    const db = shop();
+    const { view } = await renderShop(db, { [UPLOAD]: server.route });
+    await chargeNotebook();
+    server.losesNextResponse = true;
+    await upload(db);
+    // El servidor la registró, pero el dispositivo no lo supo: sigue en la cola.
+    expect(server.sales.size).toBe(1);
+    expect(db.queued).toHaveLength(1);
+
+    await view.unmount();
+    db.restart();
+    await renderShop(db, { [UPLOAD]: server.route });
+    expect(await screen.findByTestId('sales-to-upload')).toHaveTextContent('Ventas por subir: 1');
+    await upload(db);
+
+    expect(server.requests).toHaveLength(2);
+    expect(server.requests[1]).toEqual(server.requests[0]);
+    expect(server.sales.size).toBe(1);
+    expect(db.queued).toHaveLength(0);
+    expect(await constancias(db)).toEqual([]);
+    await server.download(db);
+    await waitFor(() => expect(screen.queryByTestId('sales-to-upload')).toBeNull());
+    expect(screen.queryByTestId('sales-unattended')).toBeNull();
+  });
+
+  it('el rechazo queda anotado, completo, antes de dar la transacción por atendida', async () => {
+    const server = new SaleServer();
+    server.rejection = TOTAL_MISMATCH;
+    const db = shop();
+    await renderShop(db, { [UPLOAD]: server.route });
+    await chargeNotebook();
+    const [sale] = await queuedOperations(db);
+    const [transaction] = db.queued;
+    const complete = transaction?.complete.getMockImplementation();
+    let notedBeforeComplete: unknown[] = [];
+    transaction?.complete.mockImplementation(async () => {
+      notedBeforeComplete = await constancias(db);
+      await complete?.();
+    });
+
+    await upload(db);
+
+    expect(notedBeforeComplete).toEqual([
+      { registro: sale?.id, codigo: 'total_distinto', estado: 'pendiente' },
+    ]);
+    expect(db.queued).toHaveLength(0);
+    const [kept] = await db.getAll<{ carga: string; mensaje: string; datos: string }>(
+      'SELECT carga, mensaje, datos FROM "local_rechazo_por_atender"',
+    );
+    expect(JSON.parse(kept?.carga ?? '')).toEqual(sale?.payload);
+    expect(kept?.mensaje).toBe(TOTAL_MISMATCH.message);
+    expect(JSON.parse(kept?.datos ?? '')).toEqual(TOTAL_MISMATCH.data);
+  });
+
+  it('si el servidor calcula otro total no la registra: lo dice en el resultado y queda por atender con su motivo', async () => {
+    const server = new SaleServer();
+    server.rejection = TOTAL_MISMATCH;
+    const db = shop();
+    await renderShop(db, { [UPLOAD]: server.route });
+    await openCharge();
+    await fireEvent.press(button('$100.00'));
+    await confirm();
+    await expectCharged('$58.00', '$100.00', '$42.00');
+
+    await upload(db);
+
+    expect(await screen.findByTestId('charge-rejected')).toHaveTextContent(
+      /El servidor no registró esta venta: El total de la venta ya no es el que se cobró\./,
+    );
+    expect(screen.getByText('Venta sin registrar')).toBeOnTheScreen();
+    expect(screen.queryByTestId('charge-folio')).toBeNull();
+    expect(screen.getByText(t('sync.keptRejection'))).toBeOnTheScreen();
+    expect(server.sales.size).toBe(0);
+
+    await fireEvent.press(button(NEW_SALE));
+    // Rechazada ya no espera subir: está por atender, y el aviso no se quita solo.
+    expect(screen.getByTestId('sales-unattended')).toHaveTextContent(ONE_UNATTENDED);
+    expect(screen.queryByTestId('sales-to-upload')).toBeNull();
+    await server.download(db);
+    expect(screen.getByTestId('sales-unattended')).toHaveTextContent(ONE_UNATTENDED);
+
+    await fireEvent.press(button(ATTEND));
+    const list = within(await screen.findByTestId('unattended-dialog'));
+    expect(list.getByText(/^Cobrada el \d{2}\/\d{2}\/\d{4}, \d{2}:\d{2}$/)).toBeOnTheScreen();
+    expect(list.getByText('$58.00')).toBeOnTheScreen();
+    expect(list.getByText('Efectivo: $100.00')).toBeOnTheScreen();
+    expect(
+      list.getByText(/El servidor calcula \$60\.00 y aquí se cobraron \$58\.00/),
+    ).toBeOnTheScreen();
+  });
+
+  it('«Reintentar» vuelve a encolar la misma venta, con su identificador y otra llave', async () => {
+    const server = new SaleServer();
+    server.rejection = { code: 'no_encontrado', message: 'La forma de pago no existe.' };
+    const db = shop();
+    await renderShop(db, { [UPLOAD]: server.route });
+    await chargeNotebook();
+    await fireEvent.press(button(NEW_SALE));
+    await upload(db);
+    expect(await screen.findByTestId('sales-unattended')).toHaveTextContent(ONE_UNATTENDED);
+    await fireEvent.press(button(ATTEND));
+    expect(await screen.findByText('La forma de pago no existe.')).toBeOnTheScreen();
+
+    // Mientras su copia local no termina de sincronizar no se puede volver a guardar.
+    await fireEvent.press(button(RETRY));
+    expect(await screen.findByText(t('sales.unattended.stillSyncing'))).toBeOnTheScreen();
+    expect(db.queued).toHaveLength(0);
+
+    await server.download(db);
+    server.rejection = null;
+    await fireEvent.press(button(RETRY));
+
+    expect(await screen.findByText(t('sales.unattended.retried'))).toBeOnTheScreen();
+    await waitFor(() => expect(screen.queryByTestId('sales-unattended')).toBeNull());
+    expect(await screen.findByText('No quedan ventas por atender.')).toBeOnTheScreen();
+    await fireEvent.press(button('Cerrar'));
+    expect(await screen.findByTestId('sales-to-upload')).toHaveTextContent('Ventas por subir: 1');
+    await upload(db);
+
+    const [[first], [second]] = server.requests as [SyncOperation[], SyncOperation[]];
+    expect(second?.id).toBe(first?.id);
+    expect(second?.key).not.toBe(first?.key);
+    expect(second?.payload).toEqual(first?.payload);
+    expect(server.sales.size).toBe(1);
+    // Nada se borra: la constancia queda como reintentada.
+    expect(await constancias(db)).toEqual([
+      { registro: first?.id, codigo: 'no_encontrado', estado: 'reintentado' },
+    ]);
+    await server.download(db);
+    await waitFor(() => expect(screen.queryByTestId('sales-to-upload')).toBeNull());
+  });
+
+  it('si el reintento se rechaza otra vez, queda una constancia nueva por atender', async () => {
+    const server = new SaleServer();
+    server.rejection = TOTAL_MISMATCH;
+    const db = shop();
+    await renderShop(db, { [UPLOAD]: server.route });
+    await chargeNotebook();
+    await fireEvent.press(button(NEW_SALE));
+    await upload(db);
+    await server.download(db);
+    await fireEvent.press(await findButton(ATTEND));
+    await fireEvent.press(await findButton(RETRY));
+    await waitFor(() => expect(db.queued).toHaveLength(1));
+
+    await upload(db);
+
+    await waitFor(async () =>
+      expect((await constancias(db)).map((kept) => kept.estado)).toEqual([
+        'reintentado',
+        'pendiente',
+      ]),
+    );
+    await fireEvent.press(button('Cerrar'));
+    expect(await screen.findByTestId('sales-unattended')).toHaveTextContent(ONE_UNATTENDED);
+  });
+
+  it('«Dar por atendida» pide confirmación, quita el aviso y conserva la constancia', async () => {
+    const server = new SaleServer();
+    server.rejection = TOTAL_MISMATCH;
+    const db = shop();
+    await renderShop(db, { [UPLOAD]: server.route }, { permissions: [...SELLER, CANCEL_SALES] });
+    await chargeNotebook();
+    await fireEvent.press(button(NEW_SALE));
+    await upload(db);
+    await server.download(db);
+    await fireEvent.press(await findButton(ATTEND));
+
+    await fireEvent.press(await findButton(MARK_ATTENDED));
+    expect(await screen.findByText('¿Dar por atendida esta venta?')).toBeOnTheScreen();
+    expect(screen.getByText(/La venta de \$58\.00 no quedará registrada/)).toBeOnTheScreen();
+    // Cancelar no cambia nada.
+    await fireEvent.press(button('Cancelar'));
+    expect((await constancias(db)).map((kept) => kept.estado)).toEqual(['pendiente']);
+
+    await fireEvent.press(await findButton(MARK_ATTENDED));
+    await fireEvent.press(
+      within(await screen.findByTestId('unattended-confirm')).getByRole('button', {
+        name: MARK_ATTENDED,
+      }),
+    );
+
+    expect(await screen.findByText(t('sales.unattended.attended'))).toBeOnTheScreen();
+    await waitFor(() => expect(screen.queryByTestId('sales-unattended')).toBeNull());
+    expect((await constancias(db)).map((kept) => kept.estado)).toEqual(['atendido']);
+    expect(db.queued).toHaveLength(0);
+    expect(server.sales.size).toBe(0);
+  });
+
+  it('sin el permiso de cancelar ventas no se ofrece darla por atendida, pero sí reintentarla', async () => {
+    const server = new SaleServer();
+    server.rejection = TOTAL_MISMATCH;
+    const db = shop();
+    await renderShop(db, { [UPLOAD]: server.route });
+    await chargeNotebook();
+    await fireEvent.press(button(NEW_SALE));
+    await upload(db);
+    await fireEvent.press(await findButton(ATTEND));
+
+    expect(await findButton(RETRY)).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: MARK_ATTENDED })).toBeNull();
+    expect(screen.getByText(t('sales.unattended.noPermission'))).toBeOnTheScreen();
+  });
+
+  it('si la API dice que ese identificador ya existe y la venta ya bajó con folio, se da por registrada', async () => {
+    const server = new SaleServer();
+    const db = shop();
+    await renderShop(db, { [UPLOAD]: server.route });
+    await chargeNotebook();
+    const [transaction] = db.queued;
+    await upload(db);
+    await server.download(db);
+    await waitFor(() => expect(screen.getByTestId('charge-folio')).toHaveTextContent('A-000001'));
+
+    // La misma venta sale otra vez con otra llave, como un reenvío que perdió la suya.
+    db.enqueue((transaction?.crud ?? []).map((entry) => ({ ...entry, clientId: 900 }) as never));
+    await upload(db);
+
+    expect(server.requests).toHaveLength(2);
+    expect(server.requests[1]?.[0]?.key).not.toBe(server.requests[0]?.[0]?.key);
+    expect(db.queued).toHaveLength(0);
+    expect(await constancias(db)).toEqual([]);
+    await localChanged();
+    expect(screen.queryByTestId('charge-rejected')).toBeNull();
+    expect(screen.queryByText(t('sync.keptRejection'))).toBeNull();
+    expect(screen.getByTestId('charge-folio')).toHaveTextContent('A-000001');
+    await fireEvent.press(button(NEW_SALE));
+    expect(screen.queryByTestId('sales-unattended')).toBeNull();
+    expect(server.sales.size).toBe(1);
+  });
+
+  it('si ese rechazo llega antes de que la venta baje, queda por atender solo hasta que baja', async () => {
+    const server = new SaleServer();
+    const db = shop();
+    await renderShop(db, { [UPLOAD]: server.route });
+    await chargeNotebook();
+    await fireEvent.press(button(NEW_SALE));
+    const [transaction] = db.queued;
+    await upload(db);
+    db.enqueue((transaction?.crud ?? []).map((entry) => ({ ...entry, clientId: 900 }) as never));
+    await upload(db);
+    expect(await screen.findByTestId('sales-unattended')).toHaveTextContent(ONE_UNATTENDED);
+
+    await server.download(db);
+
+    await waitFor(() => expect(screen.queryByTestId('sales-unattended')).toBeNull());
+    expect(screen.queryByTestId('sales-to-upload')).toBeNull();
+  });
+});
+
+describe('al terminar la sesión con una venta sin subir', () => {
+  const FILE = 'prueba_business-1_user-1.db';
+
+  /** Como `ProtectedLayout`: sin sesión, la pantalla y su base se desmontan. */
+  function Protected({ children }: { children: ReactNode }) {
+    return useSessionSummary() ? <>{children}</> : <Text>Fuera de la sesión</Text>;
+  }
+
+  /**
+   * La app sin conexión. Cada apertura es otra instancia sobre el mismo archivo,
+   * como `PowerSyncDatabase`. `expires` hace que la API deje de reconocer la sesión.
+   */
+  async function openApp(server: SaleServer) {
+    const opened: TestDatabase[] = [];
+    let expired = false;
+    const { store } = await createSignedInStore(SELLER, {
+      ...ROUTES,
+      [REFRESH]: () =>
+        expired
+          ? { status: 401, body: { code: 'not_authenticated', message: 'Sesión cerrada.' } }
+          : { body: grant() },
+      'POST /auth/logout/': () => ({ status: 204 }),
+      'POST /auth/exchange/': () => ({ body: grant({}, 2) }),
+      [UPLOAD]: server.route,
+    });
+    await renderWithApp(
+      <Protected>
+        <SyncProvider
+          dbName="prueba"
+          onLocalChange={refreshLocal}
+          open={(_schema, filename) => {
+            const db = opened.length === 0 ? shop({ connected: false }) : sameFile(opened[0]);
+            expect(filename).toBe(FILE);
+            opened.push(db);
+            return db.opened();
+          }}
+          resources={LOCAL_RESOURCES}
+        >
+          <CacheProbe />
+          <SaleProvider>
+            <ResourceListRoute />
+          </SaleProvider>
+        </SyncProvider>
+      </Protected>,
+      store,
+    );
+    return { store, opened, expire: () => (expired = true) };
+  }
+
+  function sameFile(first: TestDatabase | undefined): TestDatabase {
+    const db = new TestDatabase(LOCAL_TABLES, FILE, first);
+    db.tracksWrites = true;
+    return db;
+  }
+
+  it.each([
+    ['la persona sale', 'signOut', undefined],
+    ['la sesión vence o se revoca', 'expire', t('auth.sessionExpired')],
+  ] as const)(
+    'si %s, la base se conserva con la venta, y cuando esa cuenta vuelve sube una sola vez',
+    async (_name, ending, notice) => {
+      const server = new SaleServer();
+      const { store, opened, expire } = await openApp(server);
+      await chargeNotebook();
+      await fireEvent.press(button(NEW_SALE));
+      const first = opened[0] as TestDatabase;
+
+      if (ending === 'signOut') {
+        await act(() => store.signOut());
+      } else {
+        expire();
+        await act(async () => {
+          await store.refresh();
+        });
+      }
+
+      expect(await screen.findByText('Fuera de la sesión')).toBeOnTheScreen();
+      await waitFor(() => expect(first.closed).toBe(true));
+      expect(first.cleared).toBe(false);
+      // La pantalla de acceso sabe cuántos cambios quedaron guardados.
+      await waitFor(() =>
+        expect(store.getState()).toEqual({ status: 'signedOut', notice, keptChanges: 1 }),
+      );
+      expect(server.requests).toHaveLength(0);
+
+      await act(() => store.signInWithGoogle());
+
+      expect(await screen.findByTestId('sales-to-upload')).toHaveTextContent('Ventas por subir: 1');
+      expect(opened).toHaveLength(2);
+      const second = opened[1] as TestDatabase;
+      await act(() => second.emitStatus({ connected: true }));
+      await upload(second);
+      await upload(second);
+
+      expect(server.requests).toHaveLength(1);
+      expect(server.requests[0]?.[0]).toMatchObject({
+        table: 'ope_venta',
+        action: 'create',
+        payload: { expected_total: '58.00' },
+      });
+      expect(server.sales.size).toBe(1);
+      await server.download(second);
+      await waitFor(() => expect(screen.queryByTestId('sales-to-upload')).toBeNull());
+    },
+  );
+
+  it('una venta rechazada sin atender también conserva la base al salir', async () => {
+    const server = new SaleServer();
+    server.rejection = TOTAL_MISMATCH;
+    const { store, opened } = await openApp(server);
+    await chargeNotebook();
+    await fireEvent.press(button(NEW_SALE));
+    const first = opened[0] as TestDatabase;
+    await act(() => first.emitStatus({ connected: true }));
+    await upload(first);
+    await server.download(first);
+    expect(await screen.findByTestId('sales-unattended')).toHaveTextContent(ONE_UNATTENDED);
+    expect(first.queued).toHaveLength(0);
+
+    await act(() => store.signOut());
+
+    await waitFor(() => expect(first.closed).toBe(true));
+    expect(first.cleared).toBe(false);
+    await waitFor(() => expect(store.getState()).toMatchObject({ keptChanges: 1 }));
+    await act(() => store.signInWithGoogle());
+    expect(await screen.findByTestId('sales-unattended')).toHaveTextContent(ONE_UNATTENDED);
   });
 });
 
 describe('al cambiar de sesión o de negocio', () => {
   /** Dos negocios, cada uno con su base y su dispositivo. */
-  async function renderTwoBusinesses(routes: Record<string, FakeHandler>) {
-    const next = grant({}, 2);
-    next.summary.business = { ...next.summary.business, id: 'business-2' };
-    next.summary.session_id = 'session-2';
+  async function renderTwoBusinesses() {
+    const second = grant({}, 2);
+    second.summary.business = { ...second.summary.business, id: 'business-2' };
+    second.summary.session_id = 'session-2';
+    const grants: Record<string, SessionGrant> = {
+      'business-1': grant({}, 3),
+      'business-2': second,
+    };
     const byFile: Record<string, TestDatabase> = {
       'prueba_business-1_user-1.db': shop({ owner: ' Uno' }),
       'prueba_business-2_user-1.db': shop({ owner: ' Dos' }),
@@ -893,23 +1412,26 @@ describe('al cambiar de sesión o de negocio', () => {
     const { store, api } = await createSignedInStore(SELLER, {
       ...ROUTES,
       [REFRESH]: () => ({ body: grant() }),
-      'POST /auth/switch/': () => ({ body: next }),
-      ...routes,
+      'POST /auth/switch/': (request) => ({
+        body: grants[(request.body as { tenant_id: string }).tenant_id],
+      }),
     });
     await renderWithApp(
       <SyncProvider
         dbName="prueba"
-        onLocalChange={jest.fn()}
+        onLocalChange={refreshLocal}
         open={(_schema, filename) => (byFile[filename] as TestDatabase).opened()}
         resources={LOCAL_RESOURCES}
       >
+        <CacheProbe />
         <SaleProvider>
           <ResourceListRoute />
         </SaleProvider>
       </SyncProvider>,
       store,
     );
-    return { store, api };
+    const [one, two] = Object.values(byFile) as [TestDatabase, TestDatabase];
+    return { store, api, one, two };
   }
 
   async function openChargeOf(product: string): Promise<void> {
@@ -920,7 +1442,7 @@ describe('al cambiar de sesión o de negocio', () => {
   }
 
   it('la ventana de cobro abierta no pasa al otro negocio', async () => {
-    const { store, api } = await renderTwoBusinesses({ [SALES]: registered() });
+    const { store, one, two } = await renderTwoBusinesses();
     await openChargeOf(`${NOTEBOOK} Uno`);
 
     await act(() => store.switchBusiness('business-2'));
@@ -928,38 +1450,41 @@ describe('al cambiar de sesión o de negocio', () => {
     expect(await tile(`${NOTEBOOK} Dos`)).toBeOnTheScreen();
     expect(screen.queryByTestId('charge-confirm')).toBeNull();
     expect(screen.getByText(EMPTY_CART)).toBeOnTheScreen();
-    expect(api.requestsTo(SALES)).toHaveLength(0);
+    expect(one.queued).toHaveLength(0);
+    expect(two.queued).toHaveLength(0);
   });
 
-  it('un cobro sin respuesta de un negocio no queda pendiente en el otro', async () => {
-    const { store } = await renderTwoBusinesses({ [SALES]: NO_NETWORK });
+  it('la venta sin subir de un negocio se queda en su base: en el otro no aparece, y al volver sigue ahí', async () => {
+    const { store, one, two } = await renderTwoBusinesses();
     await openChargeOf(`${NOTEBOOK} Uno`);
     await confirm();
-    expect(await screen.findByText(UNCONFIRMED)).toBeOnTheScreen();
+    await expectCharged('$58.00', '$58.00', '$0.00');
 
     await act(() => store.switchBusiness('business-2'));
 
     expect(await tile(`${NOTEBOOK} Dos`)).toBeOnTheScreen();
-    expect(screen.queryByText(UNCONFIRMED)).toBeNull();
-    expect(screen.queryByRole('button', { name: PENDING })).toBeNull();
-    expect(button(OPEN)).toBeDisabled();
+    // Ni el resultado del cobro ni la venta pendiente pasan al otro negocio.
+    expect(screen.queryByText(CHARGED)).toBeNull();
+    expect(screen.queryByTestId('sales-to-upload')).toBeNull();
+    expect(one.queued).toHaveLength(1);
+    expect(one.closed).toBe(true);
+    expect(one.cleared).toBe(false);
+    expect(two.queued).toHaveLength(0);
+
+    await act(() => store.switchBusiness('business-1'));
+
+    expect(await tile(`${NOTEBOOK} Uno`)).toBeOnTheScreen();
+    expect(await screen.findByTestId('sales-to-upload')).toHaveTextContent('Ventas por subir: 1');
   });
 
-  it('el cobro abierto y el pendiente son de una persona en un negocio, aunque la pantalla siga montada', async () => {
+  it('el cobro abierto es de una persona en un negocio, aunque la pantalla siga montada', async () => {
     // Sin la base del dispositivo nada desmonta la pantalla al cambiar de sesión.
     function Probe() {
-      const { charging, setCharging, pendingCharge, setPendingCharge } = useCurrentSale();
-      const start = () => {
-        setCharging(true);
-        setPendingCharge({
-          request: { id: 'venta-1', lines: [], payments: [] },
-          expectedTotal: '58.00',
-        });
-      };
+      const { charging, setCharging } = useCurrentSale();
       return (
         <>
-          <Button label="Empezar" onPress={start} />
-          <Text testID="probe">{`${charging}/${pendingCharge?.request.id ?? 'nada'}`}</Text>
+          <Button label="Empezar" onPress={() => setCharging(true)} />
+          <Text testID="probe">{String(charging)}</Text>
         </>
       );
     }
@@ -976,27 +1501,11 @@ describe('al cambiar de sesión o de negocio', () => {
       store,
     );
     await fireEvent.press(button('Empezar'));
-    expect(screen.getByTestId('probe')).toHaveTextContent('true/venta-1');
+    expect(screen.getByTestId('probe')).toHaveTextContent('true');
 
     await act(() => store.switchBusiness('business-2'));
 
-    expect(screen.getByTestId('probe')).toHaveTextContent('false/nada');
-  });
-
-  it('la respuesta de una venta que llega después del cambio no toca el carrito nuevo', async () => {
-    const slow = held(registered());
-    const { store } = await renderTwoBusinesses({ [SALES]: slow.route });
-    await openChargeOf(`${NOTEBOOK} Uno`);
-    await confirm();
-
-    await act(() => store.switchBusiness('business-2'));
-    await add(`${NOTEBOOK} Dos`);
-    await waitFor(() => expect(screen.getByTestId('sale-total')).toHaveTextContent('$58.00'));
-    await slow.release();
-
-    expect(screen.queryByText('Venta registrada')).toBeNull();
-    expect(screen.getByTestId('sale-total')).toHaveTextContent('$58.00');
-    expect(button(OPEN)).toBeEnabled();
+    expect(screen.getByTestId('probe')).toHaveTextContent('false');
   });
 });
 
@@ -1014,7 +1523,8 @@ describe('según el ancho', () => {
     ['una tableta angosta', EXPANDED_TEST_WIDTH],
   ])('en %s «Cobrar» va en el pie del carrito, que se cierra al cobrar', async (_name, width) => {
     await setWindowWidth(width);
-    const { api } = await renderShop(shop(), { [SALES]: registered() });
+    const db = shop();
+    await renderShop(db);
     await add(NOTEBOOK);
     expect(screen.queryByRole('button', { name: OPEN })).toBeNull();
 
@@ -1026,24 +1536,48 @@ describe('según el ancho', () => {
     await waitFor(() => expect(button(CONFIRM)).toBeEnabled());
     expect(screen.queryByTestId('sale-total')).toBeNull();
     await confirm();
-    await expectResult('A-000001', '$58.00', '$58.00', '$0.00');
+    await expectCharged('$58.00', '$58.00', '$0.00');
     await fireEvent.press(button(NEW_SALE));
 
-    expect(api.requestsTo(SALES)).toHaveLength(1);
+    expect(db.queued).toHaveLength(1);
     expect(await findButton('Carrito')).toBeOnTheScreen();
+    // La venta por subir se ve junto a la barra, sin abrir el carrito.
+    expect(await screen.findByTestId('sales-to-upload')).toHaveTextContent('Ventas por subir: 1');
   });
 
   it('en angosto el motivo del bloqueo también se ve en el pie del carrito', async () => {
     await setWindowWidth(COMPACT_TEST_WIDTH);
-    await renderShop(shop({ connected: false }));
-    await add(NOTEBOOK);
+    await renderShop(shop());
+    await add(GIFT);
 
-    await fireEvent.press(await findButton('Carrito (1) · $58.00'));
+    await fireEvent.press(await findButton('Carrito (1) · $0.00'));
 
     await waitFor(() =>
-      expect(screen.getByTestId('charge-blocked')).toHaveTextContent(/Sin conexión/),
+      expect(screen.getByTestId('charge-blocked')).toHaveTextContent(/No hay nada que cobrar/),
     );
     expect(button(OPEN)).toBeDisabled();
+  });
+
+  it('en angosto el aviso de ventas por atender queda sobre la barra del carrito y abre su ventana', async () => {
+    await setWindowWidth(COMPACT_TEST_WIDTH);
+    const server = new SaleServer();
+    server.rejection = TOTAL_MISMATCH;
+    const db = shop();
+    await renderShop(db, { [UPLOAD]: server.route });
+    await add(NOTEBOOK);
+    await fireEvent.press(await findButton('Carrito (1) · $58.00'));
+    await waitFor(() => expect(button(OPEN)).toBeEnabled());
+    await fireEvent.press(button(OPEN));
+    await waitFor(() => expect(button(CONFIRM)).toBeEnabled());
+    await confirm();
+    await expectCharged('$58.00', '$58.00', '$0.00');
+    await fireEvent.press(button(NEW_SALE));
+    await upload(db);
+
+    expect(await screen.findByTestId('sales-unattended')).toHaveTextContent(ONE_UNATTENDED);
+    await fireEvent.press(button(ATTEND));
+
+    expect(await screen.findByTestId('unattended-dialog')).toBeOnTheScreen();
   });
 });
 

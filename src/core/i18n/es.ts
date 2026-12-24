@@ -452,24 +452,26 @@ export const es = {
   'sales.charge.blockedDevice': 'Pide al administrador que prepare este dispositivo para vender.',
   'sales.charge.blockedEmpty': 'Agrega productos para cobrar.',
   'sales.charge.blockedMethods': 'El negocio no tiene formas de pago activas para cobrar.',
-  'sales.charge.blockedOffline': 'Sin conexión todavía no se puede cobrar. El carrito se conserva.',
+  'sales.charge.blockedDeviceOffline':
+    'Pide al administrador que prepare este dispositivo para vender. Prepararlo requiere conexión.',
   'sales.charge.blockedUnconfirmed': 'No se puede cobrar mientras el total esté por confirmar.',
   'sales.charge.blockedZero': 'No hay nada que cobrar: el total es $0.00.',
   'sales.charge.change': 'Cambio',
   'sales.charge.confirm': 'Cobrar {total}',
-  'sales.charge.differentTotal':
-    'La venta se registró por {registered}, no por los {shown} que se mostraban: un precio, un impuesto o un descuento cambió y todavía no bajaba a este dispositivo.',
   'sales.charge.exact': 'Exacto',
   'sales.charge.folio': 'Folio',
+  'sales.charge.folioPending': 'Folio pendiente: se asigna al subir la venta',
   'sales.charge.method': 'Forma de pago',
   'sales.charge.methods': 'Formas de pago',
   'sales.charge.missing': 'Falta',
   'sales.charge.needsSetup': 'Este dispositivo todavía no está preparado para vender.',
+  'sales.charge.needsSetupOffline':
+    'Este dispositivo todavía no está preparado para vender. Prepararlo requiere conexión.',
   'sales.charge.newSale': 'Nueva venta',
+  'sales.charge.notRegistered': 'Venta sin registrar',
   'sales.charge.open': 'Cobrar',
   'sales.charge.paid': 'Pagado',
   'sales.charge.payment': 'Pago {number}',
-  'sales.charge.pending': 'Terminar el cobro pendiente',
   'sales.charge.problemBelowMinimum': 'Cada pago debe ser de al menos $0.01.',
   'sales.charge.problemChangeNotFromCash':
     'Solo se da cambio de lo recibido en efectivo: lo demás no puede pasar del total.',
@@ -480,19 +482,21 @@ export const es = {
   'sales.charge.reference': 'Referencia',
   'sales.charge.referenceHelp': 'Opcional: la autorización de la terminal o el folio del banco.',
   'sales.charge.registered': 'Venta registrada',
+  'sales.charge.rejected':
+    'El servidor no registró esta venta: {message} Quedó en las ventas por atender.',
   'sales.charge.removePayment': 'Quitar el pago {number}',
-  'sales.charge.retry': 'Reintentar',
+  'sales.charge.saved': 'Venta cobrada',
+  'sales.charge.saveFailed': 'No se pudo guardar la venta en este dispositivo. Inténtalo de nuevo.',
   'sales.charge.single': 'Un solo pago',
   'sales.charge.split': 'Dividir el pago',
   'sales.charge.title': 'Cobrar',
-  'sales.charge.unconfirmed':
-    'No llegó la respuesta, así que no se sabe si la venta se registró. Reintenta: se envía exactamente el mismo cobro y no se duplica.',
   'sales.device.branch': 'Sucursal',
   'sales.device.linkPending':
     'El dispositivo ya quedó preparado, pero no se pudo ligar tu sesión. Revisa la conexión y reintenta.',
   'sales.device.name': 'Nombre del dispositivo',
   'sales.device.nameHelp': 'Para reconocerlo después: «Caja del mostrador».',
   'sales.device.ready': 'Este dispositivo quedó listo para vender.',
+  'sales.device.retry': 'Reintentar',
   'sales.device.series': 'Serie de los folios',
   'sales.device.seriesHelp':
     'Con ella empiezan los folios de las ventas de este dispositivo: con «A», el primero es A-000001.',
@@ -515,8 +519,6 @@ export const es = {
   'sales.pos.emptyCartDescription': 'Busca un producto y tócalo para agregarlo.',
   'sales.pos.emptyCartTitle': 'El carrito está vacío',
   'sales.pos.increase': 'Agregar una pieza de {name}',
-  'sales.pos.missingCustomerDiscount':
-    'El descuento de este cliente se consulta con conexión. Sin ese dato no se puede confirmar el total.',
   'sales.pos.missingFailed': 'No se pudo calcular el total con los datos del dispositivo.',
   'sales.pos.missingPriceRule':
     'Todavía no baja al dispositivo si los precios del negocio ya incluyen impuestos. Sin ese dato no se puede confirmar el total.',
@@ -548,6 +550,33 @@ export const es = {
   'sales.scan.open': 'Escanear',
   'sales.scan.title': 'Escanear código',
   'sales.title': 'Ventas',
+  'sales.toUpload': 'Ventas por subir: {count}',
+  'sales.unattended.attend': 'Dar por atendida',
+  'sales.unattended.attendMessage':
+    'La venta de {total} no quedará registrada en el servidor. Hazlo solo si ya la resolviste de otra forma. Su constancia se conserva en este dispositivo.',
+  'sales.unattended.attendTitle': '¿Dar por atendida esta venta?',
+  'sales.unattended.attended': 'La venta quedó como atendida.',
+  'sales.unattended.banner': '{count} ventas no se registraron en el servidor',
+  'sales.unattended.bannerOne': '1 venta no se registró en el servidor',
+  'sales.unattended.chargedAt': 'Cobrada el {date}',
+  'sales.unattended.empty': 'No quedan ventas por atender.',
+  'sales.unattended.failed': 'No se pudo hacer el cambio en este dispositivo. Inténtalo de nuevo.',
+  'sales.unattended.help':
+    'Estas ventas se cobraron en este dispositivo y el servidor no las registró. Corrige el motivo y reinténtalas.',
+  'sales.unattended.noPermission':
+    'Dar una venta por atendida, sin registrarla, lo hace quien puede cancelar ventas.',
+  'sales.unattended.noReason': 'El servidor no dio un motivo.',
+  'sales.unattended.open': 'Atender',
+  'sales.unattended.payment': '{method}: {amount}',
+  'sales.unattended.retried': 'La venta volvió a la cola: sube en cuanto haya conexión.',
+  'sales.unattended.retry': 'Reintentar',
+  'sales.unattended.stillSyncing':
+    'El dispositivo todavía está sincronizando esta venta. Espera un momento y vuelve a intentarlo.',
+  'sales.unattended.title': 'Ventas por atender',
+  'sales.unattended.total': 'Total cobrado',
+  'sales.unattended.totalMismatch':
+    'El servidor calcula {server} y aquí se cobraron {charged}: un precio, un impuesto o un descuento es distinto en el servidor.',
+  'sales.unattended.unknownMethod': 'Forma de pago que ya no está activa',
 
   'scanner.allow': 'Permitir la cámara',
   'scanner.blockedDescription':

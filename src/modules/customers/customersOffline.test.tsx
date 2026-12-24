@@ -59,14 +59,19 @@ const PHONE = '5512345678';
 const EMAIL = 'rosa@example.com';
 const OTHER_NAME = 'Luis Gómez';
 const NAME_FIELD = 'Nombre (obligatorio)';
-/** Lo que la tabla del dispositivo tiene además del nombre: nada del contacto. */
+/**
+ * Lo que la tabla del dispositivo tiene además del nombre: nada del contacto. Si
+ * es VIP y su descuento bajan para calcular la venta sin conexión, y solo se leen.
+ */
 const DEVICE_COLUMNS = [
   '_metadata',
   'actualizado_en',
   'creado_en',
+  'es_vip',
   'id',
   'id_estatus_fk',
   'nombre',
+  'porcentaje_descuento',
   'version',
 ];
 
@@ -312,6 +317,25 @@ describe('lo que el dispositivo guarda de un cliente', () => {
 
     expect(operations).toHaveLength(1);
     expect(operations[0]).toMatchObject({ table: 'ope_cliente', action: 'update' });
+    expect(operations[0]?.payload).toEqual({ name: 'Rosa Pérez López', version: 1 });
+  });
+
+  it('si es VIP y su descuento bajan para la venta, pero Clientes no los muestra, no los cambia ni los sube', async () => {
+    const db = deviceWithRosa(false);
+    const { local } = customersResource().resource;
+
+    expect(local?.readOnly).toEqual({
+      is_vip: { column: 'es_vip', type: 'boolean' },
+      discount_rate: { column: 'porcentaje_descuento', type: 'text' },
+    });
+    // Lo que se ve y se cambia sin conexión sale de `fields`: sigue siendo solo el nombre.
+    expect(Object.keys(local?.fields ?? {})).toEqual(['name']);
+    const operations = await buildOperations(
+      [entry({ nombre: 'Rosa Pérez López', es_vip: 1, porcentaje_descuento: '50.00' })],
+      LOCAL_TABLES,
+      'cliente-1',
+      db.read,
+    );
     expect(operations[0]?.payload).toEqual({ name: 'Rosa Pérez López', version: 1 });
   });
 });

@@ -1,14 +1,26 @@
 import type { CommonPowerSyncDatabase } from '@powersync/common';
-import { useQueries, useQuery } from '@tanstack/react-query';
+import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 
 import type { Schemas } from '@/core/api';
-import type { LocalTable } from '@/core/sync';
-import { newId, readPage, readRow, useLocalSource } from '@/core/sync';
+import type { KeptRejection, LocalTable } from '@/core/sync';
+import {
+  createRow,
+  markAttended,
+  newId,
+  readPage,
+  readRow,
+  readUnsyncedIds,
+  retryRejected,
+  unattendedRejections,
+  useLocalSource,
+} from '@/core/sync';
 import { resourceKeys } from '@/resources';
 
 import { products } from '../catalog';
+import { CUSTOMER_DISCOUNT_FIELDS, customers } from '../customers';
 import type { PaymentMethod } from './payments';
+import type { SaleBody } from './saleRequest';
 
 /**
  * Lo que la venta necesita además del catálogo para calcular como la API: los
@@ -46,11 +58,73 @@ const LOCAL_PROPERTIES: LocalTable = {
   },
 };
 
+const SALES_TABLE = 'ope_venta';
+
+/**
+ * La venta como se guarda al cobrar y como sube por la cola: con el precio y el
+ * descuento de cada partida, sus pagos, la hora del dispositivo y el total que se
+ * cobró (en la columna del total, que al bajar trae el del servidor). El folio no
+ * se captura: lo asigna el servidor y llega al bajar la venta. Lo que la API
+ * rechaza se guarda completo: una venta ya cobrada no puede irse con un aviso.
+ */
+const LOCAL_SALES: LocalTable = {
+  table: SALES_TABLE,
+  fields: {
+    customer_id: { column: 'id_cliente_fk', type: 'text', omitWhenNull: true },
+    occurred_at: { column: 'ocurrida_en', type: 'text' },
+    expected_total: { column: 'total', type: 'text' },
+  },
+  readOnly: { folio: { column: 'folio', type: 'text' } },
+  children: {
+    lines: {
+      kind: 'rows',
+      table: 'ope_venta_partida',
+      parentColumn: 'id_venta_fk',
+      fields: {
+        variant_id: { column: 'id_variante_fk', type: 'text' },
+        quantity: { column: 'cantidad', type: 'text' },
+        unit_price: { column: 'precio_unitario', type: 'text' },
+        discount: { column: 'importe_descuento', type: 'text' },
+      },
+    },
+    payments: {
+      kind: 'rows',
+      table: 'ope_venta_pago',
+      parentColumn: 'id_venta_fk',
+      fields: {
+        payment_method: { column: 'id_metodo_pago_fk', type: 'text' },
+        amount: { column: 'importe', type: 'text' },
+        reference: { column: 'referencia', type: 'text', omitWhenNull: true },
+      },
+    },
+  },
+  keepsRejections: true,
+};
+
 export const SALE_LOCAL_TABLES: readonly LocalTable[] = [
   LOCAL_TAXES,
   LOCAL_PRODUCT_TAXES,
   LOCAL_PROPERTIES,
+  LOCAL_SALES,
 ];
+
+/** El folio de una venta que ya bajó. La tabla la declara `LOCAL_SALES`: aquí solo se lee. */
+const LOCAL_SALE_FOLIOS: LocalTable = {
+  table: SALES_TABLE,
+  fields: { folio: { column: 'folio', type: 'text' } },
+};
+
+/**
+ * Con qué se calcula el descuento de un cliente. La tabla la declara Clientes,
+ * que de ella solo muestra el nombre: aquí solo se lee.
+ */
+const LOCAL_CUSTOMER_DISCOUNTS: LocalTable = {
+  table: 'ope_cliente',
+  fields: CUSTOMER_DISCOUNT_FIELDS,
+};
+
+const NO_DISCOUNT = '0';
+const NO_REJECTIONS: readonly KeptRejection[] = [];
 
 /**
  * Las presentaciones por su código, para buscar lo que entrega un lector. El
@@ -255,4 +329,127 @@ export function useSaleProducts(productIds: readonly string[]): SaleProducts {
       failed: results.some((result) => result.isError),
     }),
   });
+}
+
+interface CustomerDiscount {
+  is_vip: boolean | null;
+  discount_rate: string | null;
+}
+
+/**
+ * El porcentaje que se descuenta al cliente de la venta, con lo que el
+ * dispositivo tiene de él: el suyo si es VIP y cero si no. Un cliente dado de
+ * alta sin conexión todavía no trae esos datos y cuenta sin descuento.
+ * `undefined` mientras se lee.
+ */
+export function useCustomerRate(customerId: string | null): string | undefined {
+  const source = useLocalSource(customers.path);
+  const saved = useQuery({
+    queryKey: [...resourceKeys.all(customers.path), 'discount', customerId],
+    queryFn: () =>
+      source && customerId
+        ? readRow<CustomerDiscount>(source.database, LOCAL_CUSTOMER_DISCOUNTS, customerId)
+        : null,
+    enabled: customerId !== null,
+    networkMode: 'always',
+  });
+  if (customerId === null) {
+    return NO_DISCOUNT;
+  }
+  if (saved.isPending || saved.isError) {
+    return undefined;
+  }
+  const { is_vip: isVip, discount_rate: rate } = saved.data ?? {};
+  return isVip === true && rate ? rate : NO_DISCOUNT;
+}
+
+function useRefreshSales(): () => Promise<void> {
+  const queryClient = useQueryClient();
+  return () => queryClient.invalidateQueries({ queryKey: resourceKeys.all(SALES_TABLE) });
+}
+
+/**
+ * Guarda una venta cobrada en el dispositivo, con sus partidas y sus pagos en una
+ * sola transacción: de ahí sube sola por la cola, haya o no conexión al cobrar.
+ * `null` si la tabla de ventas todavía no está en el dispositivo.
+ */
+export function useRecordSale(): ((id: string, sale: SaleBody) => Promise<void>) | null {
+  const source = useLocalSource(SALES_TABLE);
+  const refresh = useRefreshSales();
+  return source
+    ? async (id, sale) => {
+        await createRow(source.database, source.local, id, sale);
+        await refresh();
+      }
+    : null;
+}
+
+/** El folio que el servidor asignó a una venta, o `null` mientras no baja con él. */
+export function useSaleFolio(saleId: string): string | null {
+  const source = useLocalSource(SALES_TABLE);
+  return (
+    useQuery({
+      queryKey: [...resourceKeys.all(SALES_TABLE), 'folio', saleId],
+      queryFn: async () => {
+        const sale = source
+          ? await readRow<{ folio: string | null }>(source.database, LOCAL_SALE_FOLIOS, saleId)
+          : null;
+        return sale?.folio ?? null;
+      },
+      networkMode: 'always',
+    }).data ?? null
+  );
+}
+
+/** Las ventas que el servidor rechazó y nadie ha atendido, de la más antigua a la más reciente. */
+export function useUnattendedSales(): readonly KeptRejection[] {
+  const source = useLocalSource(SALES_TABLE);
+  return (
+    useQuery({
+      queryKey: [...resourceKeys.all(SALES_TABLE), 'unattended'],
+      queryFn: () => (source ? unattendedRejections(source.database, source.local) : []),
+      networkMode: 'always',
+    }).data ?? NO_REJECTIONS
+  );
+}
+
+/**
+ * Cuántas ventas cobradas aquí esperan subir: todavía no bajan del servidor con
+ * su folio. Las que rechazó no cuentan: esas están por atender.
+ */
+export function useSalesToUpload(): number {
+  const source = useLocalSource(SALES_TABLE);
+  const unattended = useUnattendedSales();
+  const waiting = useQuery({
+    queryKey: [...resourceKeys.all(SALES_TABLE), 'toUpload'],
+    queryFn: () => (source ? readUnsyncedIds(source.database, source.local) : []),
+    networkMode: 'always',
+  }).data;
+  const rejected = new Set(unattended.map((rejection) => rejection.id));
+  return (waiting ?? []).filter((id) => !rejected.has(id)).length;
+}
+
+export interface UnattendedActions {
+  /** Vuelve a poner la venta en la cola, con el mismo identificador. */
+  retry: (rejection: KeptRejection) => Promise<void>;
+  /** La da por atendida: su constancia se conserva. */
+  attend: (rejection: KeptRejection) => Promise<void>;
+}
+
+/** Lo que se puede hacer con una venta rechazada. `null` sin la tabla de ventas en el dispositivo. */
+export function useUnattendedActions(): UnattendedActions | null {
+  const source = useLocalSource(SALES_TABLE);
+  const refresh = useRefreshSales();
+  return source
+    ? {
+        retry: async (rejection) => {
+          await retryRejected(source.database, source.local, rejection);
+          await refresh();
+        },
+        attend: async (rejection) => {
+          await markAttended(source.database, rejection.note);
+          await refresh();
+        },
+      }
+    : null;
 }
