@@ -64,7 +64,11 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** @description Cierra la sesión del token de acceso o, en el navegador, la de la cookie. */
+        /**
+         * @description Cierra la sesión del token de acceso o, en el navegador, la de la cookie.
+         *
+         *     La cookie del dispositivo se queda: el navegador sigue enrolado para quien entre después.
+         */
         post: operations["auth_logout_create"];
         delete?: never;
         options?: never;
@@ -703,11 +707,8 @@ export interface paths {
         get: operations["devices_list"];
         put?: never;
         /**
-         * @description CRUD con permisos por acción, paginación, filtros e idempotencia.
-         *
-         *     - "Borrar" inactiva el registro; `reactivate` lo devuelve a activo.
-         *     - Las listas muestran solo lo activo, salvo con `?include_inactive=true`.
-         *     - Crear con el encabezado `Idempotency-Key` no duplica al reenviar.
+         * @description Enrola un dispositivo. Si lo pide la app del navegador, ese navegador es
+         *     el dispositivo: su credencial queda en una cookie y en el cuerpo viaja vacía.
          */
         post: operations["devices_create"];
         delete?: never;
