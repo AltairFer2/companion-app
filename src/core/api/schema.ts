@@ -3005,7 +3005,10 @@ export interface components {
          * @description Al vender solo se envían la variante, la cantidad y el descuento.
          *
          *     El precio, la descripción y los impuestos los pone el servidor con lo que
-         *     dice el catálogo: nunca se confía en un precio enviado por el cliente.
+         *     dice el catálogo: nunca se confía en un precio enviado por el cliente. La
+         *     excepción es `unit_price` en una venta cobrada sin conexión, que llega por
+         *     `/sync/upload/`: ahí es el precio que el dispositivo ya cobró. En
+         *     `POST /sales/` se ignora.
          */
         SaleLine: {
             /** Format: uuid */
@@ -3015,8 +3018,11 @@ export interface components {
             readonly description: string;
             /** Format: decimal */
             quantity: string;
-            /** Format: decimal */
-            readonly unit_price: string;
+            /**
+             * Format: decimal
+             * @description Precio unitario de la partida. Solo se toma del cliente en una venta cobrada sin conexión que llega por `/sync/upload/`.
+             */
+            unit_price?: string;
             /** Format: decimal */
             discount?: string;
             /** Format: decimal */
@@ -3029,13 +3035,21 @@ export interface components {
          * @description Al vender solo se envían la variante, la cantidad y el descuento.
          *
          *     El precio, la descripción y los impuestos los pone el servidor con lo que
-         *     dice el catálogo: nunca se confía en un precio enviado por el cliente.
+         *     dice el catálogo: nunca se confía en un precio enviado por el cliente. La
+         *     excepción es `unit_price` en una venta cobrada sin conexión, que llega por
+         *     `/sync/upload/`: ahí es el precio que el dispositivo ya cobró. En
+         *     `POST /sales/` se ignora.
          */
         SaleLineRequest: {
             /** Format: uuid */
             variant_id: string;
             /** Format: decimal */
             quantity: string;
+            /**
+             * Format: decimal
+             * @description Precio unitario de la partida. Solo se toma del cliente en una venta cobrada sin conexión que llega por `/sync/upload/`.
+             */
+            unit_price?: string;
             /** Format: decimal */
             discount?: string;
         };
@@ -3083,6 +3097,11 @@ export interface components {
             notes?: string | null;
             lines: components["schemas"]["SaleLineRequest"][];
             payments: components["schemas"]["SalePaymentRequest"][];
+            /**
+             * Format: decimal
+             * @description Total que ya se cobró. Si el servidor calcula otro, la venta no se registra y responde `total_distinto` con los dos totales.
+             */
+            expected_total?: string;
             credit_terms?: components["schemas"]["SaleCreditTermsRequest"];
         };
         ScheduledPayment: {
