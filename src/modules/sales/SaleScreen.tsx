@@ -232,7 +232,7 @@ function Totals({ summary }: TotalsProps) {
   const amount = (value: string | undefined) =>
     value === undefined ? t('sales.pos.unconfirmed') : formatMoney(value);
   const lines: [string, string, string | undefined][] = [
-    ['subtotal', t('sales.pos.subtotal'), totals?.subtotal],
+    ['subtotal', t('sales.pos.subtotal'), totals?.subtotalBeforeDiscount],
     ['discount', t('sales.pos.discount'), totals?.discount],
     ['tax', t('sales.pos.tax'), totals?.tax],
   ];

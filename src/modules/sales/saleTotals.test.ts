@@ -1,5 +1,5 @@
 import type { LineTotals } from './saleTotals';
-import { customerDiscount, grossAmount, lineTotals, saleTotals } from './saleTotals';
+import { amountCents, customerDiscount, grossAmount, lineTotals, saleTotals } from './saleTotals';
 
 const VAT = '16.0000';
 const IEPS = '8.0000';
@@ -88,9 +88,42 @@ describe('los ejemplos de las pruebas del servidor', () => {
 
     expect(saleTotals(lines)).toEqual({
       subtotal: '190.00',
+      subtotalBeforeDiscount: '200.00',
       discount: '10.00',
       tax: '16.00',
       total: '206.00',
+    });
+  });
+
+  it('el subtotal que se muestra es el de antes del descuento', () => {
+    // Dos piezas de $25.50 y una de $10.00 a un cliente con 5 % de descuento.
+    const lines = [
+      lineTotals(
+        {
+          quantity: '2',
+          unitPrice: '25.50',
+          discount: customerDiscount('2', '25.50', '5.00'),
+          taxRates: [],
+        },
+        true,
+      ),
+      lineTotals(
+        {
+          quantity: '1',
+          unitPrice: '10.00',
+          discount: customerDiscount('1', '10.00', '5.00'),
+          taxRates: [],
+        },
+        true,
+      ),
+    ] as LineTotals[];
+
+    expect(saleTotals(lines)).toEqual({
+      subtotal: '57.95',
+      subtotalBeforeDiscount: '61.00',
+      discount: '3.05',
+      tax: '0.00',
+      total: '57.95',
     });
   });
 });
@@ -165,9 +198,18 @@ describe('lo mismo que calcula el servidor', () => {
   );
 
   it('la venta con todas esas partidas suma lo mismo', () => {
-    expect(saleTotals(SERVER_CASES.map((example) => computed(example) as LineTotals))).toEqual(
-      SERVER_SALE,
-    );
+    expect(saleTotals(SERVER_CASES.map((example) => computed(example) as LineTotals))).toEqual({
+      ...SERVER_SALE,
+      subtotalBeforeDiscount: '177346881.27',
+    });
+  });
+
+  it('subtotal antes del descuento, menos descuento, más impuestos, da el total', () => {
+    const sale = saleTotals(SERVER_CASES.map((example) => computed(example) as LineTotals));
+
+    expect(
+      amountCents(sale.subtotalBeforeDiscount) - amountCents(sale.discount) + amountCents(sale.tax),
+    ).toBe(amountCents(sale.total));
   });
 });
 
@@ -175,6 +217,7 @@ describe('las entradas', () => {
   it('una venta sin partidas suma cero', () => {
     expect(saleTotals([])).toEqual({
       subtotal: '0.00',
+      subtotalBeforeDiscount: '0.00',
       discount: '0.00',
       tax: '0.00',
       total: '0.00',

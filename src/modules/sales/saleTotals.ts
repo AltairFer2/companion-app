@@ -26,7 +26,13 @@ export interface LineTotals {
 }
 
 export interface SaleTotals {
+  /** Como lo guarda la API: sin impuestos y con el descuento ya restado. */
   subtotal: string;
+  /**
+   * El que se le muestra a quien cobra: menos el descuento y más los impuestos
+   * da el total. Con `subtotal`, el descuento parecería no restarse.
+   */
+  subtotalBeforeDiscount: string;
   discount: string;
   tax: string;
   total: string;
@@ -149,11 +155,14 @@ function asText(discount: bigint, base: bigint, tax: bigint): LineTotals {
 /** Totales de la venta: la suma de sus partidas. */
 export function saleTotals(lines: readonly LineTotals[]): SaleTotals {
   const sum = (amount: (line: LineTotals) => string) =>
-    centsText(lines.reduce((total, line) => total + centsOf(exact(amount(line))), 0n));
+    lines.reduce((total, line) => total + centsOf(exact(amount(line))), 0n);
+  const subtotal = sum((line) => line.base);
+  const discount = sum((line) => line.discount);
   return {
-    subtotal: sum((line) => line.base),
-    discount: sum((line) => line.discount),
-    tax: sum((line) => line.tax),
-    total: sum((line) => line.total),
+    subtotal: centsText(subtotal),
+    subtotalBeforeDiscount: centsText(subtotal + discount),
+    discount: centsText(discount),
+    tax: centsText(sum((line) => line.tax)),
+    total: centsText(sum((line) => line.total)),
   };
 }

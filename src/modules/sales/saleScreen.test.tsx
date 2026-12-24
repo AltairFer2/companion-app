@@ -540,13 +540,13 @@ describe('administrar el catálogo sin perder la venta', () => {
     await add(LINED);
     await chooseCustomer(VIP);
     await search('AZU');
-    await expectTotals({ subtotal: '$43.75', discount: '$7.25', tax: '$7.00', total: '$50.75' });
+    await expectTotals({ subtotal: '$51.00', discount: '$7.25', tax: '$7.00', total: '$50.75' });
 
     await fireEvent.press(button('Cambiar de pantalla'));
     expect(screen.queryByTestId('sale-total')).toBeNull();
     await fireEvent.press(button('Cambiar de pantalla'));
 
-    await expectTotals({ subtotal: '$43.75', discount: '$7.25', tax: '$7.00', total: '$50.75' });
+    await expectTotals({ subtotal: '$51.00', discount: '$7.25', tax: '$7.00', total: '$50.75' });
     expect(screen.getByLabelText(SEARCH)).toHaveDisplayValue('AZU');
     expect(screen.getByRole('combobox', CUSTOMER_FIELD)).toHaveAccessibilityValue({ text: VIP });
     expect(button(`Retirar ${LINED} del carrito`)).toBeOnTheScreen();
@@ -850,7 +850,7 @@ describe('cliente opcional', () => {
     await chooseCustomer(VIP);
 
     await expectTotals({
-      subtotal: '$149.63',
+      subtotal: '$173.25',
       discount: '$23.62',
       tax: '$15.69',
       total: '$165.32',
@@ -870,7 +870,7 @@ describe('cliente opcional', () => {
     await renderSale(device());
     await add(LINED);
     await chooseCustomer(VIP);
-    await expectTotals({ subtotal: '$43.75', discount: '$7.25', tax: '$7.00', total: '$50.75' });
+    await expectTotals({ subtotal: '$51.00', discount: '$7.25', tax: '$7.00', total: '$50.75' });
 
     await fireEvent.press(screen.getByRole('combobox', CUSTOMER_FIELD));
     await fireEvent.press(await screen.findByRole('radio', { name: 'Sin selección' }));
@@ -898,7 +898,7 @@ describe('nunca un total a medias', () => {
 
     await chooseCustomer(VIP);
 
-    await expectTotals({ subtotal: '$43.75', discount: '$7.25', tax: '$7.00', total: '$50.75' });
+    await expectTotals({ subtotal: '$51.00', discount: '$7.25', tax: '$7.00', total: '$50.75' });
     expect(screen.queryByText(/se consulta con conexión/)).toBeNull();
     expect(api.requestsTo(VIP_ROW)).toHaveLength(0);
   });
@@ -908,11 +908,11 @@ describe('nunca un total a medias', () => {
     await renderSale(db);
     await add(LINED);
     await chooseCustomer(VIP);
-    await expectTotals({ subtotal: '$43.75', discount: '$7.25', tax: '$7.00', total: '$50.75' });
+    await expectTotals({ subtotal: '$51.00', discount: '$7.25', tax: '$7.00', total: '$50.75' });
 
     await act(() => db.emitStatus({ connected: false }));
 
-    await expectTotals({ subtotal: '$43.75', discount: '$7.25', tax: '$7.00', total: '$50.75' });
+    await expectTotals({ subtotal: '$51.00', discount: '$7.25', tax: '$7.00', total: '$50.75' });
   });
 
   it('el descuento no se le pide a la API ni con conexión: aunque falle, el total sale del dispositivo', async () => {
@@ -923,7 +923,7 @@ describe('nunca un total a medias', () => {
 
     await chooseCustomer(VIP);
 
-    await expectTotals({ subtotal: '$43.75', discount: '$7.25', tax: '$7.00', total: '$50.75' });
+    await expectTotals({ subtotal: '$51.00', discount: '$7.25', tax: '$7.00', total: '$50.75' });
     expect(api.requestsTo(VIP_ROW)).toHaveLength(0);
   });
 
@@ -941,7 +941,7 @@ describe('nunca un total a medias', () => {
     await renderSale(db);
     await add(LINED);
     await chooseCustomer(VIP);
-    await expectTotals({ subtotal: '$43.75', discount: '$7.25', tax: '$7.00', total: '$50.75' });
+    await expectTotals({ subtotal: '$51.00', discount: '$7.25', tax: '$7.00', total: '$50.75' });
 
     // Dejó de ser VIP en el servidor y eso ya bajó: su porcentaje ya no cuenta.
     await db.execute("UPDATE ope_cliente SET es_vip = 0 WHERE id = 'customer-vip'");
@@ -1036,7 +1036,7 @@ describe('carritos que no se mezclan', () => {
     const { store } = await renderTwoSessions('business');
     await add('Cuaderno Uno Raya');
     await chooseCustomer(VIP);
-    await expectTotals({ subtotal: '$43.75', discount: '$7.25', tax: '$7.00', total: '$50.75' });
+    await expectTotals({ subtotal: '$51.00', discount: '$7.25', tax: '$7.00', total: '$50.75' });
 
     await act(() => store.switchBusiness('business-2'));
 
