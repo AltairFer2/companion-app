@@ -4,6 +4,7 @@ export {
   SessionProvider,
   useApi,
   useSession,
+  useSessionDevice,
   useSessionStore,
   useSessionSummary,
 } from './SessionProvider';

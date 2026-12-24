@@ -10,6 +10,9 @@ const PENDING = '1';
  *
  * Lo único que se guarda es una marca, sin ningún dato de la sesión, para
  * terminar de cerrar una sesión que no se pudo cerrar por falta de red.
+ *
+ * La credencial del dispositivo enrolado tampoco se guarda aquí: también va en
+ * una cookie `HttpOnly`, y con ella la API liga la sesión por su cuenta.
  */
 export function createTokenStorage(env: string): TokenStorage {
   const key = signOutPendingKey(env);
@@ -28,5 +31,7 @@ export function createTokenStorage(env: string): TokenStorage {
       }
       return Promise.resolve();
     },
+    readDevice: () => Promise.resolve(null),
+    writeDevice: () => Promise.resolve(),
   };
 }

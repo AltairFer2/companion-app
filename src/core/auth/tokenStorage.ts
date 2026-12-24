@@ -4,7 +4,10 @@ import type { SavedSession, TokenStorage } from './tokenStorage.types';
 import {
   StorageError,
   closedSessionKey,
+  deviceKey,
+  parseDevice,
   parseSession,
+  serializeDevice,
   serializeSession,
   sessionKey,
   storageKey,
@@ -28,6 +31,9 @@ async function guarded<T>(operation: () => Promise<T>): Promise<T> {
  * nunca queda el token de una cuenta con el resumen de otra. Salir lo borra
  * todo de inmediato, con o sin red; si el borrado falla, una marca deja esa
  * sesión cerrada hasta que se pueda borrar.
+ *
+ * La credencial del dispositivo enrolado va aparte, cifrada igual y una por
+ * negocio. Salir no la borra: el equipo sigue siendo ese dispositivo.
  */
 export function createTokenStorage(env: string): TokenStorage {
   const key = sessionKey(env);
@@ -86,5 +92,9 @@ export function createTokenStorage(env: string): TokenStorage {
       }),
     isSignOutPending: () => Promise.resolve(false),
     setSignOutPending: () => Promise.resolve(),
+    readDevice: (businessId) =>
+      inOrder(async () => parseDevice(await SecureStore.getItemAsync(deviceKey(env, businessId)))),
+    writeDevice: (businessId, device) =>
+      inOrder(() => SecureStore.setItemAsync(deviceKey(env, businessId), serializeDevice(device))),
   };
 }

@@ -818,3 +818,294 @@ describe('SessionStore', () => {
     });
   });
 });
+
+describe('el dispositivo de este equipo (6.5)', () => {
+  const DEVICE = { id: 'device-1', name: 'Caja 1', series: 'A', branch_id: 'branch-1' };
+  const ENROLLMENT = { name: 'Caja 1', branchId: 'branch-1', series: 'A' };
+  const SAVED = { deviceId: 'device-1', credential: 'secreta-1' };
+  const ENROLL = 'POST /devices/';
+  const ATTACH = 'POST /auth/device/';
+  const REFRESH = 'POST /auth/refresh/';
+  const REJECTED = {
+    status: 401,
+    body: { code: 'authentication_failed', message: 'El dispositivo no existe o fue revocado.' },
+  };
+
+  /** Una sesión ya ligada al dispositivo. */
+  function linked(sequence: number) {
+    const grant = createGrant([], sequence);
+    grant.summary.device = DEVICE;
+    return grant;
+  }
+
+  /** Lo que responde la API al enrolar: la credencial viaja una sola vez. */
+  const enrolled = (credential: string) => ({
+    status: 201,
+    body: { ...DEVICE, platform: 'android', credential },
+  });
+
+  describe('en Android', () => {
+    it('al enrolar guarda la credencial en el almacén seguro y liga la sesión', async () => {
+      let sequence = 1;
+      const { api, storage, store } = setup(
+        {
+          [REFRESH]: () => {
+            sequence += 1;
+            return { body: createGrant([], sequence) };
+          },
+          [ENROLL]: () => enrolled('secreta-1'),
+          [ATTACH]: () => ({ body: linked(9) }),
+        },
+        'refresh-1',
+      );
+      await store.restore();
+
+      await expect(store.enrollDevice(ENROLLMENT)).resolves.toBe(true);
+
+      const [enroll] = api.requestsTo(ENROLL);
+      expect(enroll?.body).toEqual({
+        name: 'Caja 1',
+        branch_id: 'branch-1',
+        series: 'A',
+        platform: 'android',
+      });
+      expect(enroll?.headers['X-Session-Transport']).toBeUndefined();
+      expect(storage.savedDevices().get('business-1')).toEqual(SAVED);
+      // La sesión se liga con el token recién renovado, no con el anterior.
+      const [attach] = api.requestsTo(ATTACH);
+      expect(attach?.body).toEqual({ device_id: 'device-1', device_credential: 'secreta-1' });
+      expect(attach?.headers.Authorization).toBe('Bearer access-3');
+      expect(store.getState()).toMatchObject({ status: 'signedIn', summary: { device: DEVICE } });
+      // Ligar cambia el token de renovación: se guarda el que sí sirve.
+      expect(store.getAccessToken()).toBe('access-9');
+      expect(storage.current()).toBe('refresh-9');
+    });
+
+    it('una sesión que llega sin dispositivo se liga al de este equipo antes de abrirse', async () => {
+      const { api, storage, store } = setup(
+        { [REFRESH]: () => ({ body: createGrant([], 2) }), [ATTACH]: () => ({ body: linked(3) }) },
+        'refresh-1',
+      );
+      await storage.writeDevice('business-1', SAVED);
+
+      await store.restore();
+
+      expect(api.requestsTo(ATTACH)).toHaveLength(1);
+      expect(store.getState()).toMatchObject({ status: 'signedIn', summary: { device: DEVICE } });
+      expect(storage.current()).toBe('refresh-3');
+    });
+
+    it('una sesión que ya llega ligada no se vuelve a ligar', async () => {
+      const { api, storage, store } = setup(
+        { [REFRESH]: () => ({ body: linked(2) }) },
+        'refresh-1',
+      );
+      await storage.writeDevice('business-1', SAVED);
+
+      await store.restore();
+
+      expect(api.requestsTo(ATTACH)).toHaveLength(0);
+      expect(store.getState()).toMatchObject({ summary: { device: DEVICE } });
+    });
+
+    it('si el dispositivo se revocó, la sesión abre sin él y no entra en un ciclo de renovaciones', async () => {
+      const { api, storage, store } = setup(
+        { [REFRESH]: () => ({ body: createGrant([], 2) }), [ATTACH]: () => REJECTED },
+        'refresh-1',
+      );
+      await storage.writeDevice('business-1', SAVED);
+
+      await store.restore();
+
+      expect(store.getState()).toMatchObject({ status: 'signedIn', summary: { device: null } });
+      expect(api.requestsTo(ATTACH)).toHaveLength(1);
+      expect(api.requestsTo(REFRESH)).toHaveLength(1);
+      expect(storage.current()).toBe('refresh-2');
+    });
+
+    it('si no hay red al ligar, la sesión abre sin dispositivo', async () => {
+      // La ruta no está simulada con respuesta: la petición falla como sin red.
+      const failing = createFakeApi({ [REFRESH]: () => ({ body: createGrant([], 2) }) });
+      const storage = createMemoryStorage('refresh-1');
+      await storage.writeDevice('business-1', SAVED);
+      const store = new SessionStore({
+        baseUrl: TEST_API_URL,
+        identity: createFakeIdentity(),
+        storage,
+        fetch: ((input: RequestInfo | URL, init?: RequestInit) =>
+          String(input).includes('/auth/device/')
+            ? Promise.reject(new TypeError('Network request failed'))
+            : failing.fetch(input, init)) as typeof fetch,
+      });
+
+      await store.restore();
+
+      expect(store.getState()).toMatchObject({ status: 'signedIn', summary: { device: null } });
+    });
+
+    it('nunca envía la credencial de un negocio a la sesión de otro', async () => {
+      const other = createGrant([], 3);
+      other.summary.business = { ...other.summary.business, id: 'business-2', name: 'Sol' };
+      other.summary.session_id = 'session-2';
+      const { api, storage, store } = setup(
+        {
+          [REFRESH]: () => ({ body: linked(2) }),
+          'POST /auth/switch/': () => ({ body: other }),
+          [ATTACH]: () => ({ body: linked(4) }),
+        },
+        'refresh-1',
+      );
+      await storage.writeDevice('business-1', SAVED);
+      await store.restore();
+
+      await store.switchBusiness('business-2');
+
+      expect(api.requestsTo(ATTACH)).toHaveLength(0);
+      expect(store.getState()).toMatchObject({
+        summary: { business: { id: 'business-2' }, device: null },
+      });
+    });
+
+    it('al cambiar de negocio liga la sesión con el dispositivo de ese negocio', async () => {
+      const other = createGrant([], 3);
+      other.summary.business = { ...other.summary.business, id: 'business-2', name: 'Sol' };
+      const otherLinked = { ...other, summary: { ...other.summary, device: DEVICE } };
+      const { api, storage, store } = setup(
+        {
+          [REFRESH]: () => ({ body: linked(2) }),
+          'POST /auth/switch/': () => ({ body: other }),
+          [ATTACH]: () => ({ body: otherLinked }),
+        },
+        'refresh-1',
+      );
+      await storage.writeDevice('business-1', SAVED);
+      await storage.writeDevice('business-2', { deviceId: 'device-2', credential: 'secreta-2' });
+      await store.restore();
+
+      await store.switchBusiness('business-2');
+
+      expect(api.requestsTo(ATTACH).map((request) => request.body)).toEqual([
+        { device_id: 'device-2', device_credential: 'secreta-2' },
+      ]);
+      expect(api.requestsTo(ATTACH)[0]?.headers.Authorization).toBe('Bearer access-3');
+    });
+
+    it('cerrar sesión no borra el dispositivo: quien entre después vende en él', async () => {
+      const { storage, store } = setup(
+        { [REFRESH]: () => ({ body: linked(2) }), 'POST /auth/logout/': () => ({ status: 204 }) },
+        'refresh-1',
+      );
+      await storage.writeDevice('business-1', SAVED);
+      await store.restore();
+
+      await store.signOut();
+
+      expect(storage.current()).toBeNull();
+      expect(storage.savedDevices().get('business-1')).toEqual(SAVED);
+    });
+
+    it('si la API rechaza enrolar, no guarda nada ni renueva la sesión', async () => {
+      const { api, storage, store } = setup(
+        {
+          [REFRESH]: () => ({ body: createGrant([], 2) }),
+          [ENROLL]: () => ({
+            status: 403,
+            body: { code: 'permission_denied', message: 'No tienes permiso.' },
+          }),
+        },
+        'refresh-1',
+      );
+      await store.restore();
+
+      await expect(store.enrollDevice(ENROLLMENT)).rejects.toMatchObject({ status: 403 });
+
+      expect(storage.savedDevices().size).toBe(0);
+      expect(api.requestsTo(REFRESH)).toHaveLength(1);
+    });
+  });
+
+  describe('en el navegador', () => {
+    const cookieGrant = (grant = createGrant([], 2)) => ({ ...grant, refresh_token: '' });
+    const COOKIE_ROUTE = {
+      credentials: 'include',
+      headers: { 'X-Session-Transport': 'cookie' },
+    };
+
+    function setupBrowser(routes: Record<string, FakeHandler>) {
+      const api = createFakeApi(routes);
+      const storage = createMemoryStorage(null, 'cookie');
+      const store = new SessionStore({
+        baseUrl: TEST_API_URL,
+        identity: createFakeIdentity(),
+        storage,
+        fetch: api.fetch,
+      });
+      return { api, storage, store };
+    }
+
+    it('enrola pidiendo la cookie y renueva enseguida para ligar la sesión, sin guardar nada', async () => {
+      let isEnrolled = false;
+      const { api, storage, store } = setupBrowser({
+        [REFRESH]: () => ({ body: cookieGrant(isEnrolled ? linked(3) : createGrant([], 2)) }),
+        [ENROLL]: () => {
+          isEnrolled = true;
+          // En modo cookie la API devuelve la credencial vacía.
+          return enrolled('');
+        },
+      });
+      await store.restore();
+
+      await expect(store.enrollDevice(ENROLLMENT)).resolves.toBe(true);
+
+      const [enroll] = api.requestsTo(ENROLL);
+      expect(enroll).toMatchObject(COOKIE_ROUTE);
+      expect(enroll?.body).toEqual({
+        name: 'Caja 1',
+        branch_id: 'branch-1',
+        series: 'A',
+        platform: 'web',
+      });
+      // Lo siguiente que sale es la renovación, también con la cookie.
+      const after = api.requests.slice(api.requests.indexOf(enroll as never) + 1);
+      expect(after.map((request) => `${request.method} ${request.path}`)).toEqual([REFRESH]);
+      expect(after[0]).toMatchObject(COOKIE_ROUTE);
+      expect(api.requestsTo(ATTACH)).toHaveLength(0);
+      expect(storage.savedDevices().size).toBe(0);
+      expect(store.getState()).toMatchObject({ status: 'signedIn', summary: { device: DEVICE } });
+    });
+
+    it('aunque la API devolviera la credencial, la página no la guarda ni la reenvía', async () => {
+      const { api, storage, store } = setupBrowser({
+        [REFRESH]: () => ({ body: cookieGrant() }),
+        [ENROLL]: () => enrolled('secreta-1'),
+      });
+      await store.restore();
+      const write = jest.spyOn(storage, 'writeDevice');
+
+      await store.enrollDevice(ENROLLMENT);
+
+      expect(write).not.toHaveBeenCalled();
+      expect(storage.savedDevices().size).toBe(0);
+      expect(JSON.stringify(api.requests.map((request) => request.body))).not.toContain(
+        'secreta-1',
+      );
+    });
+
+    it('si la renovación llega sin dispositivo, avisa que falta ligar y se puede reintentar', async () => {
+      let links = false;
+      const { api, store } = setupBrowser({
+        [REFRESH]: () => ({ body: cookieGrant(links ? linked(3) : createGrant([], 2)) }),
+        [ENROLL]: () => enrolled(''),
+      });
+      await store.restore();
+
+      await expect(store.enrollDevice(ENROLLMENT)).resolves.toBe(false);
+      links = true;
+      await expect(store.linkDevice()).resolves.toBe(true);
+
+      // Reintentar no enrola otra vez: solo renueva.
+      expect(api.requestsTo(ENROLL)).toHaveLength(1);
+      expect(store.getState()).toMatchObject({ summary: { device: DEVICE } });
+    });
+  });
+});

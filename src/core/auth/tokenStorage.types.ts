@@ -19,6 +19,13 @@ export interface SavedSession {
   summary: SessionSummary | null;
 }
 
+/** Con qué se enroló este equipo como dispositivo de un negocio. */
+export interface SavedDevice {
+  deviceId: string;
+  /** La entrega la API una sola vez, al enrolar. */
+  credential: string;
+}
+
 /**
  * Fallo del almacén seguro del equipo al leer, guardar o borrar la sesión. Se
  * distingue de los de la API y de la red: nunca abre una sesión sin conexión.
@@ -53,6 +60,18 @@ export interface TokenStorage {
    */
   isSignOutPending(): Promise<boolean>;
   setSignOutPending(pending: boolean): Promise<void>;
+  /**
+   * El dispositivo con que este equipo se enroló en ese negocio. Con `cookie`
+   * siempre es `null`: la credencial la guarda el navegador en una cookie que la
+   * app no ve, y la API liga la sesión por su cuenta.
+   */
+  readDevice(businessId: string): Promise<SavedDevice | null>;
+  /**
+   * Guarda la credencial del dispositivo de ese negocio. No se borra al cerrar
+   * la sesión: el equipo sigue enrolado para quien entre después. Con `cookie`
+   * no guarda nada.
+   */
+  writeDevice(businessId: string, device: SavedDevice): Promise<void>;
 }
 
 /**
@@ -81,6 +100,34 @@ export function closedSessionKey(env: string): string {
 /** Llave de la marca de cierre pendiente. No guarda ningún token ni dato de la sesión. */
 export function signOutPendingKey(env: string): string {
   return `companion_${env}_sign_out_pending`;
+}
+
+/** Llave del dispositivo enrolado en un negocio. Hay una por negocio y no se borra al salir. */
+export function deviceKey(env: string, businessId: string): string {
+  return `companion_${env}_device_${businessId}`;
+}
+
+/** El dispositivo listo para guardarse. */
+export function serializeDevice(device: SavedDevice): string {
+  return JSON.stringify({ device_id: device.deviceId, credential: device.credential });
+}
+
+/** El dispositivo guardado, o `null` si lo guardado no tiene sus dos datos. */
+export function parseDevice(raw: string | null): SavedDevice | null {
+  if (!raw) {
+    return null;
+  }
+  try {
+    const stored = JSON.parse(raw) as { device_id?: unknown; credential?: unknown };
+    return typeof stored.device_id === 'string' &&
+      stored.device_id !== '' &&
+      typeof stored.credential === 'string' &&
+      stored.credential !== ''
+      ? { deviceId: stored.device_id, credential: stored.credential }
+      : null;
+  } catch {
+    return null;
+  }
 }
 
 /** Lo que se guarda: el entorno, el token y el resumen, con la sesión, persona y negocio a los que pertenece. */

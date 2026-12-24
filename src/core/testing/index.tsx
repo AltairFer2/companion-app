@@ -9,6 +9,7 @@ import type { ReactElement } from 'react';
 import type { CatalogRow, SessionGrant, SessionSummary } from '@/core/api';
 import type { IdentityProvider, SessionTransport, TokenStorage } from '@/core/auth';
 import { SessionStore } from '@/core/auth';
+import type { SavedDevice } from '@/core/auth/tokenStorage.types';
 import { parseSession, serializeSession } from '@/core/auth/tokenStorage.types';
 import type { UnitStorage } from '@/core/catalogs';
 import { AppProviders } from '@/core/navigation';
@@ -128,6 +129,8 @@ export interface MemoryStorage extends TokenStorage {
   savedSession(): string | null;
   /** Si quedó marcado un cierre de sesión por terminar. */
   signOutPending(): boolean;
+  /** Los dispositivos guardados, por negocio. */
+  savedDevices(): ReadonlyMap<string, SavedDevice>;
 }
 
 /** Entorno del almacén en memoria. */
@@ -146,6 +149,7 @@ export function createMemoryStorage(
   let legacyToken = initial;
   let session: string | null = null;
   let pending = false;
+  const devices = new Map<string, SavedDevice>();
   const keepsToken = transport === 'body';
   const saved = () => parseSession(MEMORY_ENV, session);
   return {
@@ -172,6 +176,14 @@ export function createMemoryStorage(
     isSignOutPending: () => Promise.resolve(pending),
     setSignOutPending: (isPending) => {
       pending = isPending;
+      return Promise.resolve();
+    },
+    savedDevices: () => devices,
+    readDevice: (businessId) => Promise.resolve(devices.get(businessId) ?? null),
+    writeDevice: (businessId, device) => {
+      if (keepsToken) {
+        devices.set(businessId, device);
+      }
       return Promise.resolve();
     },
   };

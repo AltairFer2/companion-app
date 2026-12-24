@@ -29,6 +29,11 @@ export interface RequestOptions {
    * conexión): si la sesión cambió de negocio, no se repite con el token nuevo.
    */
   retryIf?: () => boolean;
+  /**
+   * Token con que sale esta petición, en lugar del de la sesión. Lo usa la sesión
+   * mientras termina de abrirse, antes de publicar su token: ni se renueva ni se repite.
+   */
+  accessToken?: string;
 }
 
 /** De dónde saca el cliente el token de Mitsu y cómo lo renueva. Lo implementa la sesión. */
@@ -106,7 +111,7 @@ export function createApiClient({
     if (options.idempotencyKey) {
       headers['Idempotency-Key'] = options.idempotencyKey;
     }
-    const token = authenticated ? tokens.getAccessToken() : null;
+    const token = options.accessToken ?? (authenticated ? tokens.getAccessToken() : null);
     if (token) {
       headers.Authorization = `Bearer ${token}`;
     }
@@ -128,7 +133,8 @@ export function createApiClient({
     options: RequestOptions = {},
   ): Promise<Result> {
     let response = await send(method, path, options);
-    const canRenew = (options.authenticated ?? true) && response.status === HTTP_UNAUTHORIZED;
+    const usesSessionToken = (options.authenticated ?? true) && options.accessToken === undefined;
+    const canRenew = usesSessionToken && response.status === HTTP_UNAUTHORIZED;
     if (canRenew && (await tokens.refresh()) && (options.retryIf?.() ?? true)) {
       response = await send(method, path, options);
     }

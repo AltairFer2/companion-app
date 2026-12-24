@@ -50,6 +50,27 @@ describe('createApiClient', () => {
     });
   });
 
+  it('con un token propio lo envía en lugar del de la sesión, y no renueva ni repite', async () => {
+    const api = createFakeApi({
+      'POST /auth/device/': () => ({
+        status: 401,
+        body: { code: 'authentication_failed', message: 'Credencial inválida.' },
+      }),
+    });
+    const tokens = tokenSource();
+    const client = createApiClient({ baseUrl: TEST_API_URL, tokens, fetch: api.fetch });
+
+    await expect(
+      client.post('/auth/device/', {}, { accessToken: 'recien-llegado' }),
+    ).rejects.toMatchObject({ status: 401 });
+
+    expect(api.requests.map((request) => request.headers.Authorization)).toEqual([
+      'Bearer recien-llegado',
+    ]);
+    expect(tokens.getAccessToken).not.toHaveBeenCalled();
+    expect(tokens.refresh).not.toHaveBeenCalled();
+  });
+
   it('no envía el token en una ruta pública', async () => {
     const api = createFakeApi({ 'GET /catalogs/': () => ({ body: {} }) });
     const tokens = tokenSource();

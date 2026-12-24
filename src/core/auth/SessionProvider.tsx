@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { createContext, useContext, useEffect, useState, useSyncExternalStore } from 'react';
 
-import type { ApiClient, SessionSummary } from '@/core/api';
+import type { ApiClient, Schemas, SessionSummary } from '@/core/api';
 import { getConfig } from '@/core/config';
 
 import { createIdentityProvider } from './identity';
@@ -58,6 +58,14 @@ export function useSession(): SessionState {
 export function useSessionSummary(): SessionSummary | null {
   const state = useSession();
   return state.status === 'signedIn' ? state.summary : null;
+}
+
+/**
+ * El dispositivo enrolado al que está ligada la sesión, o `null`. Sin él la API
+ * no registra ventas: de él salen la sucursal y la serie de los folios.
+ */
+export function useSessionDevice(): Schemas['SessionDevice'] | null {
+  return useSessionSummary()?.device ?? null;
 }
 
 /** Cliente de la API con los tokens de la sesión. */

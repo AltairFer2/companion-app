@@ -5,6 +5,7 @@ import type {
   NamedReference,
   ProfileChanges,
   RequestOptions,
+  Schemas,
   SessionGrant,
   SessionSummary,
   SwitchBusinessRequest,
@@ -31,6 +32,14 @@ export type SessionState =
   /** La persona pertenece a varios negocios y debe elegir a cuál entrar. */
   | { status: 'businessSelectionRequired'; businesses: NamedReference[] }
   | { status: 'signedIn'; summary: SessionSummary };
+
+/** Con qué se enrola este equipo como dispositivo del negocio de la sesión. */
+export interface DeviceEnrollment {
+  name: string;
+  branchId: string;
+  /** Con ella empiezan los folios de las ventas de este dispositivo. */
+  series: string;
+}
 
 export interface SessionStoreOptions {
   baseUrl: string;
@@ -66,6 +75,10 @@ function businessesOf(error: ApiError): NamedReference[] {
  * unidad: si al abrir la app la API no contesta por falta de comunicación, se
  * entra con él, sin token de acceso, y la sesión se renueva con la API en
  * cuanto vuelve la red. Un fallo del almacén seguro nunca abre la sesión.
+ *
+ * La credencial del dispositivo enrolado sigue la misma regla: en Android va al
+ * almacén seguro y con ella se liga cada sesión que llega sin dispositivo; en el
+ * navegador va en otra cookie y la sesión la liga la API.
  */
 export class SessionStore implements TokenSource {
   /** Cliente de la API que usa los tokens de esta sesión. */
@@ -210,6 +223,44 @@ export class SessionStore implements TokenSource {
     }
   }
 
+  /**
+   * Enrola este equipo como dispositivo del negocio de la sesión y la liga a él.
+   * La credencial, que la API entrega una sola vez, no pasa por el código de la
+   * página en el navegador. Devuelve si la sesión quedó ligada: si no, el equipo
+   * ya está enrolado y basta renovar la sesión.
+   */
+  async enrollDevice({ name, branchId, series }: DeviceEnrollment): Promise<boolean> {
+    if (this.state.status !== 'signedIn') {
+      throw new Error(t('auth.signInAgain'));
+    }
+    const businessId = this.state.summary.business.id;
+    const body: Schemas['DeviceRequest'] = {
+      name,
+      branch_id: branchId,
+      series,
+      platform: this.usesCookie ? 'web' : 'android',
+    };
+    const device = await this.api.post<Schemas['Device']>('/devices/', body, {
+      sessionCookie: this.usesCookie,
+    });
+    if (!this.usesCookie && device.id && device.credential) {
+      await this.storage.writeDevice(businessId, {
+        deviceId: device.id,
+        credential: device.credential,
+      });
+    }
+    return this.linkDevice();
+  }
+
+  /**
+   * Renueva la sesión para que quede ligada al dispositivo de este equipo.
+   * Devuelve si quedó ligada.
+   */
+  async linkDevice(): Promise<boolean> {
+    await this.refresh();
+    return this.state.status === 'signedIn' && this.state.summary.device !== null;
+  }
+
   /** Abandona el registro o la elección de negocio y vuelve al inicio. */
   async cancelPendingSignIn(): Promise<void> {
     await this.identity.signOut().catch(() => undefined);
@@ -329,9 +380,13 @@ export class SessionStore implements TokenSource {
    * seguro no la pudo guardar, no la abre: cierra todo y avisa. Devuelve si quedó
    * abierta.
    */
-  private async open(grant: SessionGrant, turn: number): Promise<boolean> {
+  private async open(received: SessionGrant, turn: number): Promise<boolean> {
     if (turn !== this.turn) {
       // Llegó tarde: la sesión se cerró o se abrió otra mientras la API contestaba.
+      return false;
+    }
+    const grant = await this.withSavedDevice(received);
+    if (turn !== this.turn) {
       return false;
     }
     if (!this.usesCookie) {
@@ -359,6 +414,40 @@ export class SessionStore implements TokenSource {
     this.savedSummary = null;
     this.setState({ status: 'signedIn', summary: grant.summary });
     return true;
+  }
+
+  /**
+   * Android: si la sesión llegó sin dispositivo y este equipo está enrolado en
+   * ese negocio, la liga a él antes de abrirla. Si la API ya no acepta la
+   * credencial (el dispositivo se revocó) o no contesta, la sesión sigue sin
+   * dispositivo: eso no impide entrar. En el navegador lo hace la API.
+   */
+  private async withSavedDevice(grant: SessionGrant): Promise<SessionGrant> {
+    if (this.usesCookie || grant.summary.device) {
+      return grant;
+    }
+    try {
+      const saved = await this.storage.readDevice(grant.summary.business.id);
+      if (!saved) {
+        return grant;
+      }
+      const body: Schemas['DeviceAttachRequest'] = {
+        device_id: saved.deviceId,
+        device_credential: saved.credential,
+      };
+      return await this.api.post<SessionGrant>('/auth/device/', body, {
+        accessToken: grant.access_token,
+      });
+    } catch (error) {
+      if (
+        error instanceof ApiError ||
+        error instanceof NetworkError ||
+        error instanceof StorageError
+      ) {
+        return grant;
+      }
+      throw error;
+    }
   }
 
   /** El almacén seguro falló: la sesión se cierra con su aviso. Cualquier otro error sigue su curso. */

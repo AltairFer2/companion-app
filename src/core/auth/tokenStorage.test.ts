@@ -14,6 +14,7 @@ import { createTokenStorage } from './tokenStorage';
 import {
   StorageError,
   closedSessionKey,
+  deviceKey,
   serializeSession,
   sessionKey,
   storageKey,
@@ -150,6 +151,56 @@ describe('almacén de la sesión en Android', () => {
     await storage.write('refresh-2', createSummary());
     await expect(SecureStore.getItemAsync(closedSessionKey('dev'))).resolves.toBeNull();
     await expect(storage.read()).resolves.toMatchObject({ refreshToken: 'refresh-2' });
+  });
+
+  it('guarda la credencial del dispositivo cifrada, una por negocio y por entorno', async () => {
+    const storage = createTokenStorage('dev');
+
+    await storage.writeDevice('business-1', { deviceId: 'device-1', credential: 'secreta-1' });
+    await storage.writeDevice('business-2', { deviceId: 'device-2', credential: 'secreta-2' });
+
+    await expect(storage.readDevice('business-1')).resolves.toEqual({
+      deviceId: 'device-1',
+      credential: 'secreta-1',
+    });
+    await expect(storage.readDevice('business-2')).resolves.toEqual({
+      deviceId: 'device-2',
+      credential: 'secreta-2',
+    });
+    await expect(storage.readDevice('business-3')).resolves.toBeNull();
+    await expect(createTokenStorage('test').readDevice('business-1')).resolves.toBeNull();
+    expect(await SecureStore.getItemAsync(deviceKey('dev', 'business-1'))).toContain('secreta-1');
+  });
+
+  it('cerrar la sesión no borra la credencial del dispositivo: el equipo sigue enrolado', async () => {
+    const storage = createTokenStorage('dev');
+    await storage.write('refresh-1', createSummary());
+    await storage.writeDevice('business-1', { deviceId: 'device-1', credential: 'secreta-1' });
+
+    await storage.clear();
+
+    await expect(storage.read()).resolves.toBeNull();
+    await expect(storage.readDevice('business-1')).resolves.toEqual({
+      deviceId: 'device-1',
+      credential: 'secreta-1',
+    });
+  });
+
+  it('ignora un dispositivo guardado que está dañado o incompleto', async () => {
+    const storage = createTokenStorage('dev');
+    const key = deviceKey('dev', 'business-1');
+
+    for (const damaged of ['no es json', '{"device_id":"device-1"}', '{"credential":"x"}', '""']) {
+      await SecureStore.setItemAsync(key, damaged);
+      await expect(storage.readDevice('business-1')).resolves.toBeNull();
+    }
+  });
+
+  it('un fallo de SecureStore con el dispositivo llega como error del almacén', async () => {
+    const storage = createTokenStorage('dev');
+    secureStore.getItemAsync.mockRejectedValueOnce(new Error('Keystore no disponible'));
+
+    await expect(storage.readDevice('business-1')).rejects.toBeInstanceOf(StorageError);
   });
 
   it('un fallo de SecureStore llega como error del almacén, no de la red, y no traba lo que sigue', async () => {

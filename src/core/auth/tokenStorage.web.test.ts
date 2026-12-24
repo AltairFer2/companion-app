@@ -31,6 +31,16 @@ describe('almacén de la sesión en el navegador', () => {
     expect(items.size).toBe(0);
   });
 
+  it('nunca guarda la credencial del dispositivo: va en una cookie que la app no ve', async () => {
+    const items = installLocalStorage();
+    const storage = createTokenStorage('dev');
+
+    await storage.writeDevice('business-1', { deviceId: 'device-1', credential: 'secreta-1' });
+
+    await expect(storage.readDevice('business-1')).resolves.toBeNull();
+    expect(items.size).toBe(0);
+  });
+
   it('solo guarda la marca de un cierre de sesión pendiente, por entorno', async () => {
     const items = installLocalStorage();
     const storage = createTokenStorage('dev');
