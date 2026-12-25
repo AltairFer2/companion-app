@@ -35,13 +35,20 @@ function toLocalValue(value: unknown, type: LocalColumnType): unknown {
   return type === 'integer' ? Number(value) : String(value);
 }
 
-/** Una fila local con la forma en que la API entrega el registro. */
-export function fromLocalRow(fields: LocalFields, row: LocalRow): Record<string, unknown> {
+/**
+ * Una fila local con la forma en que la API entrega el registro: lo que se
+ * captura (`fields`) y lo que solo se lee (`readOnly`).
+ */
+export function fromLocalRow(
+  fields: LocalFields,
+  row: LocalRow,
+  readOnly: LocalFields = {},
+): Record<string, unknown> {
   const result: Record<string, unknown> = {
     id: row.id,
     is_active: row[STATUS_COLUMN] === STATUS_ACTIVE,
   };
-  for (const [field, local] of Object.entries({ ...COMMON_FIELDS, ...fields })) {
+  for (const [field, local] of Object.entries({ ...COMMON_FIELDS, ...readOnly, ...fields })) {
     result[field] = toApiValue(row[local.column], local.type);
   }
   return result;

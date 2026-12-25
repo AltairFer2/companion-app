@@ -2,7 +2,7 @@ import type { CommonPowerSyncDatabase } from '@powersync/common';
 
 import { createRowIn } from './localData';
 import { VERSION_COLUMN } from './rows';
-import { KEPT_TABLE } from './schema';
+import { KEPT_PENDING, KEPT_TABLE } from './schema';
 import type { LocalTable, RejectedChange } from './types';
 import { pendingSaves } from './upload';
 
@@ -16,7 +16,7 @@ import { pendingSaves } from './upload';
  * registro pasa de `pendiente` a `reintentado` o a `atendido`.
  */
 
-const PENDING = 'pendiente';
+const PENDING = KEPT_PENDING;
 const RETRIED = 'reintentado';
 const ATTENDED = 'atendido';
 

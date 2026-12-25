@@ -44,6 +44,10 @@ function collectColumns(tables: readonly LocalTable[]): Map<string, Columns> {
       columns.set(child.parentColumn, 'text');
       if (child.kind === 'rows') {
         addFields(columns, child.fields);
+        addFields(columns, child.readOnly ?? {});
+        for (const lookup of Object.values(child.lookups ?? {})) {
+          columnsOf(lookup.table).set(lookup.column, 'text');
+        }
       } else {
         columns.set(child.valueColumn, 'text');
       }
@@ -78,6 +82,8 @@ export const ACCEPTED_TABLE = 'local_version_aceptada';
 export const REJECTED_TABLE = 'local_rechazo';
 export const TRANSITION_TABLE = 'local_paso_a_cifrada';
 export const KEPT_TABLE = 'local_rechazo_por_atender';
+/** El estado de una constancia de `KEPT_TABLE` que nadie ha atendido. */
+export const KEPT_PENDING = 'pendiente';
 
 const DEVICE_TABLES: Record<string, Table> = {
   [SENT_TABLE]: new Table(

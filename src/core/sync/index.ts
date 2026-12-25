@@ -14,9 +14,11 @@ export {
   readPage,
   readRow,
   readUnsyncedIds,
+  readVersion,
   saveRow,
+  waitForNewerVersion,
 } from './localData';
-export type { LocalSave, PageQuery } from './localData';
+export type { LocalSave, PageQuery, VersionWait } from './localData';
 export { STATUS_ACTIVE, STATUS_INACTIVE } from './rows';
 export { buildSchema } from './schema';
 export { SyncProvider, useLocalSource, useSyncStatus } from './SyncProvider';
@@ -28,9 +30,11 @@ export type {
   LocalColumnType,
   LocalFields,
   LocalLookup,
+  LocalOrder,
   LocalTable,
   RejectedChange,
   RejectedOperation,
 } from './types';
+export { SYNC_FILTER, SYNC_PENDING, SYNC_REJECTED } from './types';
 export { buildOperations, uploadPending } from './upload';
 export type { SyncOperation } from './upload';

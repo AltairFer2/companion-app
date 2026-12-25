@@ -12,7 +12,9 @@ import {
   toLocalColumns,
   VERSION_COLUMN,
 } from './rows';
-import type { LocalChild, LocalTable } from './types';
+import { KEPT_PENDING, KEPT_TABLE } from './schema';
+import type { LocalChild, LocalColumn, LocalFields, LocalLookup, LocalTable } from './types';
+import { SYNC_FILTER, SYNC_PENDING, SYNC_REJECTED } from './types';
 
 /**
  * Lecturas y escrituras de un recurso en la base local, con la misma forma que
@@ -55,11 +57,11 @@ interface Condition {
 function searchCondition(local: LocalTable, field: string, pattern: string): Condition | null {
   const [name, childField] = field.split('.');
   if (childField === undefined) {
-    const column = local.fields[name]?.column;
+    const column = readable(local)[name]?.column;
     return column ? { sql: `${quoted(column)} LIKE ?`, params: [pattern] } : null;
   }
   const child = local.children?.[name];
-  const column = child?.kind === 'rows' ? child.fields[childField]?.column : undefined;
+  const column = child?.kind === 'rows' ? readable(child)[childField]?.column : undefined;
   if (!child || !column) {
     return null;
   }
@@ -68,6 +70,33 @@ function searchCondition(local: LocalTable, field: string, pattern: string): Con
       column,
     )} LIKE ? AND ${quoted(STATUS_COLUMN)} = ?)`,
     params: [pattern, STATUS_ACTIVE],
+  };
+}
+
+/** Lo que se lee de una tabla: lo que se captura y lo que solo baja. */
+function readable(local: { fields: LocalFields; readOnly?: LocalFields }): LocalFields {
+  return { ...local.readOnly, ...local.fields };
+}
+
+/** El valor de un filtro llega como texto: se compara con el tipo de su columna. */
+function filterValue(column: LocalColumn, value: string): unknown {
+  return column.type === 'integer' ? Number(value) : value;
+}
+
+/**
+ * Lo que nació en el dispositivo y no ha bajado del servidor (`SYNC_FILTER`):
+ * lo que espera subir o lo que la API rechazó y nadie ha atendido.
+ */
+function syncCondition(local: LocalTable, value: string): Condition | null {
+  if (value !== SYNC_PENDING && value !== SYNC_REJECTED) {
+    return null;
+  }
+  const membership = value === SYNC_REJECTED ? 'IN' : 'NOT IN';
+  return {
+    sql: `${quoted(VERSION_COLUMN)} IS NULL AND id ${membership} (SELECT registro FROM ${quoted(
+      KEPT_TABLE,
+    )} WHERE tabla = ? AND estado = ?)`,
+    params: [local.table, KEPT_PENDING],
   };
 }
 
@@ -82,15 +111,51 @@ function whereOf(local: LocalTable, query: PageQuery): Condition {
     conditions.push(`(${matches.map((match) => match.sql).join(' OR ')})`);
     params.push(...matches.flatMap((match) => match.params));
   }
+  const columns = readable(local);
   for (const [field, value] of Object.entries(query.filters ?? {})) {
-    const column = local.fields[field];
+    const column = columns[field];
     // Un filtro sin columna local no se puede aplicar aquí; la API tampoco lo pide sin valor.
     if (column && value !== '') {
       conditions.push(`${quoted(column.column)} = ?`);
-      params.push(value);
+      params.push(filterValue(column, value));
+    }
+    const sync = field === SYNC_FILTER ? syncCondition(local, value) : null;
+    if (sync) {
+      conditions.push(sync.sql);
+      params.push(...sync.params);
     }
   }
   return { sql: conditions.join(' AND '), params };
+}
+
+/** Sin orden declarado, por id. El id desempata: dos páginas nunca repiten una fila. */
+function orderOf(local: LocalTable): string {
+  const column = local.order ? readable(local)[local.order.field]?.column : undefined;
+  if (!local.order || !column) {
+    return 'id';
+  }
+  const value = local.order.instant ? `julianday(${quoted(column)})` : quoted(column);
+  return `${value} ${local.order.descending ? 'DESC' : 'ASC'}, id`;
+}
+
+/** Agrega a cada fila los datos de otras tablas que declara `lookups`. */
+async function addLookups(
+  db: DBGetUtils,
+  lookups: Readonly<Record<string, LocalLookup>> | undefined,
+  rows: readonly LocalRow[],
+  results: readonly Row[],
+): Promise<void> {
+  for (const [field, lookup] of Object.entries(lookups ?? {})) {
+    const values = await lookupValues(
+      db,
+      lookup.table,
+      lookup.column,
+      rows.map((row) => row[lookup.key]),
+    );
+    results.forEach((result, index) => {
+      result[field] = values.get(rows[index][lookup.key]) ?? null;
+    });
+  }
 }
 
 async function childrenOf(
@@ -108,12 +173,18 @@ async function childrenOf(
     )}) AND ${quoted(STATUS_COLUMN)} = ? ORDER BY id`,
     [...parentIds, STATUS_ACTIVE],
   );
-  for (const row of rows) {
-    const item = child.kind === 'rows' ? fromLocalRow(child.fields, row) : row[child.valueColumn];
-    const siblings = byParent.get(row[child.parentColumn]) ?? [];
-    siblings.push(item);
-    byParent.set(row[child.parentColumn], siblings);
+  const items =
+    child.kind === 'rows'
+      ? rows.map((row) => fromLocalRow(child.fields, row, child.readOnly))
+      : rows.map((row) => row[child.valueColumn]);
+  if (child.kind === 'rows') {
+    await addLookups(db, child.lookups, rows, items as Row[]);
   }
+  rows.forEach((row, index) => {
+    const siblings = byParent.get(row[child.parentColumn]) ?? [];
+    siblings.push(items[index]);
+    byParent.set(row[child.parentColumn], siblings);
+  });
   return byParent;
 }
 
@@ -136,27 +207,45 @@ async function lookupValues(
   return new Map(rows.map((row) => [row.id, row.value]));
 }
 
+/**
+ * De las filas que no han bajado del servidor, las que la API rechazó y nadie
+ * ha atendido. Solo en un recurso que guarda sus rechazos (`keepsRejections`).
+ */
+async function rejectedIds(
+  db: DBGetUtils,
+  local: LocalTable,
+  rows: readonly LocalRow[],
+): Promise<Set<unknown>> {
+  const unsynced = rows.filter((row) => row[VERSION_COLUMN] === null).map((row) => row.id);
+  if (!local.keepsRejections || unsynced.length === 0) {
+    return new Set();
+  }
+  const kept = await db.getAll<{ registro: string }>(
+    `SELECT registro FROM ${quoted(KEPT_TABLE)} WHERE tabla = ? AND estado = ? AND registro IN (${placeholders(
+      unsynced.length,
+    )})`,
+    [local.table, KEPT_PENDING, ...unsynced],
+  );
+  return new Set(kept.map((row) => row.registro));
+}
+
 /** Las filas con la forma de la API: con sus hijas, sus datos de otras tablas y sus derivados. */
 async function toApiRows(db: DBGetUtils, local: LocalTable, rows: LocalRow[]): Promise<Row[]> {
-  const results = rows.map((row) => fromLocalRow(local.fields, row));
+  const results = rows.map((row) => fromLocalRow(local.fields, row, local.readOnly));
   const ids = rows.map((row) => row.id);
+  const rejected = await rejectedIds(db, local, rows);
+  results.forEach((result, index) => {
+    if (rejected.has(ids[index])) {
+      result.is_rejected = true;
+    }
+  });
   for (const [field, child] of Object.entries(local.children ?? {})) {
     const byParent = await childrenOf(db, child, ids);
     results.forEach((result, index) => {
       result[field] = byParent.get(ids[index]) ?? [];
     });
   }
-  for (const [field, lookup] of Object.entries(local.lookups ?? {})) {
-    const values = await lookupValues(
-      db,
-      lookup.table,
-      lookup.column,
-      rows.map((row) => row[lookup.key]),
-    );
-    results.forEach((result, index) => {
-      result[field] = values.get(rows[index][lookup.key]) ?? null;
-    });
-  }
+  await addLookups(db, local.lookups, rows, results);
   for (const [field, derive] of Object.entries(local.derived ?? {})) {
     results.forEach((result) => {
       result[field] = derive(result);
@@ -179,7 +268,7 @@ export async function readPage<Result>(
   );
   const offset = (query.page - 1) * query.pageSize;
   const rows = await db.getAll<LocalRow>(
-    `SELECT * FROM ${table} WHERE ${where.sql} ORDER BY id LIMIT ? OFFSET ?`,
+    `SELECT * FROM ${table} WHERE ${where.sql} ORDER BY ${orderOf(local)} LIMIT ? OFFSET ?`,
     [...where.params, query.pageSize, offset],
   );
   const results = (await toApiRows(db, local, rows)) as Result[];
@@ -203,6 +292,51 @@ export async function readRow<Result>(
   }
   const [result] = await toApiRows(db, local, [row]);
   return result as Result;
+}
+
+/** La versión con que el dispositivo tiene un registro, o `null` si no ha bajado. */
+export async function readVersion(
+  db: DBGetUtils,
+  local: LocalTable,
+  id: string,
+): Promise<number | null> {
+  const row = await db.getOptional<{ version: number | null }>(
+    `SELECT ${quoted(VERSION_COLUMN)} AS version FROM ${quoted(local.table)} WHERE id = ?`,
+    [id],
+  );
+  return row?.version ?? null;
+}
+
+export interface VersionWait {
+  /** Cuánto se espera como máximo. */
+  timeoutMs: number;
+  /** Cada cuánto se vuelve a mirar. */
+  intervalMs: number;
+}
+
+/**
+ * Espera a que baje del servidor una versión del registro más nueva que la
+ * conocida: lo que la API cambió por fuera de la cola, como cancelar una venta,
+ * llega al dispositivo por sincronización. Devuelve si llegó antes del tope.
+ */
+export async function waitForNewerVersion(
+  db: DBGetUtils,
+  local: LocalTable,
+  id: string,
+  known: number | null,
+  { timeoutMs, intervalMs }: VersionWait,
+): Promise<boolean> {
+  const deadline = Date.now() + timeoutMs;
+  for (;;) {
+    const version = await readVersion(db, local, id);
+    if (version !== null && (known === null || version > known)) {
+      return true;
+    }
+    if (Date.now() >= deadline) {
+      return false;
+    }
+    await new Promise((resolve) => setTimeout(resolve, intervalMs));
+  }
 }
 
 /**

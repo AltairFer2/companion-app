@@ -37,6 +37,10 @@ export type LocalChild =
       /** Columna que apunta al registro padre: `id_producto_fk`. */
       parentColumn: string;
       fields: LocalFields;
+      /** Como `LocalTable.readOnly`: se leen con cada fila y nunca suben. */
+      readOnly?: LocalFields;
+      /** Como `LocalTable.lookups`, por cada fila: el nombre de la forma de un pago. */
+      lookups?: Readonly<Record<string, LocalLookup>>;
     }
   | {
       kind: 'ids';
@@ -55,6 +59,27 @@ export interface LocalLookup {
   column: string;
 }
 
+/** Cómo se ordena la lista de un recurso al leerla del dispositivo. */
+export interface LocalOrder {
+  /** Un campo de `fields` o de `readOnly`. */
+  field: string;
+  descending?: boolean;
+  /**
+   * La columna guarda un momento. Se compara el momento y no su texto: el que
+   * baja del servidor y el que escribe el dispositivo no se escriben igual.
+   */
+  instant?: boolean;
+}
+
+/**
+ * Filtro que entiende toda lista leída del dispositivo, además de sus columnas:
+ * lo que nació aquí y todavía no baja del servidor. Con `SYNC_PENDING`, lo que
+ * espera subir; con `SYNC_REJECTED`, lo que la API rechazó y nadie ha atendido.
+ */
+export const SYNC_FILTER = 'sync';
+export const SYNC_PENDING = 'pending';
+export const SYNC_REJECTED = 'rejected';
+
 export interface LocalTable {
   /** Nombre de la tabla, el mismo del servidor: `ope_marca`. */
   table: string;
@@ -67,11 +92,13 @@ export interface LocalTable {
   children?: Readonly<Record<string, LocalChild>>;
   lookups?: Readonly<Record<string, LocalLookup>>;
   /**
-   * Columnas que también bajan de esta tabla y que este recurso no muestra, no
-   * cambia y no sube. Las lee otra parte de la app con su propia definición: la
-   * venta, el descuento del cliente; el cobro, el folio que asignó el servidor.
+   * Columnas que también bajan de esta tabla y que la app solo lee: vienen en
+   * cada fila, se pueden buscar y filtrar, y nunca se cambian ni se suben. Son
+   * lo que pone el servidor, como el folio y el estado de una venta.
    */
   readOnly?: LocalFields;
+  /** Sin él, la lista sale por id, que no dice nada del tiempo. */
+  order?: LocalOrder;
   /**
    * Campos que la API calcula de otros, como `is_service` del tipo de producto.
    * Se calculan al leer; al guardar se convierten con `prepare`.
@@ -100,7 +127,8 @@ export interface LocalTable {
   /**
    * Lo que la API rechaza de este recurso se guarda completo en el dispositivo
    * hasta que alguien lo atiende. Es para lo que no puede irse con un aviso
-   * pasajero: una venta que ya se cobró.
+   * pasajero: una venta que ya se cobró. Mientras el registro rechazado siga en
+   * el dispositivo, su fila se lee con `is_rejected`.
    */
   keepsRejections?: boolean;
 }
