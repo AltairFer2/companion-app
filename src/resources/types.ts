@@ -148,6 +148,11 @@ export interface ColumnConfig<Row> {
   image?: (row: Row) => string | null | undefined;
   /** Si devuelve un tono, el valor se muestra como etiqueta de color. */
   tone?: (row: Row) => Tone;
+  /**
+   * Solo entre los datos del detalle: si devuelve `false`, el dato no se
+   * muestra para ese registro, como el motivo de una venta que no se canceló.
+   */
+  visible?: (row: Row) => boolean;
   align?: 'left' | 'right';
   /** Se oculta en teléfono para que la fila no se sature. */
   hideOnCompact?: boolean;
@@ -163,7 +168,10 @@ export interface ResourcePermissions {
 
 /**
  * Una operación sobre un registro, con su propio formulario: «Registrar abono».
- * Se envía a `POST {path}{id}/{key}/`.
+ * Se envía a `POST {path}{id}/{key}/`, siempre a la API. En un recurso que vive
+ * en el dispositivo el detalle se ve sin conexión: ahí la operación sale
+ * deshabilitada con su motivo, y al ejecutarla se espera, con un tope, a que la
+ * sincronización baje el registro ya cambiado.
  */
 export interface ResourceActionConfig<Row> {
   key: string;
@@ -224,6 +232,11 @@ export interface ListFilterConfig {
   param: string;
   label: string;
   options: OptionsSource;
+  /**
+   * Lo que pide cada opción cuando no es el valor de un solo parámetro: un
+   * estado que para unas opciones es una columna y para otras si ya subió.
+   */
+  query?: (value: string) => Readonly<Record<string, string>>;
 }
 
 /** Registros de otro recurso ligados a este, como los créditos de un cliente. */

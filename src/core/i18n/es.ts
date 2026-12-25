@@ -381,6 +381,9 @@ export const es = {
   'profile.themeHelp': 'El tema oscuro es el de fábrica. Tu elección se guarda en tu cuenta.',
   'profile.title': 'Mi perfil',
 
+  'resource.actionSeenOnSync': '{done} Se verá aquí cuando el dispositivo sincronice.',
+  'resource.actionsOffline':
+    'Sin conexión no se puede: {actions}. Se podrá cuando vuelva la conexión.',
   'resource.backToList': 'Volver a {title}',
   'resource.count': '{count} en total',
   'resource.deactivate': 'Inactivar',

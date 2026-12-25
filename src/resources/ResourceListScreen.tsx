@@ -192,8 +192,10 @@ export function ResourceListScreen<Row extends ResourceRow>({
   const { page, filter: filterValue } = view;
   const search = useDebounced(view.search.trim(), SEARCH_DELAY_MS);
   const [rowToDeactivate, setRowToDeactivate] = useState<Row | null>(null);
-  const filters: Record<string, string> =
-    config.filter && filterValue !== null ? { [config.filter.param]: filterValue } : {};
+  const filters: Readonly<Record<string, string>> =
+    config.filter && filterValue !== null
+      ? (config.filter.query?.(filterValue) ?? { [config.filter.param]: filterValue })
+      : {};
   const list = useResourceList(config, page, search, filters);
   const deactivate = useDeactivateResource(config);
 

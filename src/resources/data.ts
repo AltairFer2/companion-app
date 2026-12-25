@@ -12,9 +12,11 @@ import {
   deactivateRow,
   readPage,
   readRow,
+  readVersion,
   saveRow,
   useLocalSource,
   useSyncStatus,
+  waitForNewerVersion,
 } from '@/core/sync';
 
 import type { ImportOverrides } from './importCorrections';
@@ -265,16 +267,45 @@ export interface ActionInput {
   body: Record<string, unknown>;
 }
 
-/** Ejecuta una operación sobre un registro (`POST {path}{id}/{key}/`) y refresca el recurso. */
+/**
+ * Cuánto se espera a que baje al dispositivo lo que una operación cambió en la
+ * API. Suele tardar uno o dos segundos; pasado el tope, se avisa y no se espera más.
+ */
+export const ACTION_REFLECT_WAIT = { timeoutMs: 8000, intervalMs: 250 };
+
+/**
+ * Una operación del detalle siempre va a la API. Si el registro se está leyendo
+ * del dispositivo, la pantalla sigue a la vista sin conexión: la operación no
+ * se puede ejecutar y hay que decirlo.
+ */
+export function useActionsOffline(config: ResourceConfig<any>): boolean {
+  const { source } = useResourceSource(config.path);
+  const connected = useSyncStatus()?.connected ?? false;
+  return source !== null && !connected;
+}
+
+/**
+ * Ejecuta una operación sobre un registro (`POST {path}{id}/{key}/`) y refresca
+ * el recurso. Si el registro se lee del dispositivo, espera a que baje ya
+ * cambiado: devuelve `false` si la API lo hizo pero todavía no se ve aquí.
+ */
 export function useResourceAction<Row extends ResourceRow>(
   config: ResourceConfig<Row>,
   action: ResourceActionConfig<Row>,
 ) {
   const api = useApi();
+  const { source } = useResourceSource(config.path);
   const queryClient = useQueryClient();
   return useMutation({
-    mutationFn: ({ id, body }: ActionInput) =>
-      api.post<unknown>(`${config.path}${id}/${action.key}/`, body),
+    mutationFn: async ({ id, body }: ActionInput): Promise<boolean> => {
+      const known = source ? await readVersion(source.database, source.local, id) : null;
+      await api.post<unknown>(`${config.path}${id}/${action.key}/`, body);
+      return source
+        ? waitForNewerVersion(source.database, source.local, id, known, ACTION_REFLECT_WAIT)
+        : true;
+    },
+    // Con el registro en el dispositivo no se deja en pausa: sin red falla y se dice.
+    networkMode: networkModeFor(source),
     onSuccess: () => queryClient.invalidateQueries({ queryKey: resourceKeys.all(config.path) }),
   });
 }

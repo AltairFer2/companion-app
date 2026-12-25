@@ -9,6 +9,7 @@ import { useMediaUrl } from '@/core/media';
 import { usePermissions } from '@/core/permissions';
 import type { IconName } from '@/ui';
 import {
+  Banner,
   Button,
   Card,
   ConfirmDialog,
@@ -26,6 +27,7 @@ import {
 
 import { useColumnRenderer, useTableColumns } from './columns';
 import {
+  useActionsOffline,
   useDeactivateResource,
   useDeviceFields,
   useFieldOptions,
@@ -180,14 +182,16 @@ function DetailValues<Item>({
   const render = useColumnRenderer();
   return (
     <Row gap="lg" wrap>
-      {columns.map((column) => (
-        <Stack gap="xs" key={column.key}>
-          <Text size="sm" tone="muted">
-            {column.title}
-          </Text>
-          {wrapText(render(column, row, icon))}
-        </Stack>
-      ))}
+      {columns
+        .filter((column) => column.visible?.(row) ?? true)
+        .map((column) => (
+          <Stack gap="xs" key={column.key}>
+            <Text size="sm" tone="muted">
+              {column.title}
+            </Text>
+            {wrapText(render(column, row, icon))}
+          </Stack>
+        ))}
     </Row>
   );
 }
@@ -327,6 +331,7 @@ export function ResourceDetailScreen<Row extends ResourceRow>({
   const row = useResourceRow(config, id);
   const deviceFields = useDeviceFields(config);
   const deactivate = useDeactivateResource(config);
+  const actionsOffline = useActionsOffline(config);
   const [confirming, setConfirming] = useState(false);
   const [openAction, setOpenAction] = useState<ResourceActionConfig<Row> | null>(null);
   const [openDocument, setOpenDocument] = useState<ResourceDocumentConfig | null>(null);
@@ -398,6 +403,7 @@ export function ResourceDetailScreen<Row extends ResourceRow>({
           ))}
           {actions.map((action) => (
             <Button
+              disabled={actionsOffline}
               icon={action.icon}
               key={action.key}
               label={action.label}
@@ -426,6 +432,14 @@ export function ResourceDetailScreen<Row extends ResourceRow>({
       title={name}
     >
       {deviceFields ? <DeviceOnlyNotice config={config} fields={deviceFields} /> : null}
+      {actionsOffline && actions.length > 0 ? (
+        <Banner
+          message={t('resource.actionsOffline', {
+            actions: actions.map((action) => action.label).join(', '),
+          })}
+          tone="warning"
+        />
+      ) : null}
       <Card gap="md" padding="lg">
         {deviceFields ? (
           <FieldValues

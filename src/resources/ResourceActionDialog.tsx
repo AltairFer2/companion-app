@@ -6,7 +6,7 @@ import { ApiError, errorMessage } from '@/core/api';
 import { t } from '@/core/i18n';
 import { Banner, Button, Modal, Row, useToast } from '@/ui';
 
-import { useResourceAction } from './data';
+import { useActionsOffline, useResourceAction } from './data';
 import type { FormValues } from './formModel';
 import { buildSchema, emptyValues, flattenFieldErrors, toRequestBody } from './formModel';
 import { ResourceFields } from './ResourceFields';
@@ -31,6 +31,8 @@ export function ResourceActionDialog<Row extends ResourceRow>({
 }: ResourceActionDialogProps<Row>) {
   const { showToast } = useToast();
   const run = useResourceAction(config, action);
+  // La conexión puede irse con la ventana abierta: no se manda nada a ciegas.
+  const offline = useActionsOffline(config);
   const schema = useMemo(() => buildSchema(action.fields), [action.fields]);
   const form = useForm<FormValues>({
     resolver: zodResolver(schema),
@@ -41,8 +43,15 @@ export function ResourceActionDialog<Row extends ResourceRow>({
     run.mutate(
       { id, body: toRequestBody(action.fields, values) },
       {
-        onSuccess: () => {
-          showToast({ message: action.doneMessage, tone: 'success' });
+        onSuccess: (reflected) => {
+          showToast(
+            reflected
+              ? { message: action.doneMessage, tone: 'success' }
+              : {
+                  message: t('resource.actionSeenOnSync', { done: action.doneMessage }),
+                  tone: 'info',
+                },
+          );
           onClose();
         },
         onError: (error) => {
@@ -68,6 +77,7 @@ export function ResourceActionDialog<Row extends ResourceRow>({
             variant="secondary"
           />
           <Button
+            disabled={offline}
             label={action.label}
             loading={run.isPending}
             onPress={() => void submit()}
@@ -79,6 +89,9 @@ export function ResourceActionDialog<Row extends ResourceRow>({
       title={action.label}
       visible
     >
+      {offline ? (
+        <Banner message={t('resource.actionsOffline', { actions: action.label })} tone="warning" />
+      ) : null}
       {run.isError ? <Banner message={errorMessage(run.error)} tone="danger" /> : null}
       <FormProvider {...form}>
         <ResourceFields
