@@ -252,6 +252,13 @@ function valueOf(label: string): string {
 const button = (name: string) => screen.getByRole('button', { name });
 const filterChip = (name: string) => screen.getByRole('checkbox', { name });
 
+const SYNC_STATES = /^(Por subir|Sin registrar)$/;
+
+/** El estado que muestra la fila sin folio; falla si no hay una sola. */
+function pendingRowState(): string {
+  return String(within(button(PENDING_FOLIO)).getByText(SYNC_STATES).props.children);
+}
+
 async function openCancel(reason: string): Promise<void> {
   await fireEvent.press(button(CANCEL_SALE));
   await fireEvent.changeText(await screen.findByLabelText(REASON), reason);
@@ -364,12 +371,16 @@ describe('lista de ventas', () => {
     await fireEvent.press(filterChip('Completada'));
     await waitFor(() => expect(listed()).toEqual(['T-000004', 'W-000001']));
 
+    // Las dos ventas sin folio se llaman igual en la lista: lo que dice cuál quedó es
+    // su estado. Se espera a esa fila, no solo al folio, que ya coincidía con el filtro anterior.
     await fireEvent.press(filterChip('Por subir'));
-    await waitFor(() => expect(listed()).toEqual([PENDING_FOLIO]));
+    await waitFor(() => expect(pendingRowState()).toBe('Por subir'));
+    expect(listed()).toEqual([PENDING_FOLIO]);
     expect(screen.getAllByText('Por subir')).toHaveLength(2);
 
     await fireEvent.press(filterChip('Sin registrar'));
-    await waitFor(() => expect(listed()).toEqual([PENDING_FOLIO]));
+    await waitFor(() => expect(pendingRowState()).toBe('Sin registrar'));
+    expect(listed()).toEqual([PENDING_FOLIO]);
     expect(screen.getAllByText('Sin registrar')).toHaveLength(2);
 
     await fireEvent.press(filterChip('Sin registrar'));
