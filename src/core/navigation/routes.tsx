@@ -1,11 +1,11 @@
-import { Redirect, useLocalSearchParams } from 'expo-router';
+import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
 
 import { useSession } from '@/core/auth';
 import { t } from '@/core/i18n';
 import { usePermissions } from '@/core/permissions';
 import type { ResolvedResource } from '@/modules';
 import { findResource } from '@/modules';
-import { SALE_PERMISSION, SaleScreen } from '@/modules/sales';
+import { SALE_PERMISSION, saleHistory, SaleScreen } from '@/modules/sales';
 import { BUSINESS_EDIT_PERMISSION, BusinessScreen, ProfileScreen } from '@/core/settings';
 import {
   ResourceDetailScreen,
@@ -16,7 +16,7 @@ import {
 import { EmptyState, Screen } from '@/ui';
 
 import { AccessScreen } from './AccessScreen';
-import { HOME_PATH, SALE_PATH } from './menu';
+import { HOME_PATH, SALE_HISTORY_PATH, SALE_PATH } from './menu';
 
 type ResourceParams = { module?: string; resource?: string; id?: string };
 
@@ -59,10 +59,18 @@ function useRouteResource(permission: 'view' | 'create' | 'update'): {
  */
 export function ResourceListRoute() {
   const params = useLocalSearchParams<ResourceParams>();
+  const router = useRouter();
   const can = usePermissions();
   const route = useRouteResource('view');
   if (can(SALE_PERMISSION) && `/${params.module}/${params.resource}` === SALE_PATH) {
-    return <SaleScreen basePath={SALE_PATH} />;
+    return (
+      <SaleScreen
+        basePath={SALE_PATH}
+        onOpenHistory={
+          can(saleHistory.permissions.view) ? () => router.push(SALE_HISTORY_PATH) : undefined
+        }
+      />
+    );
   }
   if (!route) {
     return <NotAvailable />;

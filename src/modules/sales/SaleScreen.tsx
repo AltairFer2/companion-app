@@ -484,16 +484,19 @@ function cartLabel(summary: CartSummary): string {
 interface SaleNoticesProps {
   /** Abre las ventas por atender. */
   onAttend: () => void;
+  /** Abre el historial de ventas. Sin él, la persona no puede consultarlo. */
+  onOpenHistory?: () => void;
 }
 
 /**
  * Lo que quedó de las ventas ya cobradas: las que el servidor no registró, que
- * no se quitan de la vista hasta atenderlas, y cuántas esperan subir.
+ * no se quitan de la vista hasta atenderlas, cuántas esperan subir y el acceso
+ * al historial.
  */
-function SaleNotices({ onAttend }: SaleNoticesProps) {
+function SaleNotices({ onAttend, onOpenHistory }: SaleNoticesProps) {
   const unattended = useUnattendedSales().length;
   const toUpload = useSalesToUpload();
-  if (unattended === 0 && toUpload === 0) {
+  if (unattended === 0 && toUpload === 0 && !onOpenHistory) {
     return null;
   }
   return (
@@ -511,10 +514,24 @@ function SaleNotices({ onAttend }: SaleNoticesProps) {
           tone="danger"
         />
       ) : null}
-      {toUpload > 0 ? (
-        <Text size="sm" testID="sales-to-upload" tone="muted">
-          {t('sales.toUpload', { count: toUpload })}
-        </Text>
+      {toUpload > 0 || onOpenHistory ? (
+        <Row gap="sm" justify="between" wrap>
+          {toUpload > 0 ? (
+            <Text size="sm" testID="sales-to-upload" tone="muted">
+              {t('sales.toUpload', { count: toUpload })}
+            </Text>
+          ) : null}
+          {onOpenHistory ? (
+            <Button
+              icon="receipt-text-outline"
+              label={t('sales.history.open')}
+              onPress={onOpenHistory}
+              size="sm"
+              testID="sales-history-open"
+              variant="ghost"
+            />
+          ) : null}
+        </Row>
       ) : null}
     </Stack>
   );
@@ -538,7 +555,13 @@ function ScanButton({ onPress }: { onPress: () => void }) {
 }
 
 /** El carrito al costado del catálogo: las partidas se desplazan y los totales quedan fijos. */
-function CartAside({ summary, onOpenScanner, onAttend, ...chargeArea }: CartPlaceProps) {
+function CartAside({
+  summary,
+  onOpenScanner,
+  onAttend,
+  onOpenHistory,
+  ...chargeArea
+}: CartPlaceProps) {
   return (
     <Stack grow>
       <Row justify="between" padding="md">
@@ -551,7 +574,7 @@ function CartAside({ summary, onOpenScanner, onAttend, ...chargeArea }: CartPlac
       </ScrollArea>
       <Divider />
       <Stack gap="md" padding="md">
-        <SaleNotices onAttend={onAttend} />
+        <SaleNotices onAttend={onAttend} onOpenHistory={onOpenHistory} />
         <Totals summary={summary} />
         <ChargeArea {...chargeArea} />
       </Stack>
@@ -564,6 +587,7 @@ function CartBar({
   summary,
   onOpenScanner,
   onAttend,
+  onOpenHistory,
   charge,
   onCharge,
   onSetupDevice,
@@ -577,7 +601,7 @@ function CartBar({
   return (
     <>
       <Stack gap="sm">
-        <SaleNotices onAttend={onAttend} />
+        <SaleNotices onAttend={onAttend} onOpenHistory={onOpenHistory} />
         <Row gap="sm">
           {onOpenScanner ? <ScanButton onPress={onOpenScanner} /> : null}
           <Stack grow>
@@ -615,6 +639,8 @@ function CartBar({
 export interface SaleScreenProps {
   /** Ruta de la lista de productos en la app. */
   basePath: string;
+  /** Abre el historial de ventas. Sin él, la persona no puede consultarlo. */
+  onOpenHistory?: () => void;
 }
 
 /**
@@ -624,7 +650,7 @@ export interface SaleScreenProps {
  * dispositivo, de donde sube sola: no pide conexión, pero sí que la sesión esté
  * ligada a un dispositivo enrolado, que es de quien salen los folios.
  */
-export function SaleScreen({ basePath }: SaleScreenProps) {
+export function SaleScreen({ basePath, onOpenHistory }: SaleScreenProps) {
   const fitsAside = useFitsAside();
   const { showToast } = useToast();
   const { lines, dispatch, customerId, view, setView, charging, setCharging } = useCurrentSale();
@@ -736,6 +762,7 @@ export function SaleScreen({ basePath }: SaleScreenProps) {
     onCharge: () => setCharging(true),
     onSetupDevice: () => setSettingUp(true),
     onAttend: () => setAttending(true),
+    onOpenHistory,
   };
 
   return (

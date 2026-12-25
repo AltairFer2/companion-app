@@ -1,7 +1,7 @@
 import { t } from '@/core/i18n';
 import { resourcePath } from '@/modules';
 import { products } from '@/modules/catalog';
-import { SALE_PERMISSION } from '@/modules/sales';
+import { SALE_PERMISSION, saleHistory, salesModule } from '@/modules/sales';
 import { BUSINESS_EDIT_PERMISSION } from '@/core/settings';
 import type { ModuleConfig } from '@/resources';
 import type { AppShellEntry } from '@/ui';
@@ -12,6 +12,8 @@ export const PROFILE_PATH = '/settings/profile';
 export const BUSINESS_PATH = '/settings/business';
 /** Productos es también el espacio donde se prepara una venta. */
 export const SALE_PATH = resourcePath('catalog', products.key);
+/** El historial de ventas, al que también se llega desde donde se vende. */
+export const SALE_HISTORY_PATH = resourcePath(salesModule.key, saleHistory.key);
 
 /**
  * Menú de la app: la entrada de inicio, un renglón por cada recurso que la

@@ -6,7 +6,9 @@ import type { ModuleConfig } from '@/resources';
 import { defineResource } from '@/resources';
 
 import { PAYMENT_METHODS_PATH, SALE_LOCAL_TABLES } from './saleData';
+import { saleHistory } from './saleHistory';
 
+export { saleHistory } from './saleHistory';
 export { SaleProvider } from './SaleProvider';
 export { SALE_PERMISSION, SaleScreen } from './SaleScreen';
 
@@ -60,6 +62,6 @@ const paymentMethods = defineResource<Schemas['PaymentMethod']>({
 export const salesModule: ModuleConfig = {
   key: 'sales',
   label: t('sales.title'),
-  resources: [paymentMethods],
+  resources: [saleHistory, paymentMethods],
   localTables: SALE_LOCAL_TABLES,
 };

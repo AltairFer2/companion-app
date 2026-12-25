@@ -92,6 +92,15 @@ export function amountCents(amount: string): bigint {
   return centsOf(exact(amount));
 }
 
+/**
+ * El subtotal que se muestra de una venta ya registrada. El que guarda la API
+ * trae restado el descuento: se le suma para que subtotal menos descuento más
+ * impuestos dé el total, igual que en el carrito (`subtotalBeforeDiscount`).
+ */
+export function shownSubtotal(subtotal: string, discount: string): string {
+  return centsText(amountCents(subtotal) + amountCents(discount));
+}
+
 /** Centavos enteros como el importe decimal que usa la API: `1250n` → `12.50`. */
 export function centsText(cents: bigint): string {
   return `${cents / CENTS}.${String(cents % CENTS).padStart(CENT_DIGITS, '0')}`;

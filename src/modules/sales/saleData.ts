@@ -60,21 +60,44 @@ const LOCAL_PROPERTIES: LocalTable = {
 
 const SALES_TABLE = 'ope_venta';
 
+/** Ruta del recurso de ventas: con ella se localiza su tabla en el dispositivo. */
+export const SALES_PATH = '/sales/';
+
 /**
  * La venta como se guarda al cobrar y como sube por la cola: con el precio y el
  * descuento de cada partida, sus pagos, la hora del dispositivo y el total que se
- * cobró (en la columna del total, que al bajar trae el del servidor). El folio no
- * se captura: lo asigna el servidor y llega al bajar la venta. Lo que la API
- * rechaza se guarda completo: una venta ya cobrada no puede irse con un aviso.
+ * cobró (en la columna del total, que al bajar trae el del servidor). Lo que la
+ * API rechaza se guarda completo: una venta ya cobrada no puede irse con un aviso.
+ *
+ * Lo demás lo pone el servidor y llega al bajar la venta: el folio, el estado,
+ * el desglose del total, la cancelación y, en cada partida, su descripción y
+ * sus importes. Solo se lee, para el historial; nunca sube. La tabla se declara
+ * una sola vez: la usan el cobro y el historial.
  */
-const LOCAL_SALES: LocalTable = {
+export const LOCAL_SALES: LocalTable = {
   table: SALES_TABLE,
   fields: {
     customer_id: { column: 'id_cliente_fk', type: 'text', omitWhenNull: true },
     occurred_at: { column: 'ocurrida_en', type: 'text' },
     expected_total: { column: 'total', type: 'text' },
   },
-  readOnly: { folio: { column: 'folio', type: 'text' } },
+  readOnly: {
+    folio: { column: 'folio', type: 'text' },
+    state_id: { column: 'id_estado_venta_fk', type: 'integer' },
+    subtotal: { column: 'subtotal', type: 'text' },
+    discount_total: { column: 'total_descuento', type: 'text' },
+    tax_total: { column: 'total_impuesto', type: 'text' },
+    paid_total: { column: 'total_pagado', type: 'text' },
+    change: { column: 'cambio', type: 'text' },
+    cancelled_at: { column: 'cancelada_en', type: 'text' },
+    cancellation_reason: { column: 'motivo_cancelacion', type: 'text' },
+  },
+  search: ['folio'],
+  // La más reciente primero, por el momento en que se cobró.
+  order: { field: 'occurred_at', descending: true, instant: true },
+  lookups: {
+    customer_name: { table: 'ope_cliente', key: 'id_cliente_fk', column: 'nombre' },
+  },
   children: {
     lines: {
       kind: 'rows',
@@ -86,6 +109,11 @@ const LOCAL_SALES: LocalTable = {
         unit_price: { column: 'precio_unitario', type: 'text' },
         discount: { column: 'importe_descuento', type: 'text' },
       },
+      readOnly: {
+        description: { column: 'descripcion', type: 'text' },
+        tax: { column: 'importe_impuesto', type: 'text' },
+        total: { column: 'importe', type: 'text' },
+      },
     },
     payments: {
       kind: 'rows',
@@ -96,16 +124,19 @@ const LOCAL_SALES: LocalTable = {
         amount: { column: 'importe', type: 'text' },
         reference: { column: 'referencia', type: 'text', omitWhenNull: true },
       },
+      lookups: {
+        method_name: { table: 'ope_metodo_pago', key: 'id_metodo_pago_fk', column: 'nombre' },
+      },
     },
   },
   keepsRejections: true,
 };
 
+/** Las ventas no van aquí: su tabla entra al dispositivo con el recurso del historial. */
 export const SALE_LOCAL_TABLES: readonly LocalTable[] = [
   LOCAL_TAXES,
   LOCAL_PRODUCT_TAXES,
   LOCAL_PROPERTIES,
-  LOCAL_SALES,
 ];
 
 /** El folio de una venta que ya bajó. La tabla la declara `LOCAL_SALES`: aquí solo se lee. */
@@ -365,7 +396,7 @@ export function useCustomerRate(customerId: string | null): string | undefined {
 
 function useRefreshSales(): () => Promise<void> {
   const queryClient = useQueryClient();
-  return () => queryClient.invalidateQueries({ queryKey: resourceKeys.all(SALES_TABLE) });
+  return () => queryClient.invalidateQueries({ queryKey: resourceKeys.all(SALES_PATH) });
 }
 
 /**
@@ -374,7 +405,7 @@ function useRefreshSales(): () => Promise<void> {
  * `null` si la tabla de ventas todavía no está en el dispositivo.
  */
 export function useRecordSale(): ((id: string, sale: SaleBody) => Promise<void>) | null {
-  const source = useLocalSource(SALES_TABLE);
+  const source = useLocalSource(SALES_PATH);
   const refresh = useRefreshSales();
   return source
     ? async (id, sale) => {
@@ -386,10 +417,10 @@ export function useRecordSale(): ((id: string, sale: SaleBody) => Promise<void>)
 
 /** El folio que el servidor asignó a una venta, o `null` mientras no baja con él. */
 export function useSaleFolio(saleId: string): string | null {
-  const source = useLocalSource(SALES_TABLE);
+  const source = useLocalSource(SALES_PATH);
   return (
     useQuery({
-      queryKey: [...resourceKeys.all(SALES_TABLE), 'folio', saleId],
+      queryKey: [...resourceKeys.all(SALES_PATH), 'folio', saleId],
       queryFn: async () => {
         const sale = source
           ? await readRow<{ folio: string | null }>(source.database, LOCAL_SALE_FOLIOS, saleId)
@@ -403,10 +434,10 @@ export function useSaleFolio(saleId: string): string | null {
 
 /** Las ventas que el servidor rechazó y nadie ha atendido, de la más antigua a la más reciente. */
 export function useUnattendedSales(): readonly KeptRejection[] {
-  const source = useLocalSource(SALES_TABLE);
+  const source = useLocalSource(SALES_PATH);
   return (
     useQuery({
-      queryKey: [...resourceKeys.all(SALES_TABLE), 'unattended'],
+      queryKey: [...resourceKeys.all(SALES_PATH), 'unattended'],
       queryFn: () => (source ? unattendedRejections(source.database, source.local) : []),
       networkMode: 'always',
     }).data ?? NO_REJECTIONS
@@ -418,10 +449,10 @@ export function useUnattendedSales(): readonly KeptRejection[] {
  * su folio. Las que rechazó no cuentan: esas están por atender.
  */
 export function useSalesToUpload(): number {
-  const source = useLocalSource(SALES_TABLE);
+  const source = useLocalSource(SALES_PATH);
   const unattended = useUnattendedSales();
   const waiting = useQuery({
-    queryKey: [...resourceKeys.all(SALES_TABLE), 'toUpload'],
+    queryKey: [...resourceKeys.all(SALES_PATH), 'toUpload'],
     queryFn: () => (source ? readUnsyncedIds(source.database, source.local) : []),
     networkMode: 'always',
   }).data;
@@ -438,7 +469,7 @@ export interface UnattendedActions {
 
 /** Lo que se puede hacer con una venta rechazada. `null` sin la tabla de ventas en el dispositivo. */
 export function useUnattendedActions(): UnattendedActions | null {
-  const source = useLocalSource(SALES_TABLE);
+  const source = useLocalSource(SALES_PATH);
   const refresh = useRefreshSales();
   return source
     ? {
