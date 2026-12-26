@@ -21,6 +21,7 @@ import {
   Stack,
   Text,
   TextField,
+  useToast,
 } from '@/ui';
 
 import { CONFIGURE_CREDIT, CUSTOMER_CREDIT_FIELDS, customers } from '../customers';
@@ -47,6 +48,7 @@ import {
   useUnattendedSales,
 } from './saleData';
 import { buildSaleBody } from './saleRequest';
+import { amountCents } from './saleTotals';
 
 const MONEY_DECIMALS = 2;
 const MIN_PAYMENT = 0.01;
@@ -234,6 +236,11 @@ export interface ChargeDialogProps {
   customerId: string | null;
   /** Formas de pago con que se puede cobrar; al menos una. */
   methods: readonly PaymentMethod[];
+  /**
+   * Venta rápida: una venta guardada sin cambio ni crédito cierra la ventana y
+   * avisa, sin esperar otro toque.
+   */
+  quick?: boolean;
   onClose: () => void;
 }
 
@@ -247,9 +254,21 @@ export interface ChargeDialogProps {
  * El pago a crédito es la excepción: lo que el cliente debe solo lo sabe el
  * servidor, así que pide conexión. La cuenta se consulta al elegirlo y otra vez
  * justo antes de guardar; la venta sigue subiendo por la cola, con su plazo.
+ *
+ * Ya guardada, la ventana muestra lo cobrado. Vendiendo rápido solo se queda si
+ * hay algo que atender: un cambio que entregar o un crédito que el servidor
+ * todavía no otorga.
  */
-export function ChargeDialog({ total, lines, customerId, methods, onClose }: ChargeDialogProps) {
+export function ChargeDialog({
+  total,
+  lines,
+  customerId,
+  methods,
+  quick = false,
+  onClose,
+}: ChargeDialogProps) {
   const { dispatch, setCustomerId } = useCurrentSale();
+  const { showToast } = useToast();
   const api = useApi();
   const can = usePermissions();
   const saleId = useNewSaleId();
@@ -409,6 +428,18 @@ export function ChargeDialog({ total, lines, customerId, methods, onClose }: Cha
     // Ya guardada no se vuelve a cobrar: `saving` se queda puesto con la ventana.
     dispatch({ type: 'clear' });
     setCustomerId(null);
+    if (quick && !creditEntry && amountCents(check.change) === 0n) {
+      // Sin cambio que entregar ni crédito que esperar, el resultado no dice nada
+      // que pida otro toque: un aviso basta y ya se puede vender otra vez.
+      showToast({
+        message: t('sales.charge.savedNotice', { total: formatMoney(total) }),
+        tone: 'success',
+        // Arriba: abajo taparía «Cobrar», que es lo que se toca en la venta siguiente.
+        placement: 'top',
+      });
+      onClose();
+      return;
+    }
     setPhase({
       kind: 'done',
       charged: {

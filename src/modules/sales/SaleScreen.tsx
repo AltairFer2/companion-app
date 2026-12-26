@@ -7,6 +7,7 @@ import { catalogRow, useCatalogs } from '@/core/catalogs';
 import { formatDecimal, formatMoney } from '@/core/format';
 import { t } from '@/core/i18n';
 import { usePermissions } from '@/core/permissions';
+import { useSaleMode } from '@/core/settings';
 import { useSyncStatus } from '@/core/sync';
 import { ResourceListScreen, useFieldOptions } from '@/resources';
 import type { DataTableColumn, ScanNotice } from '@/ui';
@@ -225,6 +226,39 @@ function CustomerField({ value, onChange }: CustomerFieldProps) {
   );
 }
 
+interface CustomerPlaceProps extends CustomerFieldProps {
+  /** Venta rápida: el cliente, que es opcional, espera plegado a que alguien lo pida. */
+  quick: boolean;
+}
+
+/** El cliente de la venta: a la vista o, vendiendo rápido, tras «Agregar cliente». */
+function CustomerPlace({ quick, value, onChange }: CustomerPlaceProps) {
+  const [adding, setAdding] = useState(false);
+  const [previous, setPrevious] = useState(value);
+  if (previous !== value) {
+    setPrevious(value);
+    if (value === null) {
+      // Sin cliente, sea porque se quitó o porque la venta ya se cobró, se pliega otra vez.
+      setAdding(false);
+    }
+  }
+  if (quick && value === null && !adding) {
+    return (
+      <Row>
+        <Button
+          icon="account-plus-outline"
+          label={t('sales.pos.addCustomer')}
+          onPress={() => setAdding(true)}
+          size="sm"
+          testID="sale-add-customer"
+          variant="ghost"
+        />
+      </Row>
+    );
+  }
+  return <CustomerField onChange={onChange} value={value} />;
+}
+
 interface TotalsProps {
   summary: CartSummary;
 }
@@ -416,10 +450,12 @@ function CartLineItem({ row, unit, dispatch, onEdit }: CartLineItemProps) {
 
 interface CartProps {
   summary: CartSummary;
+  /** Si en este equipo se vende de la forma rápida. */
+  quick: boolean;
 }
 
 /** El cliente y las partidas. Los totales van aparte, para que siempre queden a la vista. */
-function Cart({ summary }: CartProps) {
+function Cart({ summary, quick }: CartProps) {
   const can = usePermissions();
   const unitOf = useUnits();
   const { dispatch, customerId, setCustomerId } = useCurrentSale();
@@ -429,7 +465,7 @@ function Cart({ summary }: CartProps) {
   return (
     <Stack gap="md">
       {can(customers.permissions.view) ? (
-        <CustomerField onChange={setCustomerId} value={customerId} />
+        <CustomerPlace onChange={setCustomerId} quick={quick} value={customerId} />
       ) : null}
       {summary.rows.length === 0 ? (
         <EmptyState
@@ -562,6 +598,7 @@ function ScanButton({ onPress }: { onPress: () => void }) {
 /** El carrito al costado del catálogo: las partidas se desplazan y los totales quedan fijos. */
 function CartAside({
   summary,
+  quick,
   onOpenScanner,
   onAttend,
   onOpenHistory,
@@ -575,7 +612,7 @@ function CartAside({
       </Row>
       <Divider />
       <ScrollArea grow padding="md">
-        <Cart summary={summary} />
+        <Cart quick={quick} summary={summary} />
       </ScrollArea>
       <Divider />
       <Stack gap="md" padding="md">
@@ -587,9 +624,13 @@ function CartAside({
   );
 }
 
-/** Donde el carrito no cabe al costado: una barra que dice cuánto lleva y lo abre encima. */
+/**
+ * Donde el carrito no cabe al costado: una barra que dice cuánto lleva y lo abre
+ * encima. Vendiendo rápido, la barra también cobra, sin pasar por el carrito.
+ */
 function CartBar({
   summary,
+  quick,
   onOpenScanner,
   onAttend,
   onOpenHistory,
@@ -619,6 +660,10 @@ function CartBar({
             />
           </Stack>
         </Row>
+        {/* Con el carrito abierto, cobrar está en su pie: no se ofrece dos veces. */}
+        {quick && !open ? (
+          <ChargeArea charge={charge} onCharge={onCharge} onSetupDevice={onSetupDevice} />
+        ) : null}
       </Stack>
       <Modal
         footer={
@@ -635,7 +680,7 @@ function CartBar({
         title={t('sales.pos.cart')}
         visible={open}
       >
-        <Cart summary={summary} />
+        <Cart quick={quick} summary={summary} />
       </Modal>
     </>
   );
@@ -658,6 +703,7 @@ export interface SaleScreenProps {
 export function SaleScreen({ basePath, onOpenHistory }: SaleScreenProps) {
   const fitsAside = useFitsAside();
   const { showToast } = useToast();
+  const quick = useSaleMode().mode === 'quick';
   const { lines, dispatch, customerId, view, setView, charging, setCharging } = useCurrentSale();
   const summary = useCartSummary(lines, customerId);
   const charge = useChargeState(summary);
@@ -697,9 +743,22 @@ export function SaleScreen({ basePath, onOpenHistory }: SaleScreenProps) {
     }
   };
 
+  /** Cuánto de ese producto va en el carrito, sumando sus presentaciones. */
+  const inCart = (product: Product): string | undefined => {
+    const pieces = lines
+      .filter((line) => line.productId === product.id)
+      .reduce((sum, line) => sum + line.quantity, 0);
+    return pieces > 0 ? formatDecimal(pieces, QUANTITY_DECIMALS) : undefined;
+  };
+
   const selectLabel = (product: Product) => {
     const key = sellableRows(product).length > 1 ? 'sales.pos.pick' : 'sales.pos.add';
-    return [t(key, { name: product.name }), products.tiles?.subtitle?.(product)]
+    const count = quick ? inCart(product) : undefined;
+    return [
+      t(key, { name: product.name }),
+      products.tiles?.subtitle?.(product),
+      count === undefined ? undefined : t('sales.pos.inCart', { count }),
+    ]
       .filter(Boolean)
       .join(', ');
   };
@@ -762,6 +821,7 @@ export function SaleScreen({ basePath, onOpenHistory }: SaleScreenProps) {
 
   const cart = {
     summary,
+    quick,
     charge,
     onOpenScanner: openScanner,
     onCharge: () => setCharging(true),
@@ -778,7 +838,8 @@ export function SaleScreen({ basePath, onOpenHistory }: SaleScreenProps) {
         config={products}
         footer={fitsAside ? undefined : <CartBar {...cart} />}
         onChangeView={setView}
-        select={{ label: selectLabel, onSelect: select }}
+        // Vendiendo rápido, cada mosaico dice cuánto lleva: no hace falta abrir el carrito.
+        select={{ label: selectLabel, onSelect: select, badge: quick ? inCart : undefined }}
         view={view}
       />
       <CameraScanner
@@ -807,6 +868,7 @@ export function SaleScreen({ basePath, onOpenHistory }: SaleScreenProps) {
           lines={chargedLines(summary.rows) ?? []}
           methods={charge.methods ?? []}
           onClose={() => setCharging(false)}
+          quick={quick}
           // Ya cobrada, el carrito queda vacío y la ventana muestra lo que se cobró.
           total={summary.totals?.total ?? NO_TOTAL}
         />

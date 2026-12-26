@@ -7,7 +7,7 @@
  */
 import type { QueryClient } from '@tanstack/react-query';
 import { useQueryClient } from '@tanstack/react-query';
-import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react-native';
 import { useCameraPermissions } from 'expo-camera';
 import { useEffect, useState } from 'react';
 
@@ -19,10 +19,16 @@ import {
   SALE_PATH,
   SaleRoute,
 } from '@/core/navigation';
+import type { SaleMode } from '@/core/settings';
 import { SyncProvider } from '@/core/sync';
 import { TestDatabase } from '@/core/sync/testDatabase';
 import type { FakeHandler } from '@/core/testing';
-import { createGrant, createSignedInStore, renderWithApp } from '@/core/testing';
+import {
+  createGrant,
+  createMemorySaleModeStorage,
+  createSignedInStore,
+  renderWithApp,
+} from '@/core/testing';
 import { modules } from '@/modules';
 import { SaleProvider } from '@/modules/sales';
 import { resourceKeys } from '@/resources';
@@ -211,6 +217,8 @@ async function renderSale(
   db: TestDatabase,
   permissions: string[] = SELLER,
   routes: Record<string, FakeHandler> = {},
+  /** La forma de vender que el equipo recuerda; sin ella, la de fábrica. */
+  saleMode: SaleMode | null = null,
 ) {
   const { store, api } = await createSignedInStore(permissions, { ...ROUTES, ...routes });
   await renderWithApp(
@@ -226,6 +234,8 @@ async function renderSale(
       </SaleProvider>
     </SyncProvider>,
     store,
+    undefined,
+    createMemorySaleModeStorage(saleMode),
   );
   return { api, store };
 }
@@ -999,7 +1009,7 @@ describe('nunca un total a medias', () => {
 
 describe('carritos que no se mezclan', () => {
   /** Dos sesiones, cada una con su base: la segunda es otro negocio u otra persona. */
-  async function renderTwoSessions(change: 'business' | 'user') {
+  async function renderTwoSessions(change: 'business' | 'user', saleMode: SaleMode | null = null) {
     const first = device({ owner: ' Uno' });
     const second = device({ owner: ' Dos', pricesIncludeTax: 'no' });
     const next = createGrant(SELLER, 2);
@@ -1028,6 +1038,8 @@ describe('carritos que no se mezclan', () => {
         </SaleProvider>
       </SyncProvider>,
       store,
+      undefined,
+      createMemorySaleModeStorage(saleMode),
     );
     return { first, store };
   }
@@ -1170,6 +1182,24 @@ describe('carritos que no se mezclan', () => {
     expect(screen.getByText(EMPTY_CART)).toBeOnTheScreen();
     expect(screen.queryByText(/Uno/)).toBeNull();
     await expectTotals({ subtotal: '$0.00', tax: '$0.00', total: '$0.00' });
+  });
+
+  it('la venta rápida es del equipo: la persona siguiente la encuentra puesta, sin lo que llevaba la anterior', async () => {
+    const { store } = await renderTwoSessions('user', 'quick');
+    await add('Cuaderno Uno Raya');
+    await fireEvent.press(button('Agregar cliente'));
+    await waitFor(async () =>
+      expect((await tile('Cuaderno Uno')).props.accessibilityLabel).toMatch(/, 1 en el carrito$/),
+    );
+
+    await act(() => store.switchBusiness('business-1'));
+
+    const next = await tile('Cuaderno Dos');
+    expect(next.props.accessibilityLabel).not.toMatch(/en el carrito$/);
+    expect(screen.getByText(EMPTY_CART)).toBeOnTheScreen();
+    // Sigue vendiendo rápido: el cliente vuelve a esperar plegado.
+    expect(screen.getByRole('button', { name: 'Agregar cliente' })).toBeOnTheScreen();
+    expect(screen.queryByRole('combobox', CUSTOMER_FIELD)).toBeNull();
   });
 });
 
@@ -1799,5 +1829,203 @@ describe('cámara del dispositivo', () => {
     await showToCamera('CUA-C');
 
     expect(await screen.findByText(`Se agregó ${SQUARED}.`)).toBeOnTheScreen();
+  });
+});
+
+const ADD_CUSTOMER = 'Agregar cliente';
+const IN_CART = / en el carrito$/;
+
+const renderQuick = (db: TestDatabase, permissions: string[] = SELLER) =>
+  renderSale(db, permissions, {}, 'quick');
+
+/** Lo que el mosaico de un producto lleva contado: a la vista y dicho al final de su nombre. */
+async function expectCounted(product: string, count: string): Promise<void> {
+  await waitFor(async () =>
+    expect((await tile(product)).props.accessibilityLabel).toMatch(
+      new RegExp(`, ${count.replace('.', '\\.')} en el carrito$`),
+    ),
+  );
+  expect(within(await tile(product)).getByText(count)).toBeOnTheScreen();
+}
+
+async function expectNotCounted(product: string): Promise<void> {
+  expect((await tile(product)).props.accessibilityLabel).not.toMatch(IN_CART);
+}
+
+describe('venta rápida: cuánto va de cada producto', () => {
+  it('vendiendo de la forma completa el mosaico no cuenta nada', async () => {
+    await renderSale(device());
+    await add(SUGAR);
+    await add(SUGAR);
+    await screen.findByText('2 kg');
+
+    await expectNotCounted(SUGAR);
+    expect(within(await tile(SUGAR)).queryByText('2')).toBeNull();
+  });
+
+  it('cada toque se cuenta en su mosaico y no en los demás', async () => {
+    await renderQuick(device());
+    await expectNotCounted(SUGAR);
+
+    await add(SUGAR);
+    await expectCounted(SUGAR, '1');
+    await add(SUGAR);
+
+    await expectCounted(SUGAR, '2');
+    await expectNotCounted(PENCIL);
+    await expectNotCounted(NOTEBOOK);
+  });
+
+  it('suma las presentaciones del mismo producto', async () => {
+    await renderQuick(device());
+
+    await add(LINED);
+    await add(SQUARED);
+    await add(LINED);
+
+    await expectCounted(NOTEBOOK, '3');
+  });
+
+  it('lo que se vende a granel se cuenta con sus decimales', async () => {
+    await renderQuick(device());
+    await add(SUGAR);
+    await screen.findByText('1 kg');
+
+    await setQuantity(SUGAR, '1.335');
+    await fireEvent.press(button('Guardar'));
+
+    await expectCounted(SUGAR, '1.335');
+  });
+
+  it('al retirar la partida el mosaico deja de contar', async () => {
+    await renderQuick(device());
+    await add(SUGAR);
+    await expectCounted(SUGAR, '1');
+
+    await fireEvent.press(button(`Retirar ${SUGAR} del carrito`));
+
+    await waitFor(async () =>
+      expect((await tile(SUGAR)).props.accessibilityLabel).not.toMatch(IN_CART),
+    );
+    expect(within(await tile(SUGAR)).queryByText('1')).toBeNull();
+  });
+
+  it.each([
+    ['un teléfono', COMPACT_TEST_WIDTH],
+    ['una tableta angosta', EXPANDED_TEST_WIDTH],
+  ])('en %s también se cuenta, con el carrito cerrado', async (_name, width) => {
+    await setWindowWidth(width);
+    await renderQuick(device());
+
+    await add(SUGAR);
+    await add(SUGAR);
+
+    await expectCounted(SUGAR, '2');
+    expect(screen.queryByTestId('sale-total')).toBeNull();
+  });
+
+  it('la venta rápida no le da la venta a quien solo consulta el catálogo', async () => {
+    await renderQuick(device(), [SEE_PRODUCTS, SEE_CUSTOMERS]);
+
+    await fireEvent.press(await screen.findByRole('button', { name: `${SUGAR}, $187.90` }));
+
+    expect(mockRouter.push).toHaveBeenCalledWith('/catalog/products/sugar');
+    expect(screen.queryByRole('button', { name: /^Agregar / })).toBeNull();
+    expect(screen.queryByText('Carrito')).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Cobrar' })).toBeNull();
+    expect(screen.queryByTestId('sale-total')).toBeNull();
+  });
+
+  it('ni le muestra nada a quien no vende ni ve el catálogo', async () => {
+    await renderQuick(device(), [SEE_CUSTOMERS]);
+
+    expect(await screen.findByText('No disponible')).toBeOnTheScreen();
+    await settle();
+    expect(screen.queryByText(SUGAR)).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Cobrar' })).toBeNull();
+  });
+});
+
+describe('venta rápida: el cliente espera plegado', () => {
+  const addCustomer = () => screen.queryByRole('button', { name: ADD_CUSTOMER });
+
+  it('vendiendo de la forma completa el cliente está a la vista, sin «Agregar cliente»', async () => {
+    await renderSale(device());
+    await tile(NOTEBOOK);
+
+    expect(screen.getByRole('combobox', CUSTOMER_FIELD)).toBeOnTheScreen();
+    expect(addCustomer()).toBeNull();
+  });
+
+  it('el cliente no ocupa lugar hasta que se pide, y no se consulta a nadie antes', async () => {
+    const { api } = await renderQuick(device());
+    await add(LINED);
+    await expectTotals({ subtotal: '$50.00', tax: '$8.00', total: '$58.00' });
+
+    expect(screen.queryByRole('combobox', CUSTOMER_FIELD)).toBeNull();
+    expect(api.requestsTo(CUSTOMERS)).toHaveLength(0);
+
+    await fireEvent.press(button(ADD_CUSTOMER));
+
+    expect(await screen.findByRole('combobox', CUSTOMER_FIELD)).toBeOnTheScreen();
+    expect(addCustomer()).toBeNull();
+  });
+
+  it('el cliente elegido cuenta igual: su descuento se aplica y queda a la vista', async () => {
+    await renderQuick(device());
+    await add(LINED);
+    await fireEvent.press(button(ADD_CUSTOMER));
+
+    await chooseCustomer(VIP);
+
+    await expectTotals({ subtotal: '$51.00', discount: '$7.25', tax: '$7.00', total: '$50.75' });
+    expect(screen.getByRole('combobox', CUSTOMER_FIELD)).toHaveAccessibilityValue({ text: VIP });
+    expect(addCustomer()).toBeNull();
+  });
+
+  it('al quitar el cliente se va su descuento y el campo se pliega otra vez', async () => {
+    await renderQuick(device());
+    await add(LINED);
+    await fireEvent.press(button(ADD_CUSTOMER));
+    await chooseCustomer(VIP);
+    await expectTotals({ subtotal: '$51.00', discount: '$7.25', tax: '$7.00', total: '$50.75' });
+
+    await fireEvent.press(screen.getByRole('combobox', CUSTOMER_FIELD));
+    await fireEvent.press(await screen.findByRole('radio', { name: 'Sin selección' }));
+
+    await expectTotals({ subtotal: '$50.00', tax: '$8.00', total: '$58.00' });
+    expect(await screen.findByRole('button', { name: ADD_CUSTOMER })).toBeOnTheScreen();
+    expect(screen.queryByRole('combobox', CUSTOMER_FIELD)).toBeNull();
+  });
+
+  it('sin permiso de ver clientes no hay «Agregar cliente» ni se piden', async () => {
+    const { api } = await renderQuick(device(), [SELL]);
+
+    await add(LINED);
+    await expectTotals({ subtotal: '$50.00', tax: '$8.00', total: '$58.00' });
+
+    expect(addCustomer()).toBeNull();
+    expect(screen.queryByRole('combobox', CUSTOMER_FIELD)).toBeNull();
+    expect(api.requestsTo(CUSTOMERS)).toHaveLength(0);
+  });
+
+  it('en el teléfono se pide dentro del carrito, y cerrarlo conserva al cliente', async () => {
+    await setWindowWidth(COMPACT_TEST_WIDTH);
+    await renderQuick(device());
+    await add(SUGAR);
+    expect(addCustomer()).toBeNull();
+
+    await fireEvent.press(await screen.findByRole('button', { name: 'Carrito (1) · $187.90' }));
+    await fireEvent.press(await screen.findByRole('button', { name: ADD_CUSTOMER }));
+    await chooseCustomer(REGULAR);
+    await fireEvent.press(screen.getByRole('button', { name: 'Cerrar' }));
+    await fireEvent.press(await screen.findByRole('button', { name: 'Carrito (1) · $187.90' }));
+
+    await waitFor(() =>
+      expect(screen.getByRole('combobox', CUSTOMER_FIELD)).toHaveAccessibilityValue({
+        text: REGULAR,
+      }),
+    );
+    expect(addCustomer()).toBeNull();
   });
 });

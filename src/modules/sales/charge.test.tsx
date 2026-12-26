@@ -14,11 +14,17 @@ import type { Schemas, SessionGrant } from '@/core/api';
 import { useSessionSummary } from '@/core/auth';
 import { t } from '@/core/i18n';
 import { LOCAL_RESOURCES, ResourceListRoute } from '@/core/navigation';
+import type { SaleMode } from '@/core/settings';
 import type { SyncOperation } from '@/core/sync';
 import { buildOperations, SyncProvider } from '@/core/sync';
 import { TestDatabase } from '@/core/sync/testDatabase';
 import type { FakeHandler } from '@/core/testing';
-import { createGrant, createSignedInStore, renderWithApp } from '@/core/testing';
+import {
+  createGrant,
+  createMemorySaleModeStorage,
+  createSignedInStore,
+  renderWithApp,
+} from '@/core/testing';
 import { SaleProvider } from '@/modules/sales';
 import { resourceKeys } from '@/resources';
 import { Button, Text } from '@/ui';
@@ -242,6 +248,8 @@ async function renderShop(
   db: TestDatabase,
   routes: Record<string, FakeHandler> = {},
   session: SessionOptions = {},
+  /** La forma de vender que el equipo recuerda; sin ella, la de fábrica. */
+  saleMode: SaleMode | null = null,
 ) {
   const { store, api } = await createSignedInStore(session.permissions ?? SELLER, {
     ...ROUTES,
@@ -261,6 +269,8 @@ async function renderShop(
       </SaleProvider>
     </SyncProvider>,
     store,
+    undefined,
+    createMemorySaleModeStorage(saleMode),
   );
   return { api, store, view };
 }
@@ -1398,7 +1408,7 @@ describe('al terminar la sesión con una venta sin subir', () => {
 
 describe('al cambiar de sesión o de negocio', () => {
   /** Dos negocios, cada uno con su base y su dispositivo. */
-  async function renderTwoBusinesses() {
+  async function renderTwoBusinesses(saleMode: SaleMode | null = null) {
     const second = grant({}, 2);
     second.summary.business = { ...second.summary.business, id: 'business-2' };
     second.summary.session_id = 'session-2';
@@ -1430,6 +1440,8 @@ describe('al cambiar de sesión o de negocio', () => {
         </SaleProvider>
       </SyncProvider>,
       store,
+      undefined,
+      createMemorySaleModeStorage(saleMode),
     );
     const [one, two] = Object.values(byFile) as [TestDatabase, TestDatabase];
     return { store, api, one, two };
@@ -1451,6 +1463,24 @@ describe('al cambiar de sesión o de negocio', () => {
     expect(await tile(`${NOTEBOOK} Dos`)).toBeOnTheScreen();
     expect(screen.queryByTestId('charge-confirm')).toBeNull();
     expect(screen.getByText(EMPTY_CART)).toBeOnTheScreen();
+    expect(one.queued).toHaveLength(0);
+    expect(two.queued).toHaveLength(0);
+  });
+
+  it('la venta rápida es del equipo: sigue en el otro negocio, con el carrito vacío y sin nada que cobrar', async () => {
+    await setWindowWidth(COMPACT_TEST_WIDTH);
+    const { store, one, two } = await renderTwoBusinesses('quick');
+    await add(`${NOTEBOOK} Uno`);
+    await waitFor(() => expect(button(OPEN)).toBeEnabled());
+
+    await act(() => store.switchBusiness('business-2'));
+
+    const next = await tile(`${NOTEBOOK} Dos`);
+    expect(next.props.accessibilityLabel).not.toMatch(/en el carrito$/);
+    expect(await findButton('Carrito')).toBeOnTheScreen();
+    // La barra sigue cobrando, que es de la venta rápida, pero no lo del otro negocio.
+    expect(button(OPEN)).toBeDisabled();
+    expect(screen.getByTestId('charge-blocked')).toHaveTextContent('Agrega productos para cobrar.');
     expect(one.queued).toHaveLength(0);
     expect(two.queued).toHaveLength(0);
   });
@@ -2832,4 +2862,460 @@ describe('cobro a crédito', () => {
       ]);
     });
   });
+});
+
+const QUICK_NOTICE = 'Venta cobrada: $58.00';
+const ADD_CUSTOMER = 'Agregar cliente';
+const NARROW: [string, number][] = [
+  ['un teléfono', COMPACT_TEST_WIDTH],
+  ['una tableta angosta', EXPANDED_TEST_WIDTH],
+];
+const EVERY_WIDTH: [string, number][] = [...NARROW, ['una pantalla ancha', WIDE_TEST_WIDTH]];
+
+const renderQuick = (
+  db: TestDatabase,
+  routes: Record<string, FakeHandler> = {},
+  session: SessionOptions = {},
+) => renderShop(db, routes, session, 'quick');
+
+/** Agrega el cuaderno y abre el cobro sin pasar por el carrito: dos toques. */
+async function quickCharge(): Promise<void> {
+  await fireEvent.press(await tile(NOTEBOOK));
+  await waitFor(() => expect(button(OPEN)).toBeEnabled());
+  await fireEvent.press(button(OPEN));
+  await waitFor(() => expect(button(CONFIRM)).toBeEnabled());
+}
+
+/** La venta se cobró y la ventana se cerró sola: queda el aviso y nada más que tocar. */
+async function expectQuickDone(): Promise<void> {
+  expect(await screen.findByText(QUICK_NOTICE)).toBeOnTheScreen();
+  // Arriba: abajo taparía «Cobrar», que es lo que se toca en la venta siguiente.
+  expect(screen.getByTestId('toast-area')).toHaveStyle({ paddingTop: 0 });
+  expect(screen.getByTestId('toast-area')).not.toHaveStyle({ paddingBottom: 0 });
+  await waitFor(() => expect(screen.queryByRole('button', { name: CONFIRM })).toBeNull());
+  expect(screen.queryByRole('button', { name: NEW_SALE })).toBeNull();
+  expect(screen.queryByTestId('charge-folio')).toBeNull();
+}
+
+describe('venta rápida: «Cobrar» en la barra del carrito', () => {
+  it.each(NARROW)('en %s se cobra desde la barra, sin abrir el carrito', async (_name, width) => {
+    await setWindowWidth(width);
+    await renderQuick(shop());
+    await add(NOTEBOOK);
+
+    await waitFor(() => expect(button(OPEN)).toBeEnabled());
+    expect(screen.queryByTestId('charge-blocked')).toBeNull();
+    // El carrito sigue cerrado: sus totales no están a la vista.
+    expect(screen.queryByTestId('sale-total')).toBeNull();
+    expect(button('Carrito (1) · $58.00')).toBeOnTheScreen();
+  });
+
+  it.each([
+    ['el carrito vacío', {}, null, 'Agrega productos para cobrar.'],
+    [
+      'el total por confirmar',
+      { priceRule: false },
+      NOTEBOOK,
+      'No se puede cobrar mientras el total esté por confirmar.',
+    ],
+    ['el total en $0.00', {}, GIFT, 'No hay nada que cobrar: el total es $0.00.'],
+    [
+      'un negocio sin formas de pago para cobrar',
+      { methods: [[CREDIT, CREDIT_TYPE]] as [string, number][] },
+      NOTEBOOK,
+      'El negocio no tiene formas de pago activas para cobrar.',
+    ],
+  ])('con %s la barra no cobra, y dice por qué', async (_name, stock, product, reason) => {
+    await setWindowWidth(COMPACT_TEST_WIDTH);
+    await renderQuick(shop(stock));
+    await tile(NOTEBOOK);
+    if (product) {
+      await add(product);
+    }
+
+    await waitFor(() => expect(screen.getByTestId('charge-blocked')).toHaveTextContent(reason));
+    expect(button(OPEN)).toBeDisabled();
+    expect(screen.queryByTestId('sale-total')).toBeNull();
+  });
+
+  it('sin dispositivo ligado la barra no cobra: quien no puede enrolar ve a quién pedírselo', async () => {
+    await setWindowWidth(COMPACT_TEST_WIDTH);
+    const db = shop();
+    await renderQuick(db, {}, { linked: false });
+    await add(NOTEBOOK);
+
+    expect(await screen.findByText(ASK_ADMIN)).toBeOnTheScreen();
+    expect(button(OPEN)).toBeDisabled();
+    expect(screen.queryByRole('button', { name: SETUP })).toBeNull();
+    expect(db.queued).toHaveLength(0);
+  });
+
+  it('sin dispositivo ligado, quien puede enrolar lo prepara desde la barra', async () => {
+    await setWindowWidth(COMPACT_TEST_WIDTH);
+    await renderQuick(shop(), {}, { linked: false, permissions: [...SELLER, ENROLL_DEVICES] });
+    await add(NOTEBOOK);
+
+    expect(await screen.findByTestId('charge-device')).toHaveTextContent(
+      /todavía no está preparado para vender/,
+    );
+    expect(button(OPEN)).toBeDisabled();
+    await fireEvent.press(await findButton(SETUP));
+
+    expect(await screen.findByLabelText('Nombre del dispositivo (obligatorio)')).toBeOnTheScreen();
+  });
+
+  it('con el carrito abierto «Cobrar» está en su pie y no se ofrece dos veces', async () => {
+    await setWindowWidth(COMPACT_TEST_WIDTH);
+    await renderQuick(shop());
+    await add(GIFT);
+    await waitFor(() => expect(screen.getAllByTestId('charge-blocked')).toHaveLength(1));
+
+    await fireEvent.press(await findButton('Carrito (1) · $0.00'));
+
+    await screen.findByTestId('sale-total');
+    expect(screen.getAllByRole('button', { name: OPEN })).toHaveLength(1);
+    expect(screen.getAllByTestId('charge-blocked')).toHaveLength(1);
+
+    await fireEvent.press(button('Cerrar'));
+
+    await waitFor(() => expect(screen.queryByTestId('sale-total')).toBeNull());
+    expect(screen.getAllByRole('button', { name: OPEN })).toHaveLength(1);
+  });
+
+  it('la venta rápida no le da el cobro a quien no puede vender', async () => {
+    await setWindowWidth(COMPACT_TEST_WIDTH);
+    await renderQuick(shop(), {}, { permissions: [SEE_PRODUCTS] });
+
+    expect(await screen.findByRole('button', { name: `${NOTEBOOK}, $58.00` })).toBeOnTheScreen();
+    expect(screen.queryByRole('button', { name: OPEN })).toBeNull();
+    expect(screen.queryByRole('button', { name: 'Carrito' })).toBeNull();
+    expect(screen.queryByRole('button', { name: /^Agregar / })).toBeNull();
+  });
+});
+
+describe('venta rápida: tres toques', () => {
+  it.each(EVERY_WIDTH)(
+    'en %s, producto, «Cobrar» y confirmar: la venta queda guardada y la ventana se cierra sola',
+    async (_name, width) => {
+      await setWindowWidth(width);
+      const server = new SaleServer();
+      const db = shop();
+      const { api } = await renderQuick(db, { [UPLOAD]: server.route });
+
+      await fireEvent.press(await tile(NOTEBOOK));
+      await waitFor(() => expect(button(OPEN)).toBeEnabled());
+      await fireEvent.press(button(OPEN));
+      await waitFor(() => expect(button(CONFIRM)).toBeEnabled());
+      await fireEvent.press(button(CONFIRM));
+
+      await expectQuickDone();
+      // Lista para la venta siguiente: el carrito quedó vacío.
+      expect((await tile(NOTEBOOK)).props.accessibilityLabel).not.toMatch(/en el carrito$/);
+      await waitFor(() => expect(button(OPEN)).toBeDisabled());
+      // La venta es la misma que guarda la forma completa.
+      const [sale, ...others] = await queuedOperations(db);
+      expect(others).toEqual([]);
+      expect(sale).toEqual({
+        key: expect.stringMatching(/^cliente-1:\d+$/),
+        table: 'ope_venta',
+        action: 'create',
+        id: expect.stringMatching(UUID),
+        payload: {
+          occurred_at: expect.any(String),
+          expected_total: '58.00',
+          lines: [
+            {
+              id: expect.any(String),
+              variant_id: 'lined',
+              quantity: '1.000',
+              unit_price: '58.00',
+              discount: '0.00',
+            },
+          ],
+          payments: [
+            { id: expect.any(String), payment_method: 'method-efectivo', amount: '58.00' },
+          ],
+        },
+      });
+      expect(api.requestsTo(SALES)).toHaveLength(0);
+
+      await upload(db);
+
+      expect(server.sales.size).toBe(1);
+      expect(server.requests).toHaveLength(1);
+      expect(screen.queryByTestId('sales-unattended')).toBeNull();
+    },
+  );
+
+  it('vendiendo de la forma completa el resultado espera a «Nueva venta», sin aviso', async () => {
+    await renderShop(shop());
+    await quickCharge();
+    await confirm();
+
+    await expectCharged('$58.00', '$58.00', '$0.00');
+    expect(screen.queryByText(QUICK_NOTICE)).toBeNull();
+    expect(button(NEW_SALE)).toBeEnabled();
+  });
+
+  it('una venta tras otra: cada una con su identificador', async () => {
+    const db = shop();
+    await renderQuick(db);
+
+    await quickCharge();
+    await confirm();
+    await expectQuickDone();
+    await quickCharge();
+    await confirm();
+
+    await waitFor(async () => expect(await queuedOperations(db)).toHaveLength(2));
+    const [first, second] = await queuedOperations(db);
+    expect(first?.id).not.toBe(second?.id);
+    expect(await db.getAll('SELECT id FROM "ope_venta"')).toHaveLength(2);
+  });
+
+  it('un doble toque al confirmar guarda una sola venta', async () => {
+    const db = shop();
+    await renderQuick(db);
+    await quickCharge();
+    const write = jest.spyOn(db, 'writeTransaction');
+
+    const { onClick } = button(CONFIRM).props as { onClick: (event: object) => void };
+    await act(async () => {
+      onClick({});
+      onClick({});
+    });
+
+    await expectQuickDone();
+    expect(write).toHaveBeenCalledTimes(1);
+    expect(screen.queryByText(t('sales.charge.saveFailed'))).toBeNull();
+    expect(await db.getAll('SELECT id FROM "ope_venta"')).toHaveLength(1);
+    expect(await db.getAll('SELECT id FROM "ope_venta_pago"')).toHaveLength(1);
+    expect(await queuedOperations(db)).toHaveLength(1);
+  });
+
+  it('si el dispositivo no puede guardarla no avisa que cobró: lo dice y conserva el carrito', async () => {
+    const db = shop();
+    await renderQuick(db);
+    await quickCharge();
+    jest.spyOn(db, 'writeTransaction').mockRejectedValueOnce(new Error('disco'));
+
+    await confirm();
+
+    expect(await screen.findByText(t('sales.charge.saveFailed'))).toBeOnTheScreen();
+    expect(screen.queryByText(QUICK_NOTICE)).toBeNull();
+    expect(screen.getByTestId('sale-total')).toHaveTextContent('$58.00');
+    expect(db.queued).toHaveLength(0);
+
+    await confirm();
+
+    await expectQuickDone();
+    expect(await queuedOperations(db)).toHaveLength(1);
+  });
+
+  it('sin conexión se cobra igual, y al reconectar sube una sola vez', async () => {
+    await setWindowWidth(COMPACT_TEST_WIDTH);
+    const server = new SaleServer();
+    const db = shop({ connected: false });
+    const { api } = await renderQuick(db, { [UPLOAD]: server.route });
+
+    await quickCharge();
+    await confirm();
+
+    await expectQuickDone();
+    expect(await screen.findByTestId('sales-to-upload')).toHaveTextContent('Ventas por subir: 1');
+    expect(api.requestsTo(UPLOAD)).toHaveLength(0);
+
+    await act(async () => db.emitStatus({ connected: true }));
+    await upload(db);
+    await server.download(db);
+
+    expect(server.sales.size).toBe(1);
+    expect(server.requests).toHaveLength(1);
+    await waitFor(() => expect(screen.queryByTestId('sales-to-upload')).toBeNull());
+    expect(screen.queryByTestId('sales-unattended')).toBeNull();
+  });
+});
+
+describe('venta rápida: cuándo el resultado se queda abierto', () => {
+  it('con cambio que entregar, se queda hasta «Nueva venta» y no hay aviso', async () => {
+    const db = shop();
+    await renderQuick(db);
+    await quickCharge();
+    await fireEvent.press(button('$100.00'));
+
+    await confirm();
+
+    await expectCharged('$58.00', '$100.00', '$42.00');
+    expect(screen.queryByText(QUICK_NOTICE)).toBeNull();
+    await fireEvent.press(button(NEW_SALE));
+    expect(screen.getByText(EMPTY_CART)).toBeOnTheScreen();
+    expect((await queuedOperations(db))[0]?.payload).toMatchObject({
+      payments: [{ payment_method: 'method-efectivo', amount: '100.00' }],
+    });
+  });
+
+  it('con otra forma de pago por el total exacto también se cierra sola', async () => {
+    const db = shop();
+    await renderQuick(db);
+    await quickCharge();
+    await fireEvent.press(screen.getByRole('checkbox', { name: CARD }));
+    await waitFor(() => expect(button(CONFIRM)).toBeEnabled());
+
+    await confirm();
+
+    await expectQuickDone();
+    expect((await queuedOperations(db))[0]?.payload).toMatchObject({
+      payments: [{ payment_method: 'method-tarjeta', amount: '58.00' }],
+    });
+  });
+
+  it('un pago dividido que deja cambio se queda abierto', async () => {
+    await renderQuick(shop());
+    await quickCharge();
+    await fireEvent.press(button(SPLIT));
+    await chooseMethod(1, CARD);
+    await typeAmount(1, AMOUNT, '30');
+    await fireEvent.press(button(ADD_PAYMENT));
+    await chooseMethod(2, CASH);
+    await typeAmount(2, RECEIVED, '50');
+    await waitFor(() => expect(button(CONFIRM)).toBeEnabled());
+
+    await confirm();
+
+    await expectCharged('$58.00', '$80.00', '$22.00');
+    expect(screen.queryByText(QUICK_NOTICE)).toBeNull();
+  });
+
+  it('un pago dividido sin cambio se cierra solo, como cualquier venta sin nada que entregar', async () => {
+    const db = shop();
+    await renderQuick(db);
+    await quickCharge();
+    await fireEvent.press(button(SPLIT));
+    await chooseMethod(1, CARD);
+    await typeAmount(1, AMOUNT, '30');
+    await fireEvent.press(button(ADD_PAYMENT));
+    await chooseMethod(2, CASH);
+    await waitFor(() => expect(button(CONFIRM)).toBeEnabled());
+
+    await confirm();
+
+    await expectQuickDone();
+    expect((await queuedOperations(db))[0]?.payload).toMatchObject({
+      payments: [
+        { payment_method: 'method-tarjeta', amount: '30.00' },
+        { payment_method: 'method-efectivo', amount: '28.00' },
+      ],
+    });
+  });
+
+  it('la venta lleva al cliente elegido tras «Agregar cliente», y al cerrarse vuelve a plegarse', async () => {
+    const db = shop();
+    await renderQuick(db);
+    await addNotebook();
+    await fireEvent.press(button(ADD_CUSTOMER));
+    await chooseCustomer();
+    await fireEvent.press(button(OPEN));
+    await waitFor(() => expect(button(CONFIRM)).toBeEnabled());
+
+    await confirm();
+
+    await expectQuickDone();
+    expect((await queuedOperations(db))[0]?.payload).toMatchObject({
+      customer_id: 'customer-regular',
+    });
+    expect(await findButton(ADD_CUSTOMER)).toBeOnTheScreen();
+    expect(screen.queryByRole('combobox', { name: 'Cliente' })).toBeNull();
+  });
+
+  describe('a crédito', () => {
+    afterEach(() => {
+      jest.useRealTimers();
+    });
+
+    it('espera al folio: ni aviso ni cierre hasta que el servidor la registra', async () => {
+      const server = new SaleServer();
+      const desk = new CreditDesk();
+      const db = shop();
+      await renderQuick(db, { ...desk.routes, [UPLOAD]: server.route }, { permissions: CASHIER });
+      await addNotebook();
+      await fireEvent.press(button(ADD_CUSTOMER));
+      await chooseCustomer();
+      await fireEvent.press(button(OPEN));
+      await waitFor(() => expect(button(CONFIRM)).toBeEnabled());
+      await fireEvent.press(screen.getByRole('checkbox', { name: CREDIT }));
+      await agreePayments('4');
+      await waitFor(() => expect(button(CONFIRM)).toBeEnabled());
+
+      await confirm();
+
+      expect(await screen.findByText(REGISTERING)).toBeOnTheScreen();
+      expect(screen.queryByText(QUICK_NOTICE)).toBeNull();
+      expect(button(NEW_SALE)).toBeDisabled();
+      expect(screen.queryByRole('button', { name: 'Cerrar' })).toBeNull();
+
+      await upload(db);
+      await server.download(db);
+
+      await waitFor(() => expect(screen.getByTestId('charge-folio')).toHaveTextContent('A-000001'));
+      expect(screen.getByText(REGISTERED)).toBeOnTheScreen();
+      expect(screen.queryByText(QUICK_NOTICE)).toBeNull();
+      await fireEvent.press(button(NEW_SALE));
+      expect(screen.getByText(EMPTY_CART)).toBeOnTheScreen();
+      expect(await findButton(ADD_CUSTOMER)).toBeOnTheScreen();
+    });
+
+    it('si el servidor no otorga el crédito, lo dice en el resultado, que sigue abierto', async () => {
+      const server = new SaleServer();
+      server.rejection = OVER_LIMIT;
+      const desk = new CreditDesk();
+      const db = shop();
+      await renderQuick(db, { ...desk.routes, [UPLOAD]: server.route }, { permissions: CASHIER });
+      await addNotebook();
+      await fireEvent.press(button(ADD_CUSTOMER));
+      await chooseCustomer();
+      await fireEvent.press(button(OPEN));
+      await waitFor(() => expect(button(CONFIRM)).toBeEnabled());
+      await fireEvent.press(screen.getByRole('checkbox', { name: CREDIT }));
+      await agreePayments('4');
+      await waitFor(() => expect(button(CONFIRM)).toBeEnabled());
+      await confirm();
+      await screen.findByText(REGISTERING);
+
+      await upload(db);
+
+      expect(await screen.findByTestId('charge-rejected')).toBeOnTheScreen();
+      expect(screen.queryByText(QUICK_NOTICE)).toBeNull();
+      await fireEvent.press(button(NEW_SALE));
+      expect(await screen.findByTestId('sales-unattended')).toHaveTextContent(ONE_UNATTENDED);
+    });
+  });
+});
+
+describe('venta rápida: si el servidor rechaza la venta ya cerrada', () => {
+  it.each(EVERY_WIDTH)(
+    'en %s queda en «Ventas por atender», con su motivo',
+    async (_name, width) => {
+      await setWindowWidth(width);
+      const server = new SaleServer();
+      server.rejection = TOTAL_MISMATCH;
+      const db = shop();
+      await renderQuick(db, { [UPLOAD]: server.route });
+      await quickCharge();
+      await confirm();
+      await expectQuickDone();
+
+      await upload(db);
+
+      expect(await screen.findByTestId('sales-unattended')).toHaveTextContent(ONE_UNATTENDED);
+      expect(screen.queryByTestId('sales-to-upload')).toBeNull();
+      expect(server.sales.size).toBe(0);
+      await fireEvent.press(button(ATTEND));
+      const list = within(await screen.findByTestId('unattended-dialog'));
+      expect(list.getByText('$58.00')).toBeOnTheScreen();
+      expect(
+        list.getByText(/El servidor calcula \$60\.00 y aquí se cobraron \$58\.00/),
+      ).toBeOnTheScreen();
+      expect(await constancias(db)).toHaveLength(1);
+    },
+  );
 });
