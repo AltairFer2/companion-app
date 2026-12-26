@@ -3,6 +3,7 @@ import type { ModuleConfig, ResourceConfig } from '@/resources';
 import { catalogModule } from './catalog';
 import { customersModule } from './customers';
 import { financeModule } from './finance';
+import { messagingModule } from './messaging';
 import { salesModule } from './sales';
 
 /**
@@ -14,6 +15,7 @@ export const modules: readonly ModuleConfig[] = [
   customersModule,
   financeModule,
   salesModule,
+  messagingModule,
 ];
 
 export interface ResolvedResource {

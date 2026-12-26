@@ -346,6 +346,16 @@ export const es = {
   'imageField.tooLarge': 'La imagen pesa {size} y el máximo es {max}. Elige una más ligera.',
   'imageField.uploading': 'Subiendo imagen…',
 
+  'messaging.template.body': 'Cuerpo',
+  'messaging.template.bodyHelp':
+    'Se sustituyen con los datos de cada venta: {variables}. Lo que va entre *asteriscos* sale en negritas. También valen en el encabezado y en el pie.',
+  'messaging.template.footer': 'Pie',
+  'messaging.template.header': 'Encabezado',
+  'messaging.template.preview': 'Vista previa',
+  'messaging.template.singular': 'plantilla del ticket',
+  'messaging.template.title': 'Plantilla del ticket',
+  'messaging.title': 'Mensajería',
+
   'navigation.notAvailableDescription':
     'La sección no existe o tu rol no tiene permiso para verla.',
   'navigation.notAvailableTitle': 'No disponible',
