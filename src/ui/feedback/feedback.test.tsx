@@ -237,6 +237,10 @@ function ToastTrigger({ durationMs }: { durationMs?: number }) {
   return (
     <>
       <Button
+        label="Cobrar"
+        onPress={() => showToast({ message: 'Venta cobrada', tone: 'success', placement: 'top' })}
+      />
+      <Button
         label="Guardar"
         onPress={() => showToast({ message: 'Producto guardado', tone: 'success', durationMs })}
       />
@@ -274,6 +278,52 @@ describe('Toast', () => {
       jest.advanceTimersByTime(1);
     });
     expect(screen.queryByText('Producto guardado')).toBeNull();
+  });
+
+  it('aparece abajo, sin meterse bajo la barra de navegación del sistema', async () => {
+    await render(
+      <ToastProvider>
+        <ToastTrigger />
+      </ToastProvider>,
+    );
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Guardar' }));
+
+    expect(screen.getByTestId('toast-area')).toHaveStyle({ paddingBottom: mockInsets.bottom });
+    expect(screen.getByTestId('toast-area')).not.toHaveStyle({ paddingTop: mockInsets.top });
+  });
+
+  it('si se le pide arriba, va arriba, bajo la barra de estado, y se oculta igual', async () => {
+    await render(
+      <ToastProvider>
+        <ToastTrigger />
+      </ToastProvider>,
+    );
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Cobrar' }));
+
+    expect(screen.getByText('Venta cobrada')).toBeOnTheScreen();
+    expect(screen.getByTestId('toast-area')).toHaveStyle({ paddingTop: mockInsets.top });
+    expect(screen.getByTestId('toast-area')).not.toHaveStyle({ paddingBottom: mockInsets.bottom });
+
+    await act(async () => {
+      jest.advanceTimersByTime(DEFAULT_TOAST_DURATION_MS);
+    });
+    expect(screen.queryByText('Venta cobrada')).toBeNull();
+  });
+
+  it('el lugar es de cada aviso: el siguiente vuelve abajo si no pide otra cosa', async () => {
+    await render(
+      <ToastProvider>
+        <ToastTrigger />
+      </ToastProvider>,
+    );
+
+    await fireEvent.press(screen.getByRole('button', { name: 'Cobrar' }));
+    await fireEvent.press(screen.getByRole('button', { name: 'Guardar' }));
+
+    expect(screen.getByTestId('toast-area')).toHaveStyle({ paddingBottom: mockInsets.bottom });
+    expect(screen.getByTestId('toast-area')).not.toHaveStyle({ paddingTop: mockInsets.top });
   });
 
   it('respeta la duración que se le pide', async () => {

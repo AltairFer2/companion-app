@@ -24,7 +24,17 @@ export interface ToastOptions {
   tone?: NoticeTone;
   /** Milisegundos que permanece visible. */
   durationMs?: number;
+  /** Dónde aparece: abajo, salvo que ahí tape la acción que la persona toca enseguida. */
+  placement?: ToastPlacement;
 }
+
+export type ToastPlacement = 'bottom' | 'top';
+
+/** El borde de la pantalla al que se pega el aviso, con su animación de entrada. */
+const PLACEMENT_STYLES: Record<ToastPlacement, { area: string; notice: string }> = {
+  bottom: { area: 'bottom-0', notice: 'mb-4 web:motion-safe:animate-sheet-up' },
+  top: { area: 'top-0', notice: 'mt-4 web:motion-safe:animate-fade-in' },
+};
 
 export interface ToastApi {
   /** Muestra un aviso breve. Si ya había uno, lo reemplaza. */
@@ -75,19 +85,24 @@ export function ToastProvider({ children }: ToastProviderProps) {
 
   const api = useMemo(() => ({ showToast, hideToast }), [showToast, hideToast]);
   const tone = toast?.tone ?? 'info';
+  const placement = toast?.placement ?? 'bottom';
 
   return (
     <ToastContext.Provider value={api}>
       {children}
       {toast ? (
         <View
-          className="absolute inset-x-0 bottom-0 items-center p-4"
+          className={`absolute inset-x-0 items-center p-4 ${PLACEMENT_STYLES[placement].area}`}
           pointerEvents="box-none"
-          style={{ paddingBottom: insets.bottom }}
+          // El aviso no se mete bajo la barra del sistema del borde al que se pega.
+          style={
+            placement === 'top' ? { paddingTop: insets.top } : { paddingBottom: insets.bottom }
+          }
+          testID="toast-area"
         >
           <View
             {...noticeAccessibility(tone)}
-            className="mb-4 w-full flex-row items-center gap-3 rounded-xl border border-border-strong bg-surface py-1 pl-4 pr-1 shadow-lg expanded:max-w-modal web:motion-safe:animate-sheet-up"
+            className={`w-full flex-row items-center gap-3 rounded-xl border border-border-strong bg-surface py-1 pl-4 pr-1 shadow-lg expanded:max-w-modal ${PLACEMENT_STYLES[placement].notice}`}
           >
             <Icon name={NOTICE_ICON[tone]} tone={tone} />
             <View className="flex-1 py-2">
