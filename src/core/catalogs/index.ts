@@ -9,6 +9,12 @@ import { useSyncStatus } from '@/core/sync';
 import { createUnitStorage } from './unitStorage';
 import type { UnitStorage } from './unitStorage.types';
 
+export {
+  CREDIT_TERM_DEADLINE,
+  CREDIT_TERM_PAYMENTS,
+  PAYMENT_TYPE_CASH,
+  PAYMENT_TYPE_CREDIT,
+} from './ids';
 export type { UnitStorage } from './unitStorage.types';
 
 export const CATALOGS_QUERY_KEY = ['catalogs'] as const;

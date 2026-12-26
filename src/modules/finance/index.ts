@@ -1,5 +1,11 @@
 import type { Schemas } from '@/core/api';
-import { catalogRow } from '@/core/catalogs';
+import {
+  catalogRow,
+  CREDIT_TERM_DEADLINE,
+  CREDIT_TERM_PAYMENTS,
+  PAYMENT_TYPE_CASH,
+  PAYMENT_TYPE_CREDIT,
+} from '@/core/catalogs';
 import { formatDate, formatMoney, formatRate } from '@/core/format';
 import { t } from '@/core/i18n';
 import type { ColumnConfig, ModuleConfig } from '@/resources';
@@ -13,12 +19,6 @@ type ScheduledPayment = Schemas['ScheduledPayment'];
 /** Estados del catálogo `credit_states`. */
 const STATE_CURRENT = 1;
 const STATE_PAID = 2;
-/** Tipos del catálogo `credit_term_types`: en pagos o con fecha límite. */
-const TERM_PAYMENTS = 1;
-const TERM_DEADLINE = 2;
-/** La forma de pago «Crédito» no sirve para abonar a un crédito. */
-const PAYMENT_TYPE_CREDIT = 5;
-const PAYMENT_TYPE_CASH = 1;
 /** Límites que ya valida la API; repetirlos aquí avisa antes de enviar. */
 const CONCEPT_MAX = 200;
 const REFERENCE_MAX = 60;
@@ -57,7 +57,7 @@ const balanceColumn: ColumnConfig<Credit> = {
 
 /** «4 pagos, quincenal» o «Hasta el 31/12/2026». */
 function termText(credit: Credit, frequency: string | undefined): string {
-  if (credit.term_type_id === TERM_DEADLINE) {
+  if (credit.term_type_id === CREDIT_TERM_DEADLINE) {
     return t('finance.credits.termDeadline', { date: formatDate(credit.deadline) });
   }
   return t('finance.credits.termPayments', {
@@ -187,7 +187,7 @@ const credits = defineResource<Credit>({
       label: t('finance.credits.termType'),
       type: 'select',
       required: true,
-      defaultValue: TERM_PAYMENTS,
+      defaultValue: CREDIT_TERM_PAYMENTS,
       options: { kind: 'catalog', name: 'credit_term_types' },
     },
     {
@@ -197,7 +197,7 @@ const credits = defineResource<Credit>({
       required: true,
       min: 1,
       max: MAX_PAYMENTS,
-      visibleWhen: { field: 'term_type_id', equals: TERM_PAYMENTS },
+      visibleWhen: { field: 'term_type_id', equals: CREDIT_TERM_PAYMENTS },
     },
     {
       name: 'frequency_id',
@@ -205,14 +205,14 @@ const credits = defineResource<Credit>({
       type: 'select',
       required: true,
       options: { kind: 'catalog', name: 'payment_frequencies' },
-      visibleWhen: { field: 'term_type_id', equals: TERM_PAYMENTS },
+      visibleWhen: { field: 'term_type_id', equals: CREDIT_TERM_PAYMENTS },
     },
     {
       name: 'deadline',
       label: t('finance.credits.deadline'),
       type: 'date',
       required: true,
-      visibleWhen: { field: 'term_type_id', equals: TERM_DEADLINE },
+      visibleWhen: { field: 'term_type_id', equals: CREDIT_TERM_DEADLINE },
     },
   ],
   details: [
@@ -268,6 +268,7 @@ const credits = defineResource<Credit>({
           type: 'select',
           required: true,
           defaultValue: PAYMENT_TYPE_CASH,
+          // La forma de pago «Crédito» no sirve para abonar a un crédito.
           options: { kind: 'catalog', name: 'payment_types', exclude: [PAYMENT_TYPE_CREDIT] },
         },
         {
