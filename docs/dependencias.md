@@ -2,7 +2,7 @@
 
 Cada dependencia directa de `package.json`, con su versión exacta, para qué está y qué se haría sin ella. Las versiones están fijadas sin `^` ni `~` (`.npmrc` trae `save-exact=true`). Quien agregue una dependencia agrega aquí su fila.
 
-Última revisión: 2026-12-23 (lector de códigos con la cámara en Android), con Node 24 en el CI y npm 11.6.
+Última revisión: 2026-12-26 (Tauri para el escritorio), con Node 24 en el CI y npm 11.6.
 
 ## Cómo se eligieron las versiones
 
@@ -30,6 +30,7 @@ Cada dependencia directa de `package.json`, con su versión exacta, para qué es
 | `@expo/vector-icons` | 15.1.1 | Iconos (Material Community Icons) detrás del componente `Icon` de `src/ui`. | Dibujar cada icono como SVG propio, lo que además pediría `react-native-svg`. |
 | `expo-font` | 58.0.12 | Carga la fuente de iconos. La exige `@expo/vector-icons`. | Ninguna mientras se usen esos iconos. |
 | `@tanstack/react-query` | 5.108.7 | Caché de lo que se pide a la API: listas, detalle, invalidación al guardar y reintentos. Decisión fija del repositorio. | Guardar a mano en cada pantalla el estado de carga, error y datos, y decidir cuándo volver a pedirlos. |
+| `@tauri-apps/api` | 2.13.0 | Llama a los comandos de la app de escritorio desde el puente `src/core/desktop`, el único que puede importarla (regla de ESLint). Se carga solo dentro de la ventana de Tauri. Licencia Apache-2.0 o MIT. | Usar `window.__TAURI_INTERNALS__`, que Tauri no documenta y puede cambiar sin aviso. |
 | `react-hook-form` | 7.93.0 | Estado de los formularios genéricos de `src/resources`, incluidas las listas de renglones (variantes). Decisión fija del repositorio. | Un `useState` por campo y la validación escrita a mano en cada formulario. |
 | `zod` | 4.6.7 | Valida el formulario con un esquema armado desde la configuración de campos. Decisión fija del repositorio. | Funciones de validación propias por tipo de campo. |
 | `@hookform/resolvers` | 7.0.16 | Conecta el esquema de zod con react-hook-form. | Escribir ese puente a mano. |
@@ -64,12 +65,22 @@ Cada dependencia directa de `package.json`, con su versión exacta, para qué es
 | `@react-native/jest-preset` | 0.88.2 | Configuración de Jest de React Native 0.88, que `jest-expo` necesita instalada. | Ninguna mientras se use `jest-expo`. |
 | `@testing-library/react-native` | 14.1.1 | Pruebas de componentes por rol, etiqueta y texto, como los usa una persona. | Recorrer a mano el árbol que devuelve el renderizador de pruebas. |
 | `test-renderer` | 1.3.3 | Renderizador que exige `@testing-library/react-native` 14. | Ninguna mientras se use esa biblioteca. |
+| `@tauri-apps/cli` | 2.13.1 | Compila la app de escritorio (`npm run desktop:build`) y, en la 8.12, su instalador. Su versión mayor y menor es la del crate `tauri`. Licencia Apache-2.0 o MIT. | `cargo build` con las opciones internas de Tauri escritas a mano, y sin instalador. |
 | `husky` | 9.1.7 | Corre lint y tipos antes de cada commit (`.husky/pre-commit`). | Un hook escrito a mano en `.git/hooks`, que no se versiona ni se comparte. |
 
 Herramientas que se corren con `npx` y **no** se instalan en el proyecto:
 
 - `openapi-typescript` 7.13.0 (`npm run api:types`): genera los tipos del contrato. No se instala porque pide TypeScript 5 como dependencia par y el proyecto usa TypeScript 6; con `npx` trae el suyo y no hay conflicto.
 - `firebase-tools` 15.39.0 (`npm run emulator`): levanta el emulador de Firebase Auth. Es una herramienta pesada que solo se usa en `dev`.
+
+## Escritorio (Rust)
+
+Los crates directos de `desktop/src-tauri/Cargo.toml`, con su versión exacta. `Cargo.lock` fija también los indirectos y sí se sube. La versión de Rust la fija `desktop/rust-toolchain.toml`.
+
+| Crate | Versión | Licencia | Para qué | Alternativa sin dependencia |
+|-------|---------|----------|----------|-----------------------------|
+| `tauri` | 2.13.1 | Apache-2.0 o MIT | La ventana de Windows que abre la build web con WebView2 y el paso de comandos con sus permisos. Decisión fija del repositorio. La 3 está en alfa. | Programar a mano la ventana, WebView2 y su seguridad. |
+| `tauri-build` | 2.8.1 | Apache-2.0 o MIT | Prepara la compilación: permisos, icono y datos del programa. Es la que corresponde a `tauri` 2.13.1. | Ninguna mientras se use `tauri`. |
 
 ## NativeWind y Tailwind
 
@@ -117,7 +128,7 @@ Agregado en la fase 5 (2026-12-18). El servicio de PowerSync corre aparte (en lo
 
 ## Lo que todavía no se instala
 
-El inicio de sesión nativo con Google en Android (`@react-native-google-signin/google-signin`) y Tauri llegan en sus fases. `@powersync/react` (ganchos de React del SDK) no se instala: la app solo necesita el estado de la conexión, y lo lee con `useSyncExternalStore`.
+El inicio de sesión nativo con Google en Android (`@react-native-google-signin/google-signin`) llega en su fase. `@powersync/react` (ganchos de React del SDK) no se instala: la app solo necesita el estado de la conexión, y lo lee con `useSyncExternalStore`.
 
 ## Avisos de `npm audit`
 

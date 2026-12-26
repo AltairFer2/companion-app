@@ -43,6 +43,7 @@ En el navegador **la sesión viaja en una cookie `HttpOnly`** que pone la API: l
 | `npm run api:types` | Regenera `src/core/api/schema.ts` desde `../companion-api/docs/openapi.yaml`. Se corre cada vez que cambia el contrato |
 | `npm run emulator` | Levanta el emulador de Firebase Auth en `127.0.0.1:9099` (necesita Java) |
 | `npx expo export --platform web` | Genera la web estática en `dist/` |
+| `npm run desktop:build` | Compila la app de escritorio de Windows con `.env.dev`: la web en `desktop/dist` y el programa que la lleva dentro, `companion-desktop.exe`, en `desktop/src-tauri/target/release` (o en la carpeta de compilación que tenga configurada Cargo). Necesita los requisitos de la 8.1. Con `-- --debug` compila más rápido, para desarrollo. Las pruebas y clippy de Rust necesitan que `desktop/dist` exista |
 
 - El gestor de paquetes es **npm**. Las versiones están fijadas y cada dependencia se justifica en [docs/dependencias.md](docs/dependencias.md).
 - Si falta `.env.dev` o alguna variable, la app falla al abrir con un mensaje que dice qué variable falta.
@@ -151,13 +152,14 @@ companion-app/
 ├── src/
 │   ├── ui/                  # sistema de diseño único, con Tailwind: Button, TextField, Select, DataTable, Modal...
 │   ├── resources/           # ResourceListScreen, ResourceFormScreen, ResourceDetailScreen
-│   ├── core/                # api, auth, permissions (useCan, <Can>), media, settings (perfil, tema, negocio), sync (PowerSync), i18n
+│   ├── core/                # api, auth, desktop (puente con Tauri), permissions (useCan, <Can>), media, settings (perfil, tema, negocio), sync (PowerSync), i18n
 │   └── modules/<modulo>/    # configuración del recurso: campos, columnas, filtros, permisos
 ├── desktop/
 │   ├── src-tauri/
 │   │   ├── src/             # lib.rs, printing.rs, cash_drawer.rs, backup.rs, auth_callback.rs
 │   │   └── tauri.conf.json  # la build web de la raíz es su frontend
-│   └── scripts/             # compila la web y la copia al shell
+│   ├── dist/                # la build web que lleva dentro el programa; no se sube
+│   └── scripts/             # compila la web y el programa
 ├── tailwind.config.js       # el tema: colores, espaciados y tipografías
 └── package.json
 ```
@@ -315,22 +317,22 @@ Confirmados por el propietario el 2026-12-22 y **sin implementar**. Cada uno tie
 
 ### Fase 8: Escritorio con Tauri 2
 
-**Estado:** 🟡 En curso (8.1 hecha)
+**Estado:** 🟡 En curso (8.1, 8.2 y 8.8 hechas)
 
 **Excepción temporal, aprobada por el propietario el 2026-12-26:** la Fase 8 se adelanta con la Fase 7 todavía en curso. La 7.1 y el cierre de la 7.4 y la 7.5 esperan el Bloque B de WhatsApp de companion-api, en pausa.
 
 **Objetivo:** un shell que carga la build web y aporta solo lo que la web no puede hacer. Sin lógica de negocio en Rust.
 
 - [x] **8.1 Requisitos del equipo.** Rust, MSVC Build Tools y WebView2. *(Hecho el 2026-12-26. Hacen falta la carga de trabajo «Desarrollo para el escritorio con C++» de Visual Studio, con el SDK de Windows 11, y `rustup`. La versión de Rust la fija `desktop/rust-toolchain.toml` y `rustup` la usa sola en esa carpeta. Comprobado con Rust 1.101.0, MSVC 14.52, SDK 10.0.26100 y WebView2 159: un proyecto mínimo de Tauri 2.13.1, fuera del repositorio, compiló y abrió su ventana.)*
-- [ ] **8.2 Shell de Tauri.** `tauri.conf.json` con la build web de la raíz como frontend, `lib.rs` con el registro de plugins y comandos, y `scripts/` que compila la web y la copia al shell.
+- [x] **8.2 Shell de Tauri.** `tauri.conf.json` con la build web de la raíz como frontend, `lib.rs` con el registro de plugins y comandos, y `scripts/` que compila la web y el programa. *(Hecho el 2026-12-26 con Tauri 2.13.1 y comprobado en su ventana real en Windows. **Permisos.** La ventana solo puede pedir la versión (`allow-shell-version`); cualquier otro comando, propio o de Tauri, se rechaza. **Política de contenido.** Parte de no permitir nada y solo ejecuta el código que viene con la app. `npm run desktop:build` le agrega el origen de `EXPO_PUBLIC_API_URL` para datos e imágenes. La única concesión son los estilos en `<style>`, que React Native Web, la fuente de iconos y Reanimated crean al vuelo. **Navegación.** La ventana carga la app una sola vez: no va a otros sitios, no abre ventanas y no se recarga. **Límites.** Todavía no se puede iniciar sesión (8.7): la app lo dice y no carga Firebase. La dirección del servicio de PowerSync no está en la política: se agrega en la 8.10. El identificador es uno solo hasta la 8.3.)*
 - [ ] **8.3 Entornos.** Identificador de aplicación y archivo SQLite distintos por entorno.
 - [ ] **8.4 Impresión.** `print_ticket` en impresora térmica (ESC/POS), con errores tipados. Si no hay impresora, devuelve un error que la interfaz pueda mostrar.
 - [ ] **8.5 Cajón.** `open_cash_drawer`.
 - [ ] **8.6 Respaldo.** Exporta el SQLite local a un archivo cifrado en la carpeta que elija el usuario. No es el respaldo principal, que es el de PostgreSQL.
 - [ ] **8.7 Retorno del login.** `auth_callback.rs` recibe el retorno de Google por enlace profundo, abriendo el navegador del sistema. Sin webview embebido.
-- [ ] **8.8 Puente único** en el frontend para llamar a los comandos.
+- [x] **8.8 Puente único** en el frontend para llamar a los comandos. *(Hecho el 2026-12-26, junto con la 8.2. `getDesktop()` de `src/core/desktop` entrega los comandos del escritorio, o `null` en el navegador y en Android. La biblioteca de Tauri va en un fragmento aparte que el navegador no descarga y que el paquete de Android no incluye. Una regla de ESLint impide importar `@tauri-apps/*` o usar las variables de Tauri fuera del puente.)*
 - [ ] **8.9 El punto de venta imprime.** Al cobrar en escritorio, imprime el ticket y abre el cajón.
-- [ ] **8.10 PowerSync en Tauri.** Probar el SDK (en alfa) y documentar qué funciona y qué no en un ADR dentro de `companion-api/docs`. Completar el ADR de cifrado local con la parte de Tauri.
+- [ ] **8.10 PowerSync en Tauri.** Probar el SDK (en alfa) y documentar qué funciona y qué no en un ADR dentro de `companion-api/docs`. Completar el ADR de cifrado local con la parte de Tauri. *(Dato de la 8.2 para esta decisión: con el motor web, al recargar la página en WebView2 el worker compartido de la base deja de responder y la app se queda en blanco; en Chrome no pasa. La ventana impide recargar, y el arranque normal funciona.)*
 - [ ] **8.11 Pruebas** de los comandos con una impresora simulada; rustfmt y clippy sin advertencias.
 - [ ] **8.12 Instalador.** Workflow de GitHub Actions que genera el instalador de Windows y lo publica como artefacto.
 
@@ -615,3 +617,4 @@ Una línea por sesión de trabajo: fecha, fase y qué cambió.
 - 2026-12-26 · Fase 6 · Subfase 6.9, Pruebas, y cierre de la fase, con las doce decisiones que el propietario aprobó el 2026-12-25; solo companion-app. Tres pruebas transversales nuevas (la venta de punta a punta con el enrutador real, la venta rápida con un código leído y el cruce de anchos entrando por Inicio) y los avisos de la venta arriba. Prueba real en Chrome contra `dev` (venta `W-000038`) y en una tableta Samsung SM-T220 con Android 14, con cuatro candidatas aisladas. La primera no pudo iniciar sesión por un error al prepararla, no de la app. La segunda recorrió el guion completo (ventas `T9-000001`, `T9-000002` y `TB-000001` a `TB-000005`) y encontró dos defectos: el teclado tapaba las ventanas y la imagen de la cámara se salía de su recuadro. La tercera comprobó las ventanas (`TC-000001`) y encontró que el teclado también tapaba los campos bajos de las pantallas normales. La cuarta comprobó todos los arreglos en vertical y en horizontal, más una lectura con la cámara y una venta cobrada y cancelada (`TD-000001`), sin defectos ni cierres de la app. Los arreglos están en las piezas compartidas (`Modal`, `Screen`, `AuthLayout` y `CameraScanner`), con un hook nuevo, `useKeyboardHeight`, y sin dependencias nuevas ni cambios en companion-api. Suite completa: 1643 pruebas en 89 suites, en verde, con lint, formato y tipos sin errores; las protecciones rotas a propósito, 34 de la preparación y 8 de los arreglos, fueron detectadas todas. Sin probar: teléfono, lector físico conectado como teclado y códigos QR. En `dev` quedaron los dispositivos y las ventas de prueba. UX-01 deja resuelto qué significa «simple». Las candidatas se desinstalaron. No se empezó la Fase 7.
 - 2026-12-26 · Fase 7 · Subfases 7.2, Plantilla del ticket, y 7.3, Estado del envío en la venta, con las once decisiones que el propietario aprobó ese día; solo companion-app, y antes del Bloque B de la Fase 9 de companion-api por excepción aprobada. No hay piezas propias del módulo ni dependencias nuevas: las pantallas genéricas ganaron el registro único, la vista previa de un formulario, la acción que crea un registro (su id nace al abrir la ventana y sirve de `Idempotency-Key`) y el texto vacío según el registro. La base local lee los envíos, y una venta nueva nunca los sube (`serverOnly`). Prueba real en Chrome contra `dev`: la plantilla a 1440 y 390 px (vista previa, variable inexistente, conflicto de versión 409 sin perder lo escrito, corte y regreso de la red), con el texto original restaurado; ventas `W-000040` (simulado), `W-000041` (omitido porque el cliente no tiene teléfono; el reenvío responde 422) y `W-000042` (sin cliente, sin envío); tres reenvíos sobre `W-000039`, uno de ellos como Cajero, que no ve la plantilla. La prueba halló un defecto en el formulario genérico: si la versión nueva lo reiniciaba antes de refrescar la lista, se perdía el aviso «Se guardó…»; corregido, sin retroceder si la persona ya se fue a otra pantalla. Quedaron en `dev` esas tres ventas, los tres reenvíos y un cliente ficticio. Lo no probado está en la 7.2 y la 7.3.
 - 2026-12-26 · Fase 8 · Subfase 8.1, Requisitos del equipo, tras aprobar el propietario las dieciséis decisiones de la fase, que se adelanta con la 7.1 en pausa. Se instalaron en el equipo de desarrollo el compilador de C++ y el SDK de Windows, en Visual Studio, y Rust 1.101.0; en el repositorio solo entra `desktop/rust-toolchain.toml`. Un proyecto mínimo de Tauri 2.13.1, desechable y fuera del repositorio, compiló, pasó clippy y abrió su ventana con WebView2. El shell de la app es la 8.2 y no se ha empezado.
+- 2026-12-26 · Fase 8 · Subfases 8.2, Shell de Tauri, y 8.8, Puente único; solo companion-app. `desktop/src-tauri` abre la build web en una ventana de Windows con permisos mínimos y una política de contenido estricta, y `src/core/desktop` es el único acceso a Tauri, con su regla de ESLint. Comprobado en la ventana real, con el programa ya optimizado: sin API abre el inicio de sesión, y con una API ficticia en memoria se recorrieron diez pantallas por el menú, con la base local abierta y las imágenes de la API, sin errores de política de contenido. Se rechazaron otros comandos, la salida a otro sitio, las ventanas nuevas y `eval`. La prueba halló tres cosas: Firebase cargaba código remoto de Google al abrir (en el escritorio ya no se usa su ventana emergente), los estilos creados al vuelo necesitan permiso, y recargar la página dejaba la app en blanco (la ventana ya no recarga). Sin probar: la API y PowerSync reales desde el escritorio, que dependen de la 8.7 y la 8.10.
