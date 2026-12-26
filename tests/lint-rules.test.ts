@@ -99,6 +99,37 @@ export function Box() {
   return <View className="p-4" />;
 }
 `,
+  'src/modules/sales/ImportsTauri.ts': `
+import { invoke } from '@tauri-apps/api/core';
+
+export const print = () => invoke('print');
+`,
+  'src/resources/LoadsTauri.ts': `
+export const load = () => import('@tauri-apps/api/core');
+`,
+  'src/ui/layout/ReexportsTauri.ts': `
+export { invoke } from '@tauri-apps/api/core';
+`,
+  'src/core/sync/RequiresTauri.ts': `
+export const load = () => require('@tauri-apps/api/core');
+`,
+  'src/modules/sales/UsesTauriGlobal.ts': `
+export const inside = () => '__TAURI_INTERNALS__' in globalThis;
+`,
+  'src/ui/layout/ReadsTauriMark.ts': `
+export const inside = () => (globalThis as { isTauri?: boolean }).isTauri;
+`,
+  'app/tauri.tsx': `
+export { invoke } from '@tauri-apps/api/core';
+`,
+  'src/core/desktop/ValidBridge.ts': `
+export const load = () => import('@tauri-apps/api/core');
+`,
+  'src/modules/sales/ValidDesktop.ts': `
+import { getDesktop } from '@/core/desktop';
+
+export const version = () => getDesktop()?.shellVersion();
+`,
   'app/with-logic.tsx': `
 import { Text } from '@/ui';
 
@@ -185,6 +216,30 @@ describe('reglas de arquitectura de ESLint', () => {
 
   it('src/ui sí puede usar react-native y clases de Tailwind', () => {
     expect(findings['src/ui/layout/ValidPrimitive.tsx']).toEqual([]);
+  });
+
+  describe('el escritorio', () => {
+    it.each([
+      'src/modules/sales/ImportsTauri.ts',
+      'src/resources/LoadsTauri.ts',
+      'src/ui/layout/ReexportsTauri.ts',
+      'src/core/sync/RequiresTauri.ts',
+      'src/modules/sales/UsesTauriGlobal.ts',
+      'src/ui/layout/ReadsTauriMark.ts',
+      'app/tauri.tsx',
+    ] as const)('%s no puede saltarse el puente', (file) => {
+      const messages = findings[file].map((finding) => finding.message);
+
+      expect(messages).toContainEqual(expect.stringContaining('@/core/desktop'));
+    });
+
+    it('el puente sí puede cargar Tauri', () => {
+      expect(findings['src/core/desktop/ValidBridge.ts']).toEqual([]);
+    });
+
+    it('cualquiera puede usar el puente', () => {
+      expect(findings['src/modules/sales/ValidDesktop.ts']).toEqual([]);
+    });
   });
 
   describe('app/', () => {

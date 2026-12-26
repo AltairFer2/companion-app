@@ -16,6 +16,17 @@ const ONLY_REEXPORTS = {
     'Los archivos de app/ solo reexportan pantallas: `export { Pantalla as default } from "@/...";`. La lógica vive en src/.',
 };
 
+// `@tauri-apps/*` y las variables que Tauri pone en la ventana.
+const NO_DIRECT_TAURI = [
+  ':matches(ImportDeclaration, ImportExpression, ExportNamedDeclaration, ExportAllDeclaration)[source.value=/^@tauri-apps/]',
+  'CallExpression[callee.name="require"][arguments.0.value=/^@tauri-apps/]',
+  'Identifier[name=/^(isTauri|__TAURI\\w*)$/]',
+  'Literal[value=/^(isTauri|__TAURI\\w*)$/]',
+].map((selector) => ({
+  selector,
+  message: 'Al escritorio se llega solo por el puente: usa `getDesktop()` de @/core/desktop.',
+}));
+
 module.exports = defineConfig([
   globalIgnores([
     'dist/*',
@@ -43,6 +54,19 @@ module.exports = defineConfig([
     // Las clases de Tailwind viven solo en el sistema de diseño.
     files: [`src/**/*.${SOURCE_FILES}`],
     ignores: ['src/ui/**'],
+    rules: {
+      'no-restricted-syntax': ['error', NO_CLASS_NAME, ...NO_DIRECT_TAURI],
+    },
+  },
+  {
+    files: [`src/ui/**/*.${SOURCE_FILES}`],
+    rules: {
+      'no-restricted-syntax': ['error', ...NO_DIRECT_TAURI],
+    },
+  },
+  {
+    // El puente es el único lugar que habla con Tauri.
+    files: [`src/core/desktop/**/*.${SOURCE_FILES}`],
     rules: {
       'no-restricted-syntax': ['error', NO_CLASS_NAME],
     },
@@ -82,7 +106,7 @@ module.exports = defineConfig([
     // Rutas delgadas: `app/` solo conecta una ruta con su pantalla.
     files: [`app/**/*.${SOURCE_FILES}`],
     rules: {
-      'no-restricted-syntax': ['error', ONLY_REEXPORTS, NO_CLASS_NAME],
+      'no-restricted-syntax': ['error', ONLY_REEXPORTS, NO_CLASS_NAME, ...NO_DIRECT_TAURI],
     },
   },
 ]);
