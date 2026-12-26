@@ -2,6 +2,7 @@ import type { Schemas } from '@/core/api';
 
 import type { ChargedLine } from './cart';
 import { QUANTITY_DECIMALS } from './cart';
+import type { CreditTerms } from './creditTerms';
 import type { Payment } from './payments';
 
 /**
@@ -18,6 +19,8 @@ export interface SaleDraft {
   total: string;
   /** Cuándo se cobró, según el reloj del dispositivo. */
   occurredAt: Date;
+  /** El plazo de lo que se va a crédito. Solo lo lleva la venta con un pago a crédito. */
+  creditTerms?: CreditTerms;
 }
 
 /**
@@ -33,6 +36,7 @@ export function buildSaleBody({
   payments,
   total,
   occurredAt,
+  creditTerms,
 }: SaleDraft): SaleBody {
   return {
     customer_id: customerId,
@@ -50,5 +54,6 @@ export function buildSaleBody({
       amount: payment.amount,
       reference: payment.reference.trim() || null,
     })),
+    ...(creditTerms ? { credit_terms: creditTerms } : {}),
   };
 }

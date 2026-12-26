@@ -154,6 +154,34 @@ function device({ connected = true }: { connected?: boolean } = {}): TestDatabas
   return db;
 }
 
+/** Una venta de $58.00 ya registrada: $20.00 en efectivo y $38.00 fiados al cliente. */
+function seedCreditSale(db: TestDatabase): void {
+  db.seed('ope_metodo_pago', { id: 'credit', nombre: 'Fiado', ...ACTIVE });
+  seedSale(db, 'sale-c1', 'W-000012', '2026-12-25T18:00:00.000000Z', {
+    id_cliente_fk: 'customer-vip',
+    subtotal: '58.00',
+    total: '58.00',
+    // Lo que se fue a crédito cuenta como pagado: así lo guarda la API.
+    total_pagado: '58.00',
+  });
+  db.seed('ope_venta_pago', {
+    id: 'payment-c1',
+    id_venta_fk: 'sale-c1',
+    id_metodo_pago_fk: 'cash',
+    importe: '20.00',
+    referencia: null,
+    ...ACTIVE,
+  });
+  db.seed('ope_venta_pago', {
+    id: 'payment-c2',
+    id_venta_fk: 'sale-c1',
+    id_metodo_pago_fk: 'credit',
+    importe: '38.00',
+    referencia: null,
+    ...ACTIVE,
+  });
+}
+
 /** Una venta cobrada en este dispositivo que todavía no sube: como la deja el cobro. */
 async function chargeHere(db: TestDatabase, id: string, occurredAt: string): Promise<void> {
   await createRow(db.powerSync, LOCAL_SALES, id, {
@@ -477,6 +505,22 @@ describe('detalle de una venta', () => {
     expect(payments.getByText('SPEI-881')).toBeOnTheScreen();
   });
 
+  it('una venta con pago a crédito muestra con qué se fió, y lo pagado incluye lo fiado', async () => {
+    const db = device();
+    seedCreditSale(db);
+    await renderHistory(db, [VIEW], 'sale-c1');
+
+    expect(await screen.findByRole('heading', { name: 'W-000012' })).toBeOnTheScreen();
+    expect(valueOf('Cliente')).toBe('Prueba');
+    expect(valueOf('Total')).toBe('$58.00');
+    expect(valueOf('Pagado')).toBe('$58.00');
+    const payments = within(screen.getByLabelText('Pagos'));
+    expect(payments.getByText('Efectivo')).toBeOnTheScreen();
+    expect(payments.getByText('$20.00')).toBeOnTheScreen();
+    expect(payments.getByText('Fiado')).toBeOnTheScreen();
+    expect(payments.getByText('$38.00')).toBeOnTheScreen();
+  });
+
   it('no muestra vendedor, dispositivo ni sucursal', async () => {
     await renderHistory(device(), [VIEW], 'sale-t4');
     await screen.findByRole('heading', { name: 'T-000004' });
@@ -670,6 +714,35 @@ describe('cancelación de una venta', () => {
     expect(screen.queryByText(/Se canceló la venta/)).toBeNull();
     // La ventana sigue abierta, con lo capturado.
     expect(screen.getByLabelText(REASON)).toBeOnTheScreen();
+  });
+
+  it('si el crédito de la venta ya tiene abonos, la API no la cancela y aquí se dice por qué', async () => {
+    const CANCEL_C1 = 'POST /sales/sale-c1/cancel/';
+    const db = device();
+    seedCreditSale(db);
+    const api = await renderHistory(db, [VIEW, CANCEL], 'sale-c1', {
+      [CANCEL_C1]: () => ({
+        status: 409,
+        body: {
+          code: 'credito_con_abonos',
+          message: 'El crédito ya tiene abonos: no se puede cancelar.',
+        },
+      }),
+    });
+    await screen.findByRole('heading', { name: 'W-000012' });
+
+    await openCancel('Devolvió la mercancía');
+    await confirmCancel();
+
+    expect(
+      await screen.findByText('El crédito ya tiene abonos: no se puede cancelar.'),
+    ).toBeOnTheScreen();
+    expect(api.requestsTo(CANCEL_C1)).toHaveLength(1);
+    expect(api.requestsTo(CANCEL_C1)[0]?.body).toEqual({ reason: 'Devolvió la mercancía' });
+    // La venta sigue vigente y la ventana abierta, con el motivo capturado.
+    expect(screen.queryByText(/Se canceló la venta/)).toBeNull();
+    expect(screen.getByLabelText(REASON)).toBeOnTheScreen();
+    expect(valueOf('Estado')).toBe('Completada');
   });
 
   it('sin conexión el detalle se ve y el botón sale deshabilitado con su motivo', async () => {

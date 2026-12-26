@@ -1,12 +1,7 @@
+import { PAYMENT_TYPE_CASH, PAYMENT_TYPE_CREDIT } from '@/core/catalogs';
+
 import type { Payment, PaymentMethod } from './payments';
-import {
-  cashSuggestions,
-  chargeable,
-  checkPayments,
-  MAX_PAYMENTS,
-  PAYMENT_TYPE_CASH,
-  PAYMENT_TYPE_CREDIT,
-} from './payments';
+import { cashSuggestions, chargeable, checkPayments, MAX_PAYMENTS, remainderFor } from './payments';
 
 const CARD_TYPE = 2;
 const TRANSFER_TYPE = 3;
@@ -23,14 +18,39 @@ const card = (amount: string): Payment => ({
   amount,
   reference: '',
 });
+const credit = (amount: string): Payment => ({
+  methodId: 'credit',
+  typeId: PAYMENT_TYPE_CREDIT,
+  amount,
+  reference: '',
+});
 
 describe('chargeable', () => {
   const method = (name: string, typeId: number): PaymentMethod => ({ id: name, name, typeId });
 
-  it('deja fuera el crédito, que tiene su propio flujo', () => {
+  it('sin pedirlo deja fuera el crédito: es para quien puede consultar la cuenta del cliente', () => {
     const methods = [method('Fiado', PAYMENT_TYPE_CREDIT), method('Tarjeta', CARD_TYPE)];
 
     expect(chargeable(methods).map(({ name }) => name)).toEqual(['Tarjeta']);
+    expect(chargeable(methods, { credit: false }).map(({ name }) => name)).toEqual(['Tarjeta']);
+  });
+
+  it('con crédito ofrece todas las formas de ese tipo, al final y por nombre', () => {
+    const methods = [
+      method('Fiado', PAYMENT_TYPE_CREDIT),
+      method('Tarjeta', CARD_TYPE),
+      method('Crédito', PAYMENT_TYPE_CREDIT),
+      method('Efectivo', PAYMENT_TYPE_CASH),
+      method('Apartado', CARD_TYPE),
+    ];
+
+    expect(chargeable(methods, { credit: true }).map(({ name }) => name)).toEqual([
+      'Efectivo',
+      'Apartado',
+      'Tarjeta',
+      'Crédito',
+      'Fiado',
+    ]);
   });
 
   it('pone primero el efectivo y lo demás por nombre', () => {
@@ -143,6 +163,58 @@ describe('checkPayments', () => {
       problem: null,
     });
     expect(checkPayments('90071992547409.93', [card('90071992547409.93')]).problem).toBeNull();
+  });
+});
+
+describe('el pago a crédito', () => {
+  it('es lo que falta después de los demás pagos', () => {
+    expect(remainderFor('300.00', [])).toBe('300.00');
+    expect(remainderFor('300.00', [cash('100.00')])).toBe('200.00');
+    expect(remainderFor('300.00', [cash('100.00'), card('199.99')])).toBe('0.01');
+  });
+
+  it('si los demás ya cubren el total, no queda nada que financiar', () => {
+    expect(remainderFor('300.00', [cash('300.00')])).toBe('0.00');
+    expect(remainderFor('300.00', [cash('500.00')])).toBe('0.00');
+  });
+
+  it('cubre el total solo o junto con otros pagos', () => {
+    expect(checkPayments('300.00', [credit('300.00')]).problem).toBeNull();
+    expect(checkPayments('300.00', [cash('100.00'), credit('200.00')])).toEqual({
+      paid: '300.00',
+      missing: '0.00',
+      change: '0.00',
+      problem: null,
+    });
+  });
+
+  it('una venta lleva un solo pago a crédito', () => {
+    const check = checkPayments('300.00', [credit('200.00'), credit('100.00')]);
+
+    expect(check.problem).toBe('creditRepeated');
+    // Va antes que el mínimo: el segundo pago a crédito no tiene importe propio.
+    expect(checkPayments('300.00', [credit('300.00'), credit('0.00')]).problem).toBe(
+      'creditRepeated',
+    );
+  });
+
+  it('con crédito nunca hay cambio, aunque sobre efectivo de donde darlo', () => {
+    // La API lo aceptaría: financiar 150 y devolver 50 en efectivo.
+    expect(checkPayments('300.00', [cash('200.00'), credit('150.00')])).toEqual({
+      paid: '350.00',
+      missing: '0.00',
+      change: '50.00',
+      problem: 'creditWithChange',
+    });
+    expect(checkPayments('300.00', [credit('300.01')]).problem).toBe('creditWithChange');
+  });
+
+  it('si no alcanza, lo primero que se dice es que falta', () => {
+    expect(checkPayments('300.00', [cash('50.00'), credit('200.00')]).problem).toBe('insufficient');
+  });
+
+  it('sin nada que financiar, el pago a crédito no llega al mínimo', () => {
+    expect(checkPayments('300.00', [cash('300.00'), credit('0.00')]).problem).toBe('belowMinimum');
   });
 });
 

@@ -10,7 +10,14 @@ const PHONE_MAX = 20;
 const MAX_CREDIT_RATE = 30;
 const MAX_DISCOUNT = 50;
 /** El crédito, su límite y su tasa, y el VIP con su descuento, los decide el dueño o el gerente. */
-const CONFIGURE_CREDIT = 'clientes.credito.configurar';
+/** El permiso que la API pide para activar o ajustar el crédito de un cliente. */
+export const CONFIGURE_CREDIT = 'clientes.credito.configurar';
+/** Los campos del cliente que deciden su crédito: si puede deber, hasta cuánto y con qué tasa. */
+export const CUSTOMER_CREDIT_FIELDS: readonly string[] = [
+  'credit_enabled',
+  'credit_limit',
+  'credit_rate',
+];
 const VIEW_SALES = 'ventas.venta.ver';
 
 type Customer = Schemas['Customer'];

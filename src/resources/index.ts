@@ -10,6 +10,7 @@ export {
   flattenFieldErrors,
   toFormValues,
   toRequestBody,
+  typedDateToApi,
 } from './formModel';
 export type { FormValues } from './formModel';
 export { ResourceDetailScreen } from './ResourceDetailScreen';
@@ -18,6 +19,8 @@ export { ResourceFormScreen } from './ResourceFormScreen';
 export type { ResourceFormScreenProps } from './ResourceFormScreen';
 export { IMPORT_ACCEPT, ResourceImportScreen } from './ResourceImportScreen';
 export type { ResourceImportScreenProps } from './ResourceImportScreen';
+export { ResourceInlineEdit } from './ResourceInlineEdit';
+export type { ResourceInlineEditProps } from './ResourceInlineEdit';
 export { INITIAL_LIST_VIEW, ResourceListScreen } from './ResourceListScreen';
 export type { ListSelection, ListView, ResourceListScreenProps } from './ResourceListScreen';
 export { defineRelated, defineResource, defineSection, defineSummary } from './types';

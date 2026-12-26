@@ -406,6 +406,7 @@ export const es = {
   'resource.emptySearch': 'Nada coincide con «{search}».',
   'resource.emptyTitle': 'No hay {title}',
   'resource.import': 'Importar',
+  'resource.inlineEditNoPermission': 'No tienes permiso para cambiar estos datos.',
   'resource.importAppliedSummary':
     'Listo: {created} nuevos y {updated} actualizados. Las {failed} filas con error no se guardaron.',
   'resource.importChoose': 'Elegir archivo',
@@ -461,6 +462,10 @@ export const es = {
   'sales.charge.blockedZero': 'No hay nada que cobrar: el total es $0.00.',
   'sales.charge.change': 'Cambio',
   'sales.charge.confirm': 'Cobrar {total}',
+  'sales.charge.creditLate':
+    'La venta quedó guardada en este dispositivo y sigue por subir. El crédito se otorga cuando el servidor la registre; si la rechaza, aparecerá en «Ventas por atender».',
+  'sales.charge.creditWaiting':
+    'Una venta a crédito queda cobrada cuando el servidor la registra y le da folio.',
   'sales.charge.exact': 'Exacto',
   'sales.charge.folio': 'Folio',
   'sales.charge.folioPending': 'Folio pendiente: se asigna al subir la venta',
@@ -476,8 +481,12 @@ export const es = {
   'sales.charge.paid': 'Pagado',
   'sales.charge.payment': 'Pago {number}',
   'sales.charge.problemBelowMinimum': 'Cada pago debe ser de al menos $0.01.',
+  'sales.charge.onCredit': 'A crédito',
   'sales.charge.problemChangeNotFromCash':
     'Solo se da cambio de lo recibido en efectivo: lo demás no puede pasar del total.',
+  'sales.charge.problemCreditRepeated': 'Una venta lleva un solo pago a crédito.',
+  'sales.charge.problemCreditWithChange':
+    'Con un pago a crédito no hay cambio: ajusta los demás pagos.',
   'sales.charge.problemIncomplete': 'Indica la forma de pago y el importe de cada pago.',
   'sales.charge.problemTooMany': 'Una venta admite hasta {max} pagos.',
   'sales.charge.quick': 'Importes rápidos',
@@ -485,6 +494,7 @@ export const es = {
   'sales.charge.reference': 'Referencia',
   'sales.charge.referenceHelp': 'Opcional: la autorización de la terminal o el folio del banco.',
   'sales.charge.registered': 'Venta registrada',
+  'sales.charge.registering': 'Registrando la venta…',
   'sales.charge.rejected':
     'El servidor no registró esta venta: {message} Quedó en las ventas por atender.',
   'sales.charge.removePayment': 'Quitar el pago {number}',
@@ -493,6 +503,44 @@ export const es = {
   'sales.charge.single': 'Un solo pago',
   'sales.charge.split': 'Dividir el pago',
   'sales.charge.title': 'Cobrar',
+  'sales.credit.adjust': 'Ajustar crédito',
+  'sales.credit.amount': 'A crédito',
+  'sales.credit.amountHelp': 'Lo que falta después de los demás pagos.',
+  'sales.credit.askManager': 'Pide a un gerente que active el crédito de este cliente.',
+  'sales.credit.changed':
+    'El crédito del cliente cambió mientras cobrabas. Revísalo antes de cobrar: no se cobró nada.',
+  'sales.credit.configure': 'Configurar crédito',
+  'sales.credit.configureTitle': 'Crédito del cliente',
+  'sales.credit.failed': 'No se pudo consultar el crédito del cliente.',
+  'sales.credit.financed': 'Financiado',
+  'sales.credit.interest': 'Interés ({rate})',
+  'sales.credit.loading': 'Consultando el crédito del cliente…',
+  'sales.credit.needsCustomer': 'Elige un cliente para vender a crédito.',
+  'sales.credit.notEnabled': 'Este cliente no tiene el crédito activo.',
+  'sales.credit.nothingLeft': 'Los demás pagos ya cubren el total: quita el pago a crédito.',
+  'sales.credit.offline':
+    'La venta a crédito necesita conexión. Quita el pago a crédito o espera a que vuelva.',
+  'sales.credit.overLimit':
+    'El crédito de {total} rebasa el límite del cliente: le quedan {available}.',
+  'sales.credit.problemDeadline': 'Escribe la fecha límite como dd/mm/aaaa.',
+  'sales.credit.problemDeadlinePast': 'La fecha límite no puede ser anterior a hoy.',
+  'sales.credit.problemFrequency': 'Indica cada cuándo paga.',
+  'sales.credit.problemPaymentTooSmall':
+    'Son demasiados pagos: cada uno debe ser de al menos $0.01.',
+  'sales.credit.problemPayments': 'Indica el número de pagos, de 1 a {max}.',
+  'sales.credit.problemRate': 'La tasa es 0, o va de {min} % a {max} %.',
+  'sales.credit.rateFixed': 'Es la tasa del cliente. La cambia quien configura su crédito.',
+  'sales.credit.rateHelp':
+    'Fija sobre lo financiado y se cobra una sola vez. Puede ser 0, o de 2 % a 30 %.',
+  'sales.credit.scheduleEqual':
+    '{count} pagos de {amount}: el primero el {first} y el último el {last}.',
+  'sales.credit.scheduleLast':
+    '{count} pagos: {others} de {amount} y el último de {lastAmount}. El primero el {first} y el último el {last}.',
+  'sales.credit.scheduleOne': 'Un pago de {amount} el {date}.',
+  'sales.credit.title': 'Crédito',
+  'sales.credit.total': 'Total del crédito',
+  'sales.credit.unverified':
+    'No se pudo consultar el crédito del cliente: la venta a crédito necesita conexión. No se cobró nada.',
   'sales.device.branch': 'Sucursal',
   'sales.device.linkPending':
     'El dispositivo ya quedó preparado, pero no se pudo ligar tu sesión. Revisa la conexión y reintenta.',

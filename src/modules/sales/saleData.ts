@@ -2,7 +2,9 @@ import type { CommonPowerSyncDatabase } from '@powersync/common';
 import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query';
 import { useEffect, useState } from 'react';
 
-import type { Schemas } from '@/core/api';
+import type { ApiClient, Schemas } from '@/core/api';
+import { ApiError } from '@/core/api';
+import { useApi } from '@/core/auth';
 import type { KeptRejection, LocalTable } from '@/core/sync';
 import {
   createRow,
@@ -14,6 +16,7 @@ import {
   retryRejected,
   unattendedRejections,
   useLocalSource,
+  useSyncStatus,
 } from '@/core/sync';
 import { resourceKeys } from '@/resources';
 
@@ -69,6 +72,10 @@ export const SALES_PATH = '/sales/';
  * cobró (en la columna del total, que al bajar trae el del servidor). Lo que la
  * API rechaza se guarda completo: una venta ya cobrada no puede irse con un aviso.
  *
+ * El plazo de lo que se va a crédito sube anidado con la venta y la API no lo
+ * devuelve con ella: queda en el crédito del cliente. Aquí vive en columnas que
+ * solo existen en el dispositivo, lo que tarda la venta en subir.
+ *
  * Lo demás lo pone el servidor y llega al bajar la venta: el folio, el estado,
  * el desglose del total, la cancelación y, en cada partida, su descripción y
  * sus importes. Solo se lee, para el historial; nunca sube. La tabla se declara
@@ -91,6 +98,21 @@ export const LOCAL_SALES: LocalTable = {
     change: { column: 'cambio', type: 'text' },
     cancelled_at: { column: 'cancelada_en', type: 'text' },
     cancellation_reason: { column: 'motivo_cancelacion', type: 'text' },
+  },
+  writeOnly: {
+    credit_terms: {
+      fields: {
+        term_type_id: { column: 'local_credito_tipo_plazo', type: 'integer' },
+        number_of_payments: {
+          column: 'local_credito_numero_pagos',
+          type: 'integer',
+          omitWhenNull: true,
+        },
+        frequency_id: { column: 'local_credito_frecuencia', type: 'integer', omitWhenNull: true },
+        deadline: { column: 'local_credito_fecha_limite', type: 'text', omitWhenNull: true },
+        rate: { column: 'local_credito_tasa', type: 'text', omitWhenNull: true },
+      },
+    },
   },
   search: ['folio'],
   // La más reciente primero, por el momento en que se cobró.
@@ -392,6 +414,86 @@ export function useCustomerRate(customerId: string | null): string | undefined {
   }
   const { is_vip: isVip, discount_rate: rate } = saved.data ?? {};
   return isVip === true && rate ? rate : NO_DISCOUNT;
+}
+
+/** Ruta de las cuentas de crédito: la de un cliente se pide con su id. */
+const CREDIT_ACCOUNTS_PATH = '/credit-accounts/';
+const NOT_FOUND = 404;
+
+type CreditAccount = Schemas['CreditAccount'];
+
+/**
+ * La cuenta de crédito de un cliente como está ahora en el servidor, o `null` si
+ * no tiene el crédito activo. Lo que debe no baja al dispositivo: solo se sabe
+ * preguntando.
+ */
+export async function readCreditAccount(
+  api: ApiClient,
+  customerId: string,
+): Promise<CreditAccount | null> {
+  try {
+    return await api.get<CreditAccount>(`${CREDIT_ACCOUNTS_PATH}${customerId}/`);
+  } catch (error) {
+    if (error instanceof ApiError && error.status === NOT_FOUND) {
+      return null;
+    }
+    throw error;
+  }
+}
+
+/** Lo que se sabe del crédito del cliente de la venta. */
+export type CreditAccountState =
+  /** No se ha pedido: no hay pago a crédito o no hay cliente. */
+  | { kind: 'idle' }
+  /** Sin conexión no se puede saber lo que debe. */
+  | { kind: 'offline' }
+  | { kind: 'loading' }
+  /** El cliente no tiene el crédito activo. */
+  | { kind: 'notEnabled' }
+  | { kind: 'failed' }
+  | { kind: 'ready'; account: CreditAccount };
+
+export interface CreditAccountQuery {
+  state: CreditAccountState;
+  /** Vuelve a pedir la cuenta, y entrega lo que llegó. */
+  refresh: () => Promise<void>;
+}
+
+/**
+ * La cuenta de crédito del cliente, pedida a la API cada vez que hace falta y
+ * sin guardarla: lo que debía hace un momento no sirve para venderle ahora.
+ */
+export function useCreditAccount(customerId: string | null, wanted: boolean): CreditAccountQuery {
+  const api = useApi();
+  const connected = useSyncStatus()?.connected ?? false;
+  const asked = wanted && customerId !== null;
+  const query = useQuery({
+    queryKey: ['sale-credit-account', customerId],
+    queryFn: () => readCreditAccount(api, customerId as string),
+    enabled: asked && connected,
+    gcTime: 0,
+    staleTime: 0,
+    retry: false,
+  });
+  const refresh = async () => {
+    await query.refetch();
+  };
+  if (!asked) {
+    return { state: { kind: 'idle' }, refresh };
+  }
+  if (!connected) {
+    return { state: { kind: 'offline' }, refresh };
+  }
+  if (query.isFetching || query.isPending) {
+    return { state: { kind: 'loading' }, refresh };
+  }
+  if (query.isError) {
+    return { state: { kind: 'failed' }, refresh };
+  }
+  return {
+    state: query.data ? { kind: 'ready', account: query.data } : { kind: 'notEnabled' },
+    refresh,
+  };
 }
 
 function useRefreshSales(): () => Promise<void> {

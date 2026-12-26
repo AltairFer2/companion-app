@@ -1,5 +1,8 @@
+import { toWriteOnlyPayload } from '@/core/sync/rows';
+
 import type { ChargedLine } from './cart';
 import type { Payment } from './payments';
+import { LOCAL_SALES } from './saleData';
 import { buildSaleBody } from './saleRequest';
 
 const LINES: ChargedLine[] = [
@@ -55,6 +58,27 @@ describe('buildSaleBody', () => {
     ]);
   });
 
+  it('sin pago a crédito no lleva plazo', () => {
+    expect(body()).not.toHaveProperty('credit_terms');
+    expect(body({ creditTerms: undefined })).not.toHaveProperty('credit_terms');
+  });
+
+  it('la venta a crédito lleva su plazo tal como se acordó', () => {
+    const creditTerms = { term_type_id: 1, number_of_payments: 4, frequency_id: 2, rate: '10.00' };
+
+    const sale = body({ customerId: 'customer-vip', creditTerms });
+
+    expect(sale.credit_terms).toEqual(creditTerms);
+    expect(Object.keys(sale).sort()).toEqual([
+      'credit_terms',
+      'customer_id',
+      'expected_total',
+      'lines',
+      'occurred_at',
+      'payments',
+    ]);
+  });
+
   it('lleva al cliente de la venta', () => {
     expect(body({ customerId: 'customer-vip' }).customer_id).toBe('customer-vip');
   });
@@ -85,5 +109,37 @@ describe('buildSaleBody', () => {
     };
 
     expect(body({ payments: [transfer] }).payments[0]?.reference).toBeNull();
+  });
+});
+
+describe('el plazo del crédito que sube con la venta', () => {
+  it('lleva solo lo que se acordó: lo que quedó vacío no viaja como nulo', () => {
+    const byDeadline = {
+      local_credito_tipo_plazo: 2,
+      local_credito_numero_pagos: null,
+      local_credito_frecuencia: null,
+      local_credito_fecha_limite: '2027-01-24',
+      local_credito_tasa: null,
+    };
+    const inPayments = {
+      local_credito_tipo_plazo: 1,
+      local_credito_numero_pagos: 4,
+      local_credito_frecuencia: 1,
+      local_credito_fecha_limite: null,
+      local_credito_tasa: '5.00',
+    };
+
+    expect(toWriteOnlyPayload(LOCAL_SALES.writeOnly, byDeadline)).toEqual({
+      credit_terms: { term_type_id: 2, deadline: '2027-01-24' },
+    });
+    expect(toWriteOnlyPayload(LOCAL_SALES.writeOnly, inPayments)).toEqual({
+      credit_terms: { term_type_id: 1, number_of_payments: 4, frequency_id: 1, rate: '5.00' },
+    });
+  });
+
+  it('una venta sin pago a crédito no lleva plazo', () => {
+    expect(toWriteOnlyPayload(LOCAL_SALES.writeOnly, { local_credito_tipo_plazo: null })).toEqual(
+      {},
+    );
   });
 });

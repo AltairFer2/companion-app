@@ -29,6 +29,7 @@ import {
   WIDE_TEST_WIDTH,
 } from '@/ui/testing/window';
 
+import { CREDIT_RESULT_WAIT } from './ChargeDialog';
 import { useCurrentSale } from './SaleProvider';
 
 const mockRouter = { push: jest.fn(), replace: jest.fn(), back: jest.fn() };
@@ -1708,5 +1709,1127 @@ describe('preparar este dispositivo', () => {
     expect(screen.queryByLabelText(NAME)).toBeNull();
     expect(api.requestsTo(ENROLL)).toHaveLength(0);
     expect(await findButton(SETUP)).toBeOnTheScreen();
+  });
+});
+
+const SEE_CREDIT = 'finanzas.credito.ver';
+const CONFIGURE_CREDIT = 'clientes.credito.configurar';
+const EDIT_CUSTOMERS = 'clientes.cliente.editar';
+const CASHIER = [...SELLER, SEE_CREDIT];
+const MANAGER = [...CASHIER, CONFIGURE_CREDIT, EDIT_CUSTOMERS];
+
+const ACCOUNT = 'GET /credit-accounts/customer-regular/';
+const CUSTOMER = 'GET /customers/customer-regular/';
+const SAVE_CUSTOMER = 'PATCH /customers/customer-regular/';
+
+const REGISTERING = 'Registrando la venta…';
+const NUMBER_OF_PAYMENTS = 'Número de pagos (obligatorio)';
+const FREQUENCY = { name: 'Cada cuándo paga (obligatorio)' };
+const DEADLINE = 'Fecha límite (obligatorio)';
+const RATE = 'Tasa (obligatorio)';
+const WEEKLY = 'Semanal';
+const BY_DEADLINE = 'Fecha límite';
+const CONFIGURE = 'Configurar crédito';
+const ADJUST = 'Ajustar crédito';
+const CAN_BUY_ON_CREDIT = 'Puede comprar a crédito';
+const CREDIT_LIMIT = 'Límite de crédito';
+const CUSTOMER_RATE = 'Tasa de sus créditos';
+const NEEDS_CONNECTION =
+  'La venta a crédito necesita conexión. Quita el pago a crédito o espera a que vuelva.';
+const NOT_ENABLED = 'Este cliente no tiene el crédito activo.';
+const OVER_LIMIT: Rejection = {
+  code: 'limite_de_credito_excedido',
+  message: 'El crédito de $63.80 rebasa el límite de Luis Normal: le quedan $60.00.',
+};
+
+/**
+ * La API con el crédito de un cliente: si puede deber, hasta cuánto, con qué
+ * tasa y cuánto debe ya. La cuenta se contesta con lo que haya en ese momento.
+ */
+class CreditDesk {
+  enabled = true;
+  limit = '1000.00';
+  rate = '10.00';
+  balance = '0.00';
+  version = 3;
+  /** La consulta de la cuenta falla como cuando no hay red. */
+  unreachable = false;
+
+  private customer() {
+    return {
+      id: 'customer-regular',
+      version: this.version,
+      name: REGULAR,
+      is_vip: false,
+      discount_rate: '0.00',
+      credit_enabled: this.enabled,
+      credit_limit: this.limit,
+      credit_rate: this.rate,
+    };
+  }
+
+  readonly routes: Record<string, FakeHandler> = {
+    'GET /catalogs/': () => ({
+      body: {
+        units: [{ id: 1, key: 'pieza', name: 'Pieza', abbreviation: 'pza' }],
+        credit_term_types: [
+          { id: 1, key: 'pagos', name: 'En pagos' },
+          { id: 2, key: 'fecha_limite', name: BY_DEADLINE },
+        ],
+        payment_frequencies: [
+          { id: 1, key: 'semanal', name: WEEKLY },
+          { id: 2, key: 'quincenal', name: 'Quincenal' },
+          { id: 3, key: 'mensual', name: 'Mensual' },
+        ],
+      },
+    }),
+    [ACCOUNT]: () => {
+      if (this.unreachable) {
+        throw new TypeError('Network request failed');
+      }
+      if (!this.enabled) {
+        return { status: 404, body: { code: 'no_encontrado', message: 'No encontrado.' } };
+      }
+      const limited = Number(this.limit) > 0;
+      return {
+        body: {
+          id: 'customer-regular',
+          name: REGULAR,
+          credit_limit: this.limit,
+          credit_rate: this.rate,
+          active_credits: Number(this.balance) > 0 ? 1 : 0,
+          balance: this.balance,
+          available: limited ? (Number(this.limit) - Number(this.balance)).toFixed(2) : null,
+        },
+      };
+    },
+    [CUSTOMER]: () => ({ body: this.customer() }),
+    [SAVE_CUSTOMER]: ({ body }) => {
+      const sent = body as {
+        credit_enabled?: boolean;
+        credit_limit?: string;
+        credit_rate?: string;
+      };
+      this.enabled = sent.credit_enabled ?? this.enabled;
+      this.limit = sent.credit_limit ?? this.limit;
+      this.rate = sent.credit_rate ?? this.rate;
+      this.version += 1;
+      return { body: this.customer() };
+    },
+  };
+}
+
+async function chooseCustomer(): Promise<void> {
+  await fireEvent.press(screen.getByRole('combobox', { name: 'Cliente' }));
+  await fireEvent.press(await screen.findByRole('radio', { name: REGULAR }));
+  await waitFor(() => expect(button(OPEN)).toBeEnabled());
+}
+
+/** Abre el cobro del cuaderno, con el cliente elegido, y toca la forma de pago a crédito. */
+async function openOnCredit({ customer = true } = {}): Promise<void> {
+  await addNotebook();
+  if (customer) {
+    await chooseCustomer();
+  }
+  await fireEvent.press(button(OPEN));
+  await waitFor(() => expect(button(CONFIRM)).toBeEnabled());
+  await fireEvent.press(screen.getByRole('checkbox', { name: CREDIT }));
+}
+
+/** Acuerda el plazo en pagos: cuántos y cada cuándo. */
+async function agreePayments(count: string, frequency = WEEKLY): Promise<void> {
+  await fireEvent.changeText(await screen.findByLabelText(NUMBER_OF_PAYMENTS), count);
+  await fireEvent.press(screen.getByRole('combobox', FREQUENCY));
+  await fireEvent.press(await screen.findByRole('radio', { name: frequency }));
+}
+
+/** Acuerda el plazo con una sola fecha límite. */
+async function agreeDeadline(date: string): Promise<void> {
+  await fireEvent.press(await screen.findByRole('radio', { name: BY_DEADLINE }));
+  await fireEvent.changeText(await screen.findByLabelText(DEADLINE), date);
+}
+
+const expectPreview = async (financed: string, interest: string, total: string) => {
+  await waitFor(() => expect(screen.getByTestId('credit-total')).toHaveTextContent(total));
+  expect(screen.getByTestId('credit-financed')).toHaveTextContent(financed);
+  expect(screen.getByTestId('credit-interest')).toHaveTextContent(interest);
+};
+
+const blocked = () => screen.findByTestId('credit-blocked');
+/** Los avisos llevan su icono, y algunos su botón: se compara lo que dicen. */
+const PART = { exact: false };
+
+/** Lo único falso del reloj es el día: las esperas y los temporizadores siguen siendo reales. */
+function setToday(today: Date): void {
+  jest.useFakeTimers({
+    now: today,
+    doNotFake: [
+      'cancelAnimationFrame',
+      'cancelIdleCallback',
+      'clearImmediate',
+      'clearInterval',
+      'clearTimeout',
+      'hrtime',
+      'nextTick',
+      'performance',
+      'queueMicrotask',
+      'requestAnimationFrame',
+      'requestIdleCallback',
+      'setImmediate',
+      'setInterval',
+      'setTimeout',
+    ],
+  });
+}
+
+describe('cobro a crédito', () => {
+  afterEach(() => {
+    jest.useRealTimers();
+  });
+
+  describe('a quién se le ofrece', () => {
+    it('quien ve los créditos lo tiene al final de las formas de pago', async () => {
+      const desk = new CreditDesk();
+      await renderShop(shop(), desk.routes, { permissions: CASHIER });
+      await openCharge();
+
+      const methods = within(screen.getByTestId('charge-methods')).getAllByRole('checkbox');
+
+      expect(methods.map((method) => method.props.accessibilityLabel)).toEqual([
+        CASH,
+        CARD,
+        TRANSFER,
+        CREDIT,
+      ]);
+      // Lo que queda listo al abrir sigue siendo el efectivo.
+      expect(screen.getByRole('checkbox', { name: CASH })).toBeChecked();
+      expect(screen.queryByTestId('charge-credit')).toBeNull();
+    });
+
+    it('ofrece todas las formas de pago a crédito del negocio', async () => {
+      const desk = new CreditDesk();
+      const methods: [string, number][] = [...ALL_METHODS, ['Apartado', CREDIT_TYPE]];
+      await renderShop(shop({ methods }), desk.routes, { permissions: CASHIER });
+      await openCharge();
+
+      const offered = within(screen.getByTestId('charge-methods')).getAllByRole('checkbox');
+
+      expect(offered.map((method) => method.props.accessibilityLabel)).toEqual([
+        CASH,
+        CARD,
+        TRANSFER,
+        'Apartado',
+        CREDIT,
+      ]);
+    });
+
+    it('sin cliente elegido dice que hace falta, no consulta nada y no deja cobrar', async () => {
+      const desk = new CreditDesk();
+      const db = shop();
+      const { api } = await renderShop(db, desk.routes, { permissions: CASHIER });
+
+      await openOnCredit({ customer: false });
+
+      expect(await blocked()).toHaveTextContent('Elige un cliente para vender a crédito.', PART);
+      expect(button(CONFIRM)).toBeDisabled();
+      // Sin cliente no hay cuenta que pedir, ni a esa ruta ni a ninguna parecida.
+      expect(
+        api.requests.filter((request) => request.path.startsWith('/credit-accounts/')),
+      ).toHaveLength(0);
+      // Volver al efectivo deja cobrar como siempre.
+      await fireEvent.press(screen.getByRole('checkbox', { name: CASH }));
+      expect(screen.queryByTestId('charge-credit')).toBeNull();
+      expect(button(CONFIRM)).toBeEnabled();
+    });
+
+    it('si el negocio solo cobra a crédito, quien ve los créditos sí puede cobrar', async () => {
+      const desk = new CreditDesk();
+      await renderShop(shop({ methods: [[CREDIT, CREDIT_TYPE]] }), desk.routes, {
+        permissions: CASHIER,
+      });
+      await addNotebook();
+      await chooseCustomer();
+      await fireEvent.press(button(OPEN));
+
+      expect(await screen.findByTestId('credit-limit')).toHaveTextContent('$1,000.00');
+      expect(screen.getByRole('checkbox', { name: CREDIT })).toBeChecked();
+    });
+  });
+
+  describe('la cuenta del cliente', () => {
+    it('al elegir el crédito pide la cuenta a la API y dice límite, lo que debe y lo que le queda', async () => {
+      const desk = new CreditDesk();
+      desk.balance = '250.00';
+      const { api } = await renderShop(shop(), desk.routes, { permissions: CASHIER });
+      await addNotebook();
+      await chooseCustomer();
+      await fireEvent.press(button(OPEN));
+      await waitFor(() => expect(button(CONFIRM)).toBeEnabled());
+      // Mientras no se elige el crédito no se le pregunta nada a la API.
+      expect(api.requestsTo(ACCOUNT)).toHaveLength(0);
+
+      await fireEvent.press(screen.getByRole('checkbox', { name: CREDIT }));
+
+      expect(await screen.findByTestId('credit-limit')).toHaveTextContent('$1,000.00');
+      expect(screen.getByTestId('credit-balance')).toHaveTextContent('$250.00');
+      expect(screen.getByTestId('credit-available')).toHaveTextContent('$750.00');
+      expect(api.requestsTo(ACCOUNT)).toHaveLength(1);
+      // Falta acordar el plazo: todavía no se cobra.
+      expect(button(CONFIRM)).toBeDisabled();
+    });
+
+    it('cada vez que se elige el crédito la cuenta se pide de nuevo: no se guarda', async () => {
+      const desk = new CreditDesk();
+      const { api } = await renderShop(shop(), desk.routes, { permissions: CASHIER });
+      await openOnCredit();
+      expect(await screen.findByTestId('credit-balance')).toHaveTextContent('$0.00');
+
+      await fireEvent.press(screen.getByRole('checkbox', { name: CASH }));
+      desk.balance = '400.00';
+      await fireEvent.press(screen.getByRole('checkbox', { name: CREDIT }));
+
+      await waitFor(() =>
+        expect(screen.getByTestId('credit-balance')).toHaveTextContent('$400.00'),
+      );
+      expect(api.requestsTo(ACCOUNT)).toHaveLength(2);
+    });
+
+    it('un límite en cero es «Sin límite»', async () => {
+      const desk = new CreditDesk();
+      desk.limit = '0.00';
+      await renderShop(shop(), desk.routes, { permissions: CASHIER });
+
+      await openOnCredit();
+
+      expect(await screen.findByTestId('credit-limit')).toHaveTextContent('Sin límite');
+      expect(screen.getByTestId('credit-available')).toHaveTextContent('Sin límite');
+    });
+
+    it('si la consulta falla lo dice y deja intentarla otra vez', async () => {
+      const desk = new CreditDesk();
+      desk.unreachable = true;
+      const { api } = await renderShop(shop(), desk.routes, { permissions: CASHIER });
+      await openOnCredit();
+
+      expect(await blocked()).toHaveTextContent(
+        'No se pudo consultar el crédito del cliente.',
+        PART,
+      );
+      expect(button(CONFIRM)).toBeDisabled();
+
+      desk.unreachable = false;
+      await fireEvent.press(within(await blocked()).getByRole('button', { name: RETRY }));
+
+      expect(await screen.findByTestId('credit-limit')).toHaveTextContent('$1,000.00');
+      expect(api.requestsTo(ACCOUNT)).toHaveLength(2);
+    });
+  });
+
+  describe('cliente sin crédito activo', () => {
+    it('quien no configura el crédito ve a quién pedírselo y no puede cobrar', async () => {
+      const desk = new CreditDesk();
+      desk.enabled = false;
+      await renderShop(shop(), desk.routes, { permissions: CASHIER });
+
+      await openOnCredit();
+
+      expect(await blocked()).toHaveTextContent(
+        `${NOT_ENABLED} Pide a un gerente que active el crédito de este cliente.`,
+        PART,
+      );
+      expect(screen.queryByRole('button', { name: CONFIGURE })).toBeNull();
+      expect(button(CONFIRM)).toBeDisabled();
+    });
+
+    it('quien lo configura lo activa en la misma ventana, y el cobro conserva carrito y pagos', async () => {
+      const desk = new CreditDesk();
+      desk.enabled = false;
+      desk.limit = '0.00';
+      desk.rate = '0.00';
+      const db = shop();
+      const { api } = await renderShop(db, desk.routes, { permissions: MANAGER });
+      await addNotebook();
+      await chooseCustomer();
+      await fireEvent.press(button(OPEN));
+      await waitFor(() => expect(button(CONFIRM)).toBeEnabled());
+      await fireEvent.press(button(SPLIT));
+      await typeAmount(1, RECEIVED, '20');
+      await fireEvent.press(button(ADD_PAYMENT));
+      await chooseMethod(2, CREDIT);
+      expect(await blocked()).toHaveTextContent(NOT_ENABLED, PART);
+
+      await fireEvent.press(button(CONFIGURE));
+
+      // Es la misma ventana, con los campos de crédito del cliente y nada más.
+      expect(await screen.findByText('Crédito del cliente')).toBeOnTheScreen();
+      expect(screen.queryByTestId('charge-confirm')).toBeNull();
+      expect(screen.queryByLabelText('Nombre (obligatorio)')).toBeNull();
+      await fireEvent(
+        await screen.findByRole('switch', { name: CAN_BUY_ON_CREDIT }),
+        'valueChange',
+        true,
+      );
+      await fireEvent.changeText(await screen.findByLabelText(CREDIT_LIMIT), '500');
+      await fireEvent.changeText(screen.getByLabelText(CUSTOMER_RATE), '10');
+      await fireEvent.press(button('Guardar'));
+
+      // De vuelta en el cobro, con lo capturado y la cuenta recién configurada.
+      expect(await screen.findByTestId('credit-limit')).toHaveTextContent('$500.00');
+      expect(api.requestsTo(SAVE_CUSTOMER).map((request) => request.body)).toEqual([
+        { credit_enabled: true, credit_limit: '500.00', credit_rate: '10.00', version: 3 },
+      ]);
+      expect(
+        within(screen.getByTestId('charge-payment-1')).getByLabelText(RECEIVED),
+      ).toHaveDisplayValue('20.00');
+      expect(screen.getByTestId('charge-credit-amount')).toHaveTextContent('$38.00');
+      expect(screen.getByTestId('sale-total')).toHaveTextContent('$58.00');
+      expect(screen.getByLabelText(RATE)).toHaveDisplayValue('10');
+      expect(db.queued).toHaveLength(0);
+    });
+
+    it('cancelar la configuración regresa al cobro sin cambiar nada', async () => {
+      const desk = new CreditDesk();
+      desk.enabled = false;
+      const { api } = await renderShop(shop(), desk.routes, { permissions: MANAGER });
+      await openOnCredit();
+      await fireEvent.press(await findButton(CONFIGURE));
+      await screen.findByRole('switch', { name: CAN_BUY_ON_CREDIT });
+
+      await fireEvent.press(button('Cancelar'));
+
+      expect(await blocked()).toHaveTextContent(NOT_ENABLED, PART);
+      expect(screen.getByRole('checkbox', { name: CREDIT })).toBeChecked();
+      expect(api.requestsTo(SAVE_CUSTOMER)).toHaveLength(0);
+    });
+
+    it('quien configura también ajusta el crédito de un cliente que ya lo tiene', async () => {
+      const desk = new CreditDesk();
+      desk.limit = '60.00';
+      await renderShop(shop(), desk.routes, { permissions: MANAGER });
+      await openOnCredit();
+      await agreePayments('4');
+      await fireEvent.changeText(await screen.findByLabelText(RATE), '5');
+      expect(await screen.findByTestId('credit-over-limit')).toBeOnTheScreen();
+
+      await fireEvent.press(button(ADJUST));
+      await fireEvent.changeText(await screen.findByLabelText(CREDIT_LIMIT), '200');
+      await fireEvent.changeText(screen.getByLabelText(CUSTOMER_RATE), '12');
+      await fireEvent.press(button('Guardar'));
+
+      expect(await screen.findByTestId('credit-limit')).toHaveTextContent('$200.00');
+      // La tasa escrita para esta venta deja su lugar a la que el cliente tiene ahora.
+      expect(screen.getByLabelText(RATE)).toHaveDisplayValue('12');
+      await expectPreview('$58.00', '$6.96', '$64.96');
+      // El plazo acordado sigue ahí, y ahora sí cabe.
+      expect(screen.getByLabelText(NUMBER_OF_PAYMENTS)).toHaveDisplayValue('4');
+      await waitFor(() => expect(screen.queryByTestId('credit-over-limit')).toBeNull());
+      await waitFor(() => expect(button(CONFIRM)).toBeEnabled());
+    });
+
+    it('quien no configura no tiene cómo ajustar el crédito', async () => {
+      const desk = new CreditDesk();
+      await renderShop(shop(), desk.routes, { permissions: CASHIER });
+
+      await openOnCredit();
+
+      expect(await screen.findByTestId('credit-limit')).toBeOnTheScreen();
+      expect(screen.queryByRole('button', { name: ADJUST })).toBeNull();
+      expect(screen.queryByRole('button', { name: CONFIGURE })).toBeNull();
+    });
+  });
+
+  describe('lo que se va a deber', () => {
+    it('antes de cobrar dice lo financiado, el interés, el total y el calendario de pagos', async () => {
+      setToday(new Date(2027, 0, 2, 10, 30));
+      const desk = new CreditDesk();
+      await renderShop(shop(), desk.routes, { permissions: CASHIER });
+      await openOnCredit();
+      // Sin plazo no hay nada que mostrar, y dice qué falta.
+      expect(await screen.findByTestId('credit-problem')).toHaveTextContent(
+        'Indica el número de pagos, de 1 a 60.',
+        PART,
+      );
+      expect(screen.queryByTestId('credit-preview')).toBeNull();
+
+      await agreePayments('4');
+
+      await expectPreview('$58.00', '$5.80', '$63.80');
+      expect(screen.getByText('Interés (10 %)')).toBeOnTheScreen();
+      expect(screen.getByTestId('credit-schedule')).toHaveTextContent(
+        '4 pagos de $15.95: el primero el 09/01/2027 y el último el 30/01/2027.',
+      );
+      expect(screen.queryByTestId('credit-problem')).toBeNull();
+      expect(button(CONFIRM)).toBeEnabled();
+    });
+
+    it('los centavos que no se reparten parejo van en el último pago', async () => {
+      setToday(new Date(2027, 0, 31, 9));
+      const desk = new CreditDesk();
+      await renderShop(shop(), desk.routes, { permissions: CASHIER });
+      await openOnCredit();
+
+      await agreePayments('3', 'Mensual');
+
+      await expectPreview('$58.00', '$5.80', '$63.80');
+      // Mensual desde un día 31: cae en el último día de los meses más cortos.
+      expect(screen.getByTestId('credit-schedule')).toHaveTextContent(
+        '3 pagos: 2 de $21.26 y el último de $21.28. El primero el 28/02/2027 y el último el 30/04/2027.',
+      );
+    });
+
+    it('con fecha límite es un solo pago ese día, y no acepta una fecha pasada ni mal escrita', async () => {
+      setToday(new Date(2027, 0, 2, 10, 30));
+      const desk = new CreditDesk();
+      await renderShop(shop(), desk.routes, { permissions: CASHIER });
+      await openOnCredit();
+
+      await agreeDeadline('15/02');
+      expect(await screen.findByTestId('credit-problem')).toHaveTextContent(
+        'Escribe la fecha límite como dd/mm/aaaa.',
+        PART,
+      );
+      expect(button(CONFIRM)).toBeDisabled();
+
+      await fireEvent.changeText(screen.getByLabelText(DEADLINE), '01/01/2027');
+      expect(await screen.findByTestId('credit-problem')).toHaveTextContent(
+        'La fecha límite no puede ser anterior a hoy.',
+        PART,
+      );
+      expect(button(CONFIRM)).toBeDisabled();
+
+      await fireEvent.changeText(screen.getByLabelText(DEADLINE), '15/02/2027');
+      await expectPreview('$58.00', '$5.80', '$63.80');
+      expect(screen.getByTestId('credit-schedule')).toHaveTextContent(
+        'Un pago de $63.80 el 15/02/2027.',
+      );
+      expect(button(CONFIRM)).toBeEnabled();
+    });
+
+    it('lo que rebasa el límite contando el interés no se cobra, y dice cuánto le queda', async () => {
+      const desk = new CreditDesk();
+      // Los $58.00 caben en $60.00; con su interés de $5.80 ya no.
+      desk.limit = '60.00';
+      const db = shop();
+      await renderShop(db, desk.routes, { permissions: CASHIER });
+      await openOnCredit();
+
+      await agreePayments('4');
+
+      expect(await screen.findByTestId('credit-over-limit')).toHaveTextContent(
+        'El crédito de $63.80 rebasa el límite del cliente: le quedan $60.00.',
+        PART,
+      );
+      expect(button(CONFIRM)).toBeDisabled();
+      await fireEvent.press(screen.getByTestId('charge-confirm'));
+      expect(db.queued).toHaveLength(0);
+    });
+
+    it('lo que llega justo al límite sí se cobra', async () => {
+      const desk = new CreditDesk();
+      desk.limit = '63.80';
+      await renderShop(shop(), desk.routes, { permissions: CASHIER });
+      await openOnCredit();
+
+      await agreePayments('4');
+
+      await expectPreview('$58.00', '$5.80', '$63.80');
+      expect(screen.queryByTestId('credit-over-limit')).toBeNull();
+      expect(button(CONFIRM)).toBeEnabled();
+    });
+
+    it('lo que el cliente ya debe cuenta contra su límite', async () => {
+      const desk = new CreditDesk();
+      desk.limit = '100.00';
+      desk.balance = '40.00';
+      await renderShop(shop(), desk.routes, { permissions: CASHIER });
+      await openOnCredit();
+
+      await agreePayments('4');
+
+      expect(await screen.findByTestId('credit-over-limit')).toHaveTextContent(
+        'El crédito de $63.80 rebasa el límite del cliente: le quedan $60.00.',
+        PART,
+      );
+      expect(button(CONFIRM)).toBeDisabled();
+    });
+  });
+
+  describe('la tasa', () => {
+    it('quien no configura el crédito cobra con la tasa del cliente, fija, y la venta no lleva tasa', async () => {
+      const server = new SaleServer();
+      const desk = new CreditDesk();
+      const db = shop();
+      await renderShop(db, { ...desk.routes, [UPLOAD]: server.route }, { permissions: CASHIER });
+      await openOnCredit();
+
+      expect(await screen.findByTestId('credit-rate')).toHaveTextContent('10 %');
+      expect(screen.queryByLabelText(RATE)).toBeNull();
+      expect(
+        screen.getByText('Es la tasa del cliente. La cambia quien configura su crédito.'),
+      ).toBeOnTheScreen();
+
+      await agreePayments('4');
+      await waitFor(() => expect(button(CONFIRM)).toBeEnabled());
+      await confirm();
+      expect(await screen.findByText(REGISTERING)).toBeOnTheScreen();
+
+      const [sale] = await queuedOperations(db);
+      expect(sale?.payload?.credit_terms).toEqual({
+        term_type_id: 1,
+        number_of_payments: 4,
+        frequency_id: 1,
+      });
+    });
+
+    it('quien lo configura puede cambiarla para esta venta, y viaja con ella', async () => {
+      const desk = new CreditDesk();
+      const db = shop();
+      await renderShop(db, desk.routes, { permissions: MANAGER });
+      await openOnCredit();
+      await agreePayments('4');
+      expect(await screen.findByLabelText(RATE)).toHaveDisplayValue('10');
+      await expectPreview('$58.00', '$5.80', '$63.80');
+
+      await fireEvent.changeText(screen.getByLabelText(RATE), '5');
+
+      await expectPreview('$58.00', '$2.90', '$60.90');
+      await confirm();
+      expect(await screen.findByText(REGISTERING)).toBeOnTheScreen();
+      const [sale] = await queuedOperations(db);
+      expect(sale?.payload?.credit_terms).toEqual({
+        term_type_id: 1,
+        number_of_payments: 4,
+        frequency_id: 1,
+        rate: '5.00',
+      });
+    });
+
+    it('sin cambiarla, quien configura manda la tasa del cliente', async () => {
+      const desk = new CreditDesk();
+      const db = shop();
+      await renderShop(db, desk.routes, { permissions: MANAGER });
+      await openOnCredit();
+      await agreePayments('2');
+      await expectPreview('$58.00', '$5.80', '$63.80');
+
+      await confirm();
+
+      expect(await screen.findByText(REGISTERING)).toBeOnTheScreen();
+      const [sale] = await queuedOperations(db);
+      expect(sale?.payload?.credit_terms).toMatchObject({ number_of_payments: 2, rate: '10.00' });
+    });
+
+    it('una tasa que la API no acepta no deja cobrar', async () => {
+      const desk = new CreditDesk();
+      await renderShop(shop(), desk.routes, { permissions: MANAGER });
+      await openOnCredit();
+      await agreePayments('4');
+      await expectPreview('$58.00', '$5.80', '$63.80');
+
+      // Entre 0 y 2 % no hay tasa válida.
+      await fireEvent.changeText(screen.getByLabelText(RATE), '1');
+
+      expect(await screen.findByTestId('credit-problem')).toHaveTextContent(
+        'La tasa es 0, o va de 2 % a 30 %.',
+        PART,
+      );
+      expect(screen.queryByTestId('credit-preview')).toBeNull();
+      expect(button(CONFIRM)).toBeDisabled();
+
+      await fireEvent.changeText(screen.getByLabelText(RATE), '0');
+      await expectPreview('$58.00', '$0.00', '$58.00');
+      expect(button(CONFIRM)).toBeEnabled();
+    });
+  });
+
+  describe('la venta a crédito', () => {
+    it('toda a crédito: espera al servidor, y con el folio queda registrada', async () => {
+      const server = new SaleServer();
+      const desk = new CreditDesk();
+      const db = shop();
+      const { api } = await renderShop(
+        db,
+        { ...desk.routes, [UPLOAD]: server.route },
+        { permissions: CASHIER },
+      );
+      await openOnCredit();
+      await agreePayments('4');
+      await waitFor(() => expect(button(CONFIRM)).toBeEnabled());
+
+      await confirm();
+
+      // Guardada, pero todavía no cobrada: el crédito lo otorga el servidor.
+      expect(await screen.findByText(REGISTERING)).toBeOnTheScreen();
+      expect(screen.queryByText(CHARGED)).toBeNull();
+      expect(screen.getByTestId('charge-folio')).toHaveTextContent(
+        'Una venta a crédito queda cobrada cuando el servidor la registra y le da folio.',
+      );
+      expect(screen.getByTestId('charge-total')).toHaveTextContent('$58.00');
+      expect(screen.getByTestId('charge-on-credit')).toHaveTextContent('$58.00');
+      expect(screen.getByTestId('charge-change')).toHaveTextContent('$0.00');
+      // Mientras espera no se sigue a otra venta ni se cierra la ventana.
+      expect(button(NEW_SALE)).toBeDisabled();
+      expect(button(NEW_SALE)).toBeBusy();
+      expect(screen.queryByRole('button', { name: 'Cerrar' })).toBeNull();
+      // La cuenta se consultó al elegir el crédito y otra vez justo antes de guardar.
+      expect(api.requestsTo(ACCOUNT)).toHaveLength(2);
+      expect(api.requestsTo(SALES)).toHaveLength(0);
+
+      await upload(db);
+
+      const [operation, ...others] = server.requests[0] ?? [];
+      expect(others).toEqual([]);
+      expect(operation).toMatchObject({
+        table: 'ope_venta',
+        action: 'create',
+        payload: {
+          customer_id: 'customer-regular',
+          expected_total: '58.00',
+          payments: [{ payment_method: 'method-fiado', amount: '58.00' }],
+          credit_terms: { term_type_id: 1, number_of_payments: 4, frequency_id: 1 },
+        },
+      });
+      // Subió, pero mientras no baja con folio sigue esperando.
+      expect(screen.getByText(REGISTERING)).toBeOnTheScreen();
+
+      await server.download(db);
+
+      await waitFor(() => expect(screen.getByTestId('charge-folio')).toHaveTextContent('A-000001'));
+      expect(screen.getByText(REGISTERED)).toBeOnTheScreen();
+      expect(screen.queryByText(REGISTERING)).toBeNull();
+      expect(button(NEW_SALE)).toBeEnabled();
+      await fireEvent.press(button(NEW_SALE));
+      expect(screen.getByText(EMPTY_CART)).toBeOnTheScreen();
+      expect(screen.queryByTestId('sales-unattended')).toBeNull();
+    });
+
+    it('con fecha límite, la venta lleva esa fecha como la espera la API', async () => {
+      setToday(new Date(2027, 0, 2, 10, 30));
+      const desk = new CreditDesk();
+      const db = shop();
+      await renderShop(db, desk.routes, { permissions: CASHIER });
+      await openOnCredit();
+      await agreeDeadline('15/02/2027');
+      await waitFor(() => expect(button(CONFIRM)).toBeEnabled());
+
+      await confirm();
+
+      expect(await screen.findByText(REGISTERING)).toBeOnTheScreen();
+      const [sale] = await queuedOperations(db);
+      expect(sale?.payload?.credit_terms).toEqual({ term_type_id: 2, deadline: '2027-02-15' });
+    });
+
+    it('mixta: lo que no se paga con lo demás es lo que se fía, y el interés es solo de eso', async () => {
+      const server = new SaleServer();
+      const desk = new CreditDesk();
+      const db = shop();
+      await renderShop(db, { ...desk.routes, [UPLOAD]: server.route }, { permissions: CASHIER });
+      await addNotebook();
+      await chooseCustomer();
+      await fireEvent.press(button(OPEN));
+      await waitFor(() => expect(button(CONFIRM)).toBeEnabled());
+      await fireEvent.press(button(SPLIT));
+      await typeAmount(1, RECEIVED, '20');
+      await fireEvent.press(button(ADD_PAYMENT));
+      await chooseMethod(2, CREDIT);
+
+      // Lo fiado no se captura: es lo que falta, y no lleva referencia.
+      const second = within(screen.getByTestId('charge-payment-2'));
+      expect(screen.getByTestId('charge-credit-amount')).toHaveTextContent('$38.00');
+      expect(second.queryByLabelText(AMOUNT)).toBeNull();
+      expect(second.queryByLabelText(REFERENCE)).toBeNull();
+      await agreePayments('3');
+      await expectPreview('$38.00', '$3.80', '$41.80');
+
+      await typeAmount(1, RECEIVED, '28');
+      // Al cambiar lo recibido cambia lo que se fía, y con ello el interés.
+      await waitFor(() =>
+        expect(screen.getByTestId('charge-credit-amount')).toHaveTextContent('$30.00'),
+      );
+      await expectPreview('$30.00', '$3.00', '$33.00');
+      expect(screen.getByTestId('charge-paid')).toHaveTextContent('$58.00');
+      expect(screen.getByTestId('charge-change')).toHaveTextContent('$0.00');
+
+      await confirm();
+
+      expect(await screen.findByText(REGISTERING)).toBeOnTheScreen();
+      expect(screen.getByTestId('charge-on-credit')).toHaveTextContent('$30.00');
+      await upload(db);
+      expect(server.requests[0]?.[0]?.payload).toMatchObject({
+        expected_total: '58.00',
+        payments: [
+          { payment_method: 'method-efectivo', amount: '28.00' },
+          { payment_method: 'method-fiado', amount: '30.00' },
+        ],
+        credit_terms: { term_type_id: 1, number_of_payments: 3, frequency_id: 1 },
+      });
+      await server.download(db);
+      expect(await screen.findByText(REGISTERED)).toBeOnTheScreen();
+    });
+
+    it('una venta lleva un solo pago a crédito: a los demás pagos no se les ofrece', async () => {
+      const desk = new CreditDesk();
+      await renderShop(shop(), desk.routes, { permissions: CASHIER });
+      await addNotebook();
+      await chooseCustomer();
+      await fireEvent.press(button(OPEN));
+      await waitFor(() => expect(button(CONFIRM)).toBeEnabled());
+      await fireEvent.press(button(SPLIT));
+      await typeAmount(1, RECEIVED, '20');
+      await fireEvent.press(button(ADD_PAYMENT));
+      await chooseMethod(2, CREDIT);
+      await fireEvent.press(button(ADD_PAYMENT));
+
+      const third = within(screen.getByTestId('charge-payment-3'));
+      await fireEvent.press(third.getByRole('combobox', METHOD_FIELD));
+
+      expect(await screen.findByRole('radio', { name: CARD })).toBeOnTheScreen();
+      expect(screen.queryByRole('radio', { name: CREDIT })).toBeNull();
+    });
+
+    it('con crédito no se da cambio: si lo demás ya cubre el total, hay que quitar el pago a crédito', async () => {
+      const desk = new CreditDesk();
+      const db = shop();
+      await renderShop(db, desk.routes, { permissions: CASHIER });
+      await addNotebook();
+      await chooseCustomer();
+      await fireEvent.press(button(OPEN));
+      await waitFor(() => expect(button(CONFIRM)).toBeEnabled());
+      await fireEvent.press(button(SPLIT));
+      await fireEvent.press(button(ADD_PAYMENT));
+      await chooseMethod(2, CREDIT);
+
+      await typeAmount(1, RECEIVED, '100');
+
+      expect(
+        await screen.findByText('Los demás pagos ya cubren el total: quita el pago a crédito.'),
+      ).toBeOnTheScreen();
+      expect(screen.getByTestId('charge-credit-amount')).toHaveTextContent('$0.00');
+      expect(button(CONFIRM)).toBeDisabled();
+      await fireEvent.press(screen.getByTestId('charge-confirm'));
+      expect(db.queued).toHaveLength(0);
+    });
+
+    it('un doble toque consulta, guarda y manda una sola venta a crédito', async () => {
+      const desk = new CreditDesk();
+      const db = shop();
+      const { api } = await renderShop(db, desk.routes, { permissions: CASHIER });
+      await openOnCredit();
+      await agreePayments('4');
+      await waitFor(() => expect(button(CONFIRM)).toBeEnabled());
+      const write = jest.spyOn(db, 'writeTransaction');
+
+      const { onClick } = button(CONFIRM).props as { onClick: (event: object) => void };
+      await act(async () => {
+        onClick({});
+        onClick({});
+      });
+
+      expect(await screen.findByText(REGISTERING)).toBeOnTheScreen();
+      expect(write).toHaveBeenCalledTimes(1);
+      expect(api.requestsTo(ACCOUNT)).toHaveLength(2);
+      expect(await db.getAll('SELECT id FROM "ope_venta"')).toHaveLength(1);
+      expect(await queuedOperations(db)).toHaveLength(1);
+    });
+
+    it('el plazo se guarda en el dispositivo solo para subir: si la app se cierra, sube igual al volver', async () => {
+      const server = new SaleServer();
+      const desk = new CreditDesk();
+      const db = shop();
+      const routes = { ...desk.routes, [UPLOAD]: server.route };
+      const { view } = await renderShop(db, routes, { permissions: MANAGER });
+      await openOnCredit();
+      await agreePayments('4');
+      await fireEvent.changeText(await screen.findByLabelText(RATE), '5');
+      await expectPreview('$58.00', '$2.90', '$60.90');
+      await confirm();
+      expect(await screen.findByText(REGISTERING)).toBeOnTheScreen();
+
+      await view.unmount();
+      db.restart();
+      await renderShop(db, routes, { permissions: MANAGER });
+      expect(await screen.findByTestId('sales-to-upload')).toHaveTextContent('Ventas por subir: 1');
+      await upload(db);
+
+      expect(server.requests[0]?.[0]?.payload).toMatchObject({
+        payments: [{ payment_method: 'method-fiado', amount: '58.00' }],
+        credit_terms: { term_type_id: 1, number_of_payments: 4, frequency_id: 1, rate: '5.00' },
+      });
+      expect(db.queued).toHaveLength(0);
+    });
+  });
+
+  describe('justo antes de guardar', () => {
+    /** Deja el cobro a crédito listo, con lo que la cuenta decía al elegirlo. */
+    async function readyToCharge(desk: CreditDesk, db: TestDatabase, permissions = CASHIER) {
+      const rendered = await renderShop(db, desk.routes, { permissions });
+      await openOnCredit();
+      await agreePayments('4');
+      await expectPreview('$58.00', '$5.80', '$63.80');
+      await waitFor(() => expect(button(CONFIRM)).toBeEnabled());
+      return rendered;
+    }
+
+    const expectNotCharged = async (db: TestDatabase, reason: string | RegExp) => {
+      expect(await screen.findByTestId('charge-error')).toHaveTextContent(reason, PART);
+      expect(screen.queryByText(REGISTERING)).toBeNull();
+      expect(db.queued).toHaveLength(0);
+      expect(await db.getAll('SELECT id FROM "ope_venta"')).toHaveLength(0);
+      expect(screen.getByTestId('sale-total')).toHaveTextContent('$58.00');
+    };
+
+    it('si el cliente ya debe más y ahora rebasa su límite, no se cobra y se ve la cuenta al día', async () => {
+      const desk = new CreditDesk();
+      desk.limit = '100.00';
+      const db = shop();
+      await readyToCharge(desk, db);
+      // Otra caja le fio mientras esta ventana estaba abierta. Los $58.00 todavía
+      // caben en lo que le queda; con su interés de $5.80 ya no.
+      desk.balance = '40.00';
+
+      await confirm();
+
+      await expectNotCharged(
+        db,
+        'El crédito de $63.80 rebasa el límite del cliente: le quedan $60.00.',
+      );
+      await waitFor(() => expect(screen.getByTestId('credit-balance')).toHaveTextContent('$40.00'));
+      expect(await screen.findByTestId('credit-over-limit')).toBeOnTheScreen();
+      expect(button(CONFIRM)).toBeDisabled();
+    });
+
+    it('si la consulta falla, no se cobra: sin saber lo que debe no se fía', async () => {
+      const desk = new CreditDesk();
+      const db = shop();
+      await readyToCharge(desk, db);
+      desk.unreachable = true;
+
+      await confirm();
+
+      await expectNotCharged(db, /No se pudo consultar el crédito del cliente/);
+      expect(await blocked()).toHaveTextContent(
+        'No se pudo consultar el crédito del cliente.',
+        PART,
+      );
+      expect(button(CONFIRM)).toBeDisabled();
+    });
+
+    it('si al cliente le quitaron el crédito, no se cobra', async () => {
+      const desk = new CreditDesk();
+      const db = shop();
+      await readyToCharge(desk, db);
+      desk.enabled = false;
+
+      await confirm();
+
+      await expectNotCharged(db, NOT_ENABLED);
+      expect(await blocked()).toHaveTextContent(NOT_ENABLED, PART);
+    });
+
+    it('si la tasa del cliente cambió, quien no la decide no cobra con una cuenta distinta a la que vio', async () => {
+      const desk = new CreditDesk();
+      const db = shop();
+      await readyToCharge(desk, db);
+      desk.rate = '20.00';
+
+      await confirm();
+
+      await expectNotCharged(db, /El crédito del cliente cambió mientras cobrabas/);
+      // Ya con la tasa nueva a la vista, cobra lo que ahora ve.
+      await expectPreview('$58.00', '$11.60', '$69.60');
+      await waitFor(() => expect(button(CONFIRM)).toBeEnabled());
+      await confirm();
+      expect(await screen.findByText(REGISTERING)).toBeOnTheScreen();
+      expect(db.queued).toHaveLength(1);
+    });
+
+    it('si todo sigue igual, cobra con lo que el servidor acaba de contestar', async () => {
+      const desk = new CreditDesk();
+      const db = shop();
+      const { api } = await readyToCharge(desk, db);
+
+      await confirm();
+
+      expect(await screen.findByText(REGISTERING)).toBeOnTheScreen();
+      expect(screen.queryByTestId('charge-error')).toBeNull();
+      expect(api.requestsTo(ACCOUNT)).toHaveLength(2);
+      expect(db.queued).toHaveLength(1);
+    });
+  });
+
+  describe('sin conexión', () => {
+    it('sin conexión el crédito no se cobra y dice por qué; lo demás se cobra como siempre', async () => {
+      const desk = new CreditDesk();
+      const db = shop({ connected: false });
+      const { api } = await renderShop(db, desk.routes, { permissions: CASHIER });
+
+      await openOnCredit();
+
+      expect(await blocked()).toHaveTextContent(NEEDS_CONNECTION, PART);
+      expect(button(CONFIRM)).toBeDisabled();
+      expect(api.requestsTo(ACCOUNT)).toHaveLength(0);
+      await fireEvent.press(screen.getByTestId('charge-confirm'));
+      expect(db.queued).toHaveLength(0);
+
+      await fireEvent.press(screen.getByRole('checkbox', { name: CASH }));
+      await confirm();
+      await expectCharged('$58.00', '$58.00', '$0.00');
+    });
+
+    it('si la conexión se va con el cobro abierto, se bloquea; al volver consulta la cuenta de nuevo', async () => {
+      const desk = new CreditDesk();
+      const db = shop();
+      const { api } = await renderShop(db, desk.routes, { permissions: CASHIER });
+      await openOnCredit();
+      await agreePayments('4');
+      await waitFor(() => expect(button(CONFIRM)).toBeEnabled());
+
+      await act(() => db.emitStatus({ connected: false }));
+
+      expect(await blocked()).toHaveTextContent(NEEDS_CONNECTION, PART);
+      expect(button(CONFIRM)).toBeDisabled();
+      await fireEvent.press(screen.getByTestId('charge-confirm'));
+      expect(db.queued).toHaveLength(0);
+
+      desk.balance = '100.00';
+      await act(() => db.emitStatus({ connected: true }));
+
+      // Lo que debía antes de irse la conexión ya no sirve: se pregunta otra vez.
+      expect(await screen.findByTestId('credit-balance')).toHaveTextContent('$100.00');
+      expect(api.requestsTo(ACCOUNT)).toHaveLength(2);
+      // El plazo acordado no se perdió.
+      expect(screen.getByLabelText(NUMBER_OF_PAYMENTS)).toHaveDisplayValue('4');
+      await waitFor(() => expect(button(CONFIRM)).toBeEnabled());
+    });
+
+    it('si la conexión se va ya guardada la venta, deja seguir y dice que el crédito falta por otorgarse', async () => {
+      const server = new SaleServer();
+      const desk = new CreditDesk();
+      const db = shop();
+      await renderShop(db, { ...desk.routes, [UPLOAD]: server.route }, { permissions: CASHIER });
+      await openOnCredit();
+      await agreePayments('4');
+      await waitFor(() => expect(button(CONFIRM)).toBeEnabled());
+      await confirm();
+      expect(await screen.findByText(REGISTERING)).toBeOnTheScreen();
+      expect(button(NEW_SALE)).toBeDisabled();
+
+      await act(() => db.emitStatus({ connected: false }));
+
+      expect(await screen.findByTestId('charge-credit-late')).toHaveTextContent(
+        /sigue por subir\. El crédito se otorga cuando el servidor la registre/,
+      );
+      // Sigue sin darse por cobrada, pero la persona no se queda detenida.
+      expect(screen.getByText(REGISTERING)).toBeOnTheScreen();
+      expect(screen.queryByText(CHARGED)).toBeNull();
+      await fireEvent.press(button(NEW_SALE));
+      expect(await screen.findByTestId('sales-to-upload')).toHaveTextContent('Ventas por subir: 1');
+
+      await act(() => db.emitStatus({ connected: true }));
+      await upload(db);
+      expect(server.sales.size).toBe(1);
+      await server.download(db);
+      await waitFor(() => expect(screen.queryByTestId('sales-to-upload')).toBeNull());
+    });
+
+    it('si el servidor tarda, deja de esperar y deja seguir', async () => {
+      const waited = jest.replaceProperty(CREDIT_RESULT_WAIT, 'timeoutMs', 60);
+      try {
+        const desk = new CreditDesk();
+        const db = shop();
+        await renderShop(db, desk.routes, { permissions: CASHIER });
+        await openOnCredit();
+        await agreePayments('4');
+        await waitFor(() => expect(button(CONFIRM)).toBeEnabled());
+        await confirm();
+        expect(await screen.findByText(REGISTERING)).toBeOnTheScreen();
+
+        expect(await screen.findByTestId('charge-credit-late')).toBeOnTheScreen();
+        expect(button(NEW_SALE)).toBeEnabled();
+        expect(screen.getByRole('button', { name: 'Cerrar' })).toBeOnTheScreen();
+      } finally {
+        waited.restore();
+      }
+    });
+  });
+
+  describe('si el servidor no otorga el crédito', () => {
+    /** Cobra el cuaderno a crédito y deja la ventana esperando al servidor. */
+    async function chargeOnCredit(
+      server: SaleServer,
+      desk: CreditDesk,
+      db: TestDatabase,
+      permissions = CASHIER,
+    ) {
+      await renderShop(db, { ...desk.routes, [UPLOAD]: server.route }, { permissions });
+      await openOnCredit();
+      await agreePayments('4');
+      await waitFor(() => expect(button(CONFIRM)).toBeEnabled());
+      await confirm();
+      expect(await screen.findByText(REGISTERING)).toBeOnTheScreen();
+    }
+
+    it('lo dice ahí mismo, con su motivo, y la venta queda por atender', async () => {
+      const server = new SaleServer();
+      server.rejection = OVER_LIMIT;
+      const desk = new CreditDesk();
+      const db = shop();
+      await chargeOnCredit(server, desk, db);
+
+      await upload(db);
+
+      expect(await screen.findByTestId('charge-rejected')).toHaveTextContent(
+        'El servidor no registró esta venta: El crédito de $63.80 rebasa el límite de Luis Normal: le quedan $60.00. Quedó en las ventas por atender.',
+        PART,
+      );
+      expect(screen.getByText('Venta sin registrar')).toBeOnTheScreen();
+      expect(screen.queryByText(REGISTERING)).toBeNull();
+      expect(screen.queryByText(CHARGED)).toBeNull();
+      expect(screen.queryByTestId('charge-credit-late')).toBeNull();
+      expect(button(NEW_SALE)).toBeEnabled();
+      expect(server.sales.size).toBe(0);
+
+      await fireEvent.press(button(NEW_SALE));
+      expect(screen.getByTestId('sales-unattended')).toHaveTextContent(ONE_UNATTENDED);
+      await fireEvent.press(button(ATTEND));
+      const list = within(await screen.findByTestId('unattended-dialog'));
+      expect(list.getByText('Fiado: $58.00')).toBeOnTheScreen();
+      expect(list.getByText(OVER_LIMIT.message)).toBeOnTheScreen();
+    });
+
+    it('la constancia guarda el plazo, y «Reintentar» sube la misma venta con el mismo plazo', async () => {
+      const server = new SaleServer();
+      server.rejection = OVER_LIMIT;
+      const desk = new CreditDesk();
+      const db = shop();
+      await chargeOnCredit(server, desk, db, MANAGER);
+      await upload(db);
+      await screen.findByTestId('charge-rejected');
+      await fireEvent.press(button(NEW_SALE));
+      const [kept] = await db.getAll<{ carga: string }>(
+        'SELECT carga FROM "local_rechazo_por_atender"',
+      );
+      const terms = { term_type_id: 1, number_of_payments: 4, frequency_id: 1, rate: '10.00' };
+      expect(JSON.parse(kept?.carga ?? '')).toMatchObject({ credit_terms: terms });
+
+      // El cliente abonó y ya cabe: se reintenta sin volver a capturar nada.
+      await server.download(db);
+      server.rejection = null;
+      await fireEvent.press(button(ATTEND));
+      await fireEvent.press(await findButton(RETRY));
+      expect(await screen.findByText(t('sales.unattended.retried'))).toBeOnTheScreen();
+      await fireEvent.press(button('Cerrar'));
+      await upload(db);
+
+      const [[first], [second]] = server.requests as [SyncOperation[], SyncOperation[]];
+      expect(first?.payload).toMatchObject({ credit_terms: terms });
+      expect(second?.id).toBe(first?.id);
+      expect(second?.key).not.toBe(first?.key);
+      expect(second?.payload).toEqual(first?.payload);
+      expect(server.sales.size).toBe(1);
+      expect(await constancias(db)).toEqual([
+        { registro: first?.id, codigo: 'limite_de_credito_excedido', estado: 'reintentado' },
+      ]);
+    });
   });
 });

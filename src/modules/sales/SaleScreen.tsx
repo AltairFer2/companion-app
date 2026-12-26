@@ -64,6 +64,8 @@ import { UnattendedSalesDialog } from './UnattendedSalesDialog';
 export const SALE_PERMISSION = 'ventas.venta.crear';
 /** El permiso que la API pide para enrolar un dispositivo. */
 const DEVICE_PERMISSION = 'acceso.dispositivo.crear';
+/** El permiso que la API pide para consultar lo que debe un cliente. */
+const CREDIT_PERMISSION = 'finanzas.credito.ver';
 
 const NO_TOTAL = '0.00';
 /** Cómo se lee un código aquí: con la cámara en Android y con un lector de teclado en web. */
@@ -273,12 +275,15 @@ interface ChargeState {
 
 /**
  * Si la venta en curso se puede cobrar ahora, y si no, por qué. La conexión no
- * cuenta: la venta se guarda en el dispositivo y sube después.
+ * cuenta: la venta se guarda en el dispositivo y sube después. El crédito, que
+ * sí la necesita, lo dice en la ventana de cobro al elegirlo.
  */
 function useChargeState(summary: CartSummary): ChargeState {
   const device = useSessionDevice();
+  const can = usePermissions();
   const saved = usePaymentMethods();
-  const methods = saved ? chargeable(saved) : undefined;
+  // Sin poder consultar la cuenta del cliente no se sabe si puede deber.
+  const methods = saved ? chargeable(saved, { credit: can(CREDIT_PERMISSION) }) : undefined;
   const total = summary.totals?.total;
   let block: ChargeBlock | null = null;
   if (summary.rows.length === 0) {
