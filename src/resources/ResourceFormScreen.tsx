@@ -3,7 +3,7 @@ import type { QueryClient } from '@tanstack/react-query';
 import { useQueryClient } from '@tanstack/react-query';
 import { useRouter } from 'expo-router';
 import type { RefObject } from 'react';
-import { useLayoutEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react';
 import { FormProvider, useForm } from 'react-hook-form';
 
 import { ApiError, errorMessage } from '@/core/api';
@@ -72,6 +72,8 @@ interface FormProps<Row extends ResourceRow> {
    * porque el registro llegó de otro origen. Sin él, un reinicio empieza de cero.
    */
   unsaved?: RefObject<UnsavedEdits | null>;
+  /** Si la pantalla sigue abierta, aunque este formulario se haya reiniciado. */
+  screenOpen: RefObject<boolean>;
   onSaved?: (saved: Row) => void;
 }
 
@@ -97,6 +99,7 @@ function Form<Row extends ResourceRow>({
   initialValues,
   deviceFields,
   unsaved,
+  screenOpen,
   onSaved,
 }: FormProps<Row>) {
   const router = useRouter();
@@ -173,28 +176,31 @@ function Form<Row extends ResourceRow>({
       // La versión viaja de vuelta: si alguien más cambió el registro, la API lo avisa.
       body.version = row.version;
     }
-    save.mutate(
-      { id: row?.id, body },
-      {
-        onSuccess: (saved) => {
-          showToast({
-            message: t('resource.saved', { name: config.describe(saved) }),
-            tone: 'success',
-          });
-          if (onSaved) {
-            onSaved(saved);
-          } else {
-            leave();
-          }
-        },
-        onError: (error) => {
-          if (!(error instanceof ApiError)) {
-            return;
-          }
-          for (const [path, message] of Object.entries(flattenFieldErrors(error.fields))) {
-            form.setError(path, { message });
-          }
-        },
+    // Con la promesa y no con los avisos de `mutate`: la versión nueva reinicia este
+    // formulario, y `mutate` calla si eso pasa antes de que termine de refrescarse todo.
+    return save.mutateAsync({ id: row?.id, body }).then(
+      (saved) => {
+        showToast({
+          message: t('resource.saved', { name: config.describe(saved) }),
+          tone: 'success',
+        });
+        // Quien ya se fue a otra pantalla no debe retroceder desde ella.
+        if (!screenOpen.current) {
+          return;
+        }
+        if (onSaved) {
+          onSaved(saved);
+        } else {
+          leave();
+        }
+      },
+      (error: unknown) => {
+        if (!(error instanceof ApiError)) {
+          return;
+        }
+        for (const [path, message] of Object.entries(flattenFieldErrors(error.fields))) {
+          form.setError(path, { message });
+        }
       },
     );
   });
@@ -275,6 +281,13 @@ export function ResourceFormScreen<Row extends ResourceRow>({
   const row = useResourceRow(config, id);
   const deviceFields = useDeviceFields(config);
   const unsaved = useRef<UnsavedEdits | null>(null);
+  const screenOpen = useRef(true);
+  useEffect(() => {
+    screenOpen.current = true;
+    return () => {
+      screenOpen.current = false;
+    };
+  }, []);
   const title =
     id === undefined
       ? t('resource.new', { singular: config.singular })
@@ -312,6 +325,7 @@ export function ResourceFormScreen<Row extends ResourceRow>({
         key={id === undefined ? 'new' : `${deviceFields ? 'device' : 'api'}:${row.data?.version}`}
         onSaved={onSaved}
         row={row.data}
+        screenOpen={screenOpen}
         unsaved={config.local ? unsaved : undefined}
       />
     </Screen>

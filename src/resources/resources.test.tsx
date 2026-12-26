@@ -2,13 +2,15 @@
  * Las pantallas genéricas, probadas con la configuración real de productos
  * contra una API simulada: lo que aquí pasa vale para cualquier recurso.
  */
-import { fireEvent, screen, waitFor, within } from '@testing-library/react-native';
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react-native';
 import type { ImagePickerResult } from 'expo-image-picker';
 import { launchImageLibraryAsync } from 'expo-image-picker';
+import { useState } from 'react';
 
 import type { FakeHandler } from '@/core/testing';
 import { createSignedInStore, renderWithApp, TEST_API_URL } from '@/core/testing';
 import { findResource } from '@/modules';
+import { Text } from '@/ui';
 import { EXPANDED_TEST_WIDTH, setWindowWidth } from '@/ui/testing/window';
 
 import { ResourceDetailScreen } from './ResourceDetailScreen';
@@ -332,6 +334,43 @@ describe('ResourceFormScreen', () => {
       category: 'category-1',
       variants: [{ id: 'variant-1', sku: 'CUA', name: null, price: '116.00', cost: '80.0000' }],
     });
+  });
+
+  it('quien se va mientras se guarda no retrocede desde la pantalla a la que llegó', async () => {
+    let answer: () => void = () => undefined;
+    let goElsewhere: () => void = () => undefined;
+    const { store, api } = await createSignedInStore(ALL_PERMISSIONS, {
+      ...SHARED_ROUTES,
+      'PATCH /products/product-1/': async () => {
+        await new Promise<void>((resolve) => {
+          answer = resolve;
+        });
+        return { body: { ...NOTEBOOK, version: 4 } };
+      },
+    });
+    const { resource, basePath } = productsResource();
+    // La app sigue, con su sesión y sus avisos; solo cambia la pantalla.
+    function Host() {
+      const [elsewhere, setElsewhere] = useState(false);
+      goElsewhere = () => setElsewhere(true);
+      return elsewhere ? (
+        <Text>Otra pantalla</Text>
+      ) : (
+        <ResourceFormScreen basePath={basePath} config={resource} id="product-1" />
+      );
+    }
+    await renderWithApp(<Host />, store);
+    await screen.findByDisplayValue('Cuaderno');
+    await fireEvent.press(screen.getByRole('button', { name: 'Guardar' }));
+    await waitFor(() => expect(api.requestsTo('PATCH /products/product-1/')).toHaveLength(1));
+
+    await act(async () => goElsewhere());
+    expect(screen.getByText('Otra pantalla')).toBeOnTheScreen();
+    await act(async () => answer());
+
+    expect(await screen.findByText('Se guardó Cuaderno.')).toBeOnTheScreen();
+    expect(mockRouter.replace).not.toHaveBeenCalled();
+    expect(mockRouter.back).not.toHaveBeenCalled();
   });
 
   it('pinta junto a cada campo los errores que devuelve la API', async () => {
