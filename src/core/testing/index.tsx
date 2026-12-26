@@ -13,6 +13,7 @@ import type { SavedDevice } from '@/core/auth/tokenStorage.types';
 import { parseSession, serializeSession } from '@/core/auth/tokenStorage.types';
 import type { UnitStorage } from '@/core/catalogs';
 import { AppProviders } from '@/core/navigation';
+import type { SaleMode, SaleModeStorage } from '@/core/settings';
 
 export const TEST_API_URL = 'http://api.test';
 
@@ -234,6 +235,26 @@ export function createMemoryUnitStorage(initial: CatalogRow[] | null = null): Me
   };
 }
 
+export interface MemorySaleModeStorage extends SaleModeStorage {
+  /** La forma de vender guardada en este momento. */
+  current(): SaleMode | null;
+}
+
+/** La forma de vender en memoria. Con una inicial equivale a un equipo que ya la eligió. */
+export function createMemorySaleModeStorage(
+  initial: SaleMode | null = null,
+): MemorySaleModeStorage {
+  let mode = initial;
+  return {
+    current: () => mode,
+    read: () => Promise.resolve(mode),
+    write: (next) => {
+      mode = next;
+      return Promise.resolve();
+    },
+  };
+}
+
 /** Caché de las pruebas: sin reintentos, para que un error se vea al primer intento. */
 function createTestQueryClient(): QueryClient {
   return new QueryClient({
@@ -243,15 +264,22 @@ function createTestQueryClient(): QueryClient {
 
 /**
  * Dibuja una pantalla con los proveedores de la app y una sesión dada. Sin
- * `unitStorage`, el equipo empieza sin copia de las unidades.
+ * `unitStorage`, el equipo empieza sin copia de las unidades; sin
+ * `saleModeStorage`, vende de la forma completa.
  */
 export function renderWithApp(
   ui: ReactElement,
   store: SessionStore,
   unitStorage: UnitStorage = createMemoryUnitStorage(),
+  saleModeStorage: SaleModeStorage = createMemorySaleModeStorage(),
 ) {
   return render(
-    <AppProviders createClient={createTestQueryClient} store={store} unitStorage={unitStorage}>
+    <AppProviders
+      createClient={createTestQueryClient}
+      saleModeStorage={saleModeStorage}
+      store={store}
+      unitStorage={unitStorage}
+    >
       {ui}
     </AppProviders>,
   );

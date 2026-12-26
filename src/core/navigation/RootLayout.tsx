@@ -10,7 +10,8 @@ import type { SessionState, SessionStore } from '@/core/auth';
 import { SessionProvider, useSession } from '@/core/auth';
 import type { UnitStorage } from '@/core/catalogs';
 import { UnitStorageContext } from '@/core/catalogs';
-import { ProfileThemeProvider, SaveThemeToProfile } from '@/core/settings';
+import type { SaleModeStorage } from '@/core/settings';
+import { ProfileThemeProvider, SaleModeProvider, SaveThemeToProfile } from '@/core/settings';
 import { ToastProvider } from '@/ui';
 
 /** Tiempo en que una lista se considera fresca y no se vuelve a pedir al regresar a ella. */
@@ -59,32 +60,40 @@ function SessionQueryClient({
 
 export interface AppProvidersProps {
   children: ReactNode;
-  /** Las pruebas pasan su propia sesión, cómo crear su caché y dónde guardar las unidades. */
+  /**
+   * Las pruebas pasan su propia sesión, cómo crear su caché y dónde guardar las
+   * unidades y la forma de vender.
+   */
   store?: SessionStore;
   createClient?: () => QueryClient;
   unitStorage?: UnitStorage;
+  saleModeStorage?: SaleModeStorage;
 }
 
 /**
- * Proveedores que necesita cualquier pantalla: caché de datos, sesión, tema y
- * avisos. El tema va por fuera de todo lo que dibuja algo (también colorea la
- * barra de estado) y por dentro de la sesión, porque se guarda en el perfil.
+ * Proveedores que necesita cualquier pantalla: caché de datos, sesión, tema,
+ * forma de vender y avisos. El tema va por fuera de todo lo que dibuja algo
+ * (también colorea la barra de estado) y por dentro de la sesión, porque se
+ * guarda en el perfil.
  */
 export function AppProviders({
   children,
   store,
   createClient = createQueryClient,
   unitStorage,
+  saleModeStorage,
 }: AppProvidersProps) {
   return (
     <SessionProvider store={store}>
       <SessionQueryClient createClient={createClient}>
         <UnitStorageContext.Provider value={unitStorage ?? null}>
           <ProfileThemeProvider>
-            <ToastProvider>
-              <SaveThemeToProfile />
-              {children}
-            </ToastProvider>
+            <SaleModeProvider storage={saleModeStorage}>
+              <ToastProvider>
+                <SaveThemeToProfile />
+                {children}
+              </ToastProvider>
+            </SaleModeProvider>
           </ProfileThemeProvider>
         </UnitStorageContext.Provider>
       </SessionQueryClient>

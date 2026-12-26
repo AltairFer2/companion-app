@@ -17,6 +17,7 @@ import {
   IconPicker,
   Row,
   Screen,
+  SegmentedControl,
   Stack,
   Text,
   TextField,
@@ -26,9 +27,16 @@ import {
 
 import { BusinessesCard } from './BusinessesCard';
 import { profileIcon } from './profileIcon';
+import { useSaleMode } from './SaleMode';
+import type { SaleMode } from './saleModeStorage.types';
 
 /** Límite que ya valida la API; repetirlo aquí avisa antes de enviar. */
 const NAME_MAX_LENGTH = 150;
+
+const SALE_MODES: { value: SaleMode; label: string }[] = [
+  { value: 'full', label: t('profile.saleModeFull') },
+  { value: 'quick', label: t('profile.saleModeQuick') },
+];
 
 /** Guarda cambios del perfil y deja a la vista si se lograron o por qué no. */
 function useProfileChanges() {
@@ -55,12 +63,14 @@ function useProfileChanges() {
 
 /**
  * Perfil de la persona: su foto o icono, su portada, su nombre y el tema con el
- * que ve la app. Todo se guarda en su cuenta y la sigue a cualquier equipo.
+ * que ve la app, que se guardan en su cuenta y la siguen a cualquier equipo. La
+ * forma de vender es de este equipo: se recuerda aquí y no viaja con la cuenta.
  */
 export function ProfileScreen() {
   const summary = useSessionSummary();
   const mediaUrl = useMediaUrl();
   const { saving, error, save } = useProfileChanges();
+  const saleMode = useSaleMode();
   const [name, setName] = useState(summary?.user.name ?? '');
 
   if (!summary) {
@@ -151,6 +161,15 @@ export function ProfileScreen() {
           <Card gap="md" padding="lg" title={t('profile.appearance')}>
             <FormField helpText={t('profile.themeHelp')} label={t('theme.label')}>
               <ThemeToggle variant="segmented" />
+            </FormField>
+            <FormField helpText={t('profile.saleModeHelp')} label={t('profile.saleMode')}>
+              <SegmentedControl
+                label={t('profile.saleMode')}
+                onChange={saleMode.setMode}
+                options={SALE_MODES}
+                testID="profile-sale-mode"
+                value={saleMode.mode}
+              />
             </FormField>
           </Card>
 

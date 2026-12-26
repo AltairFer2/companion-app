@@ -4,7 +4,7 @@
  */
 import type { CrudEntry } from '@powersync/common';
 import { UpdateType } from '@powersync/common';
-import { fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { act, fireEvent, screen, waitFor } from '@testing-library/react-native';
 import type { ImagePickerResult } from 'expo-image-picker';
 import { launchImageLibraryAsync } from 'expo-image-picker';
 
@@ -13,12 +13,19 @@ import type { LocalTable } from '@/core/sync';
 import { LeaveGuardProvider, SyncProvider } from '@/core/sync';
 import { TestDatabase } from '@/core/sync/testDatabase';
 import type { FakeHandler } from '@/core/testing';
-import { createGrant, createSignedInStore, createSummary, renderWithApp } from '@/core/testing';
+import {
+  createGrant,
+  createMemorySaleModeStorage,
+  createSignedInStore,
+  createSummary,
+  renderWithApp,
+} from '@/core/testing';
 import { ThemeToggle } from '@/ui';
 import { EXPANDED_TEST_WIDTH, setWindowWidth } from '@/ui/testing/window';
 
 import { BusinessScreen } from './BusinessScreen';
 import { ProfileScreen } from './ProfileScreen';
+import type { SaleMode, SaleModeStorage } from './saleModeStorage.types';
 
 const mockRouter = {
   push: jest.fn(),
@@ -440,5 +447,83 @@ describe('Tus negocios', () => {
       await fireEvent.press(screen.getByRole('button', { name: 'Cambiar de todos modos' }));
       expect(await screen.findByLabelText('Nombre del negocio (obligatorio)')).toBeOnTheScreen();
     });
+  });
+});
+
+describe('forma de vender', () => {
+  const FULL = 'Venta completa';
+  const QUICK = 'Venta rápida';
+  const option = (name: string) => screen.getByRole('radio', { name });
+
+  async function renderProfileOn(storage: SaleModeStorage) {
+    const { store, api } = await createSignedInStore([], { 'PATCH /auth/me/': saveProfile });
+    await renderWithApp(<ProfileScreen />, store, undefined, storage);
+    return api;
+  }
+
+  it('de fábrica es la venta completa', async () => {
+    await renderProfileOn(createMemorySaleModeStorage());
+
+    await waitFor(() => expect(option(FULL)).toBeChecked());
+    expect(option(QUICK)).not.toBeChecked();
+    expect(screen.getByText(/Se recuerda en este equipo, no en tu cuenta\./)).toBeOnTheScreen();
+  });
+
+  it('un equipo que ya eligió la venta rápida la muestra elegida', async () => {
+    await renderProfileOn(createMemorySaleModeStorage('quick'));
+
+    await waitFor(() => expect(option(QUICK)).toBeChecked());
+    expect(option(FULL)).not.toBeChecked();
+  });
+
+  it('elegirla la recuerda en el equipo y no cambia nada de la cuenta', async () => {
+    const storage = createMemorySaleModeStorage();
+    const api = await renderProfileOn(storage);
+    await waitFor(() => expect(option(FULL)).toBeChecked());
+
+    await fireEvent.press(option(QUICK));
+
+    expect(option(QUICK)).toBeChecked();
+    expect(storage.current()).toBe('quick');
+
+    await fireEvent.press(option(FULL));
+
+    expect(option(FULL)).toBeChecked();
+    expect(storage.current()).toBe('full');
+    // Es del equipo: el perfil no se toca.
+    expect(api.requestsTo('PATCH /auth/me/')).toHaveLength(0);
+  });
+
+  it('lo elegido mientras el equipo todavía lee lo recordado no se pierde', async () => {
+    let release: (mode: SaleMode | null) => void = () => undefined;
+    const storage: SaleModeStorage = {
+      read: () =>
+        new Promise((resolve) => {
+          release = resolve;
+        }),
+      write: jest.fn(() => Promise.resolve()),
+    };
+    await renderProfileOn(storage);
+    // Mientras no se sabe, se muestra la de fábrica.
+    expect(option(FULL)).toBeChecked();
+
+    await fireEvent.press(option(QUICK));
+    await act(async () => release('full'));
+
+    expect(option(QUICK)).toBeChecked();
+    expect(storage.write).toHaveBeenCalledWith('quick');
+  });
+
+  it('si el equipo no puede guardarla, la elección vale mientras la app siga abierta', async () => {
+    const forgetful: SaleModeStorage = {
+      read: () => Promise.resolve(null),
+      write: () => Promise.resolve(),
+    };
+    await renderProfileOn(forgetful);
+    await waitFor(() => expect(option(FULL)).toBeChecked());
+
+    await fireEvent.press(option(QUICK));
+
+    expect(option(QUICK)).toBeChecked();
   });
 });
