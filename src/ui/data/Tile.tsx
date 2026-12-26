@@ -65,6 +65,8 @@ export interface TileProps {
   onPress: () => void;
   /** Segunda acción, con su propio botón: tocarla no dispara `onPress`. */
   action?: TileAction;
+  /** Cuenta corta en la esquina, como las piezas que ya van en una venta. */
+  badge?: string;
   /** Sustituye al título para el lector de pantalla. */
   accessibilityLabel?: string;
   testID?: string;
@@ -85,6 +87,7 @@ export function Tile({
   colorSeed,
   onPress,
   action,
+  badge,
   accessibilityLabel,
   testID,
 }: TileProps) {
@@ -93,7 +96,7 @@ export function Tile({
   const tile = (
     <Pressable
       accessibilityLabel={
-        accessibilityLabel ?? [title, overline, detail, subtitle].filter(Boolean).join(', ')
+        accessibilityLabel ?? [title, overline, detail, subtitle, badge].filter(Boolean).join(', ')
       }
       className={cx(
         'h-36 overflow-hidden rounded-xl border border-border expanded:h-40',
@@ -145,6 +148,14 @@ export function Tile({
         <View className="items-center pb-2">
           <Text size="sm" tone="onMedia" weight="medium">
             {subtitle}
+          </Text>
+        </View>
+      ) : null}
+      {badge ? (
+        // En la esquina contraria a la de la segunda acción, para que no se tapen.
+        <View className="absolute left-1 top-1 rounded-full bg-surface px-2 py-0.5">
+          <Text size="xs" weight="bold">
+            {badge}
           </Text>
         </View>
       ) : null}

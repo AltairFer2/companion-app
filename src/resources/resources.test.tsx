@@ -2,7 +2,7 @@
  * Las pantallas genéricas, probadas con la configuración real de productos
  * contra una API simulada: lo que aquí pasa vale para cualquier recurso.
  */
-import { fireEvent, screen, waitFor } from '@testing-library/react-native';
+import { fireEvent, screen, waitFor, within } from '@testing-library/react-native';
 import type { ImagePickerResult } from 'expo-image-picker';
 import { launchImageLibraryAsync } from 'expo-image-picker';
 
@@ -604,6 +604,43 @@ describe('productos en mosaicos', () => {
 
     expect(mockRouter.push).toHaveBeenCalledWith('/catalog/products/product-1');
     expect(onSelect).toHaveBeenCalledTimes(1);
+  });
+
+  it('una selección puede contar: cada mosaico muestra la cuenta de su registro, y solo si la hay', async () => {
+    const { store } = await createSignedInStore(ALL_PERMISSIONS, SHARED_ROUTES);
+    const { resource, basePath } = productsResource();
+    await renderWithApp(
+      <ResourceListScreen
+        basePath={basePath}
+        config={resource}
+        select={{
+          label: (row) => `Elegir ${resource.describe(row)}`,
+          onSelect: jest.fn(),
+          badge: (row) => (row.id === 'product-1' ? '2' : undefined),
+        }}
+      />,
+      store,
+    );
+
+    const notebook = await screen.findByRole('button', { name: 'Elegir Cuaderno' });
+    expect(within(notebook).getByText('2')).toBeOnTheScreen();
+    expect(screen.getAllByText('2')).toHaveLength(1);
+  });
+
+  it('sin cuenta en la selección, ningún mosaico la muestra', async () => {
+    const { store } = await createSignedInStore(ALL_PERMISSIONS, SHARED_ROUTES);
+    const { resource, basePath } = productsResource();
+    await renderWithApp(
+      <ResourceListScreen
+        basePath={basePath}
+        config={resource}
+        select={{ label: (row) => `Elegir ${resource.describe(row)}`, onSelect: jest.fn() }}
+      />,
+      store,
+    );
+
+    await screen.findByRole('button', { name: 'Elegir Cuaderno' });
+    expect(screen.queryByText('2')).toBeNull();
   });
 
   it('quien llama puede guardar lo que se ve: la búsqueda, el filtro y la página', async () => {

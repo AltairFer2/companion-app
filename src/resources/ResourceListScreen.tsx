@@ -86,6 +86,8 @@ export interface ListSelection<Row> {
   /** Lo que anuncia el lector de pantalla: qué pasa al tocarlo. */
   label: (row: Row) => string;
   onSelect: (row: Row) => void;
+  /** Cuenta corta en la esquina del mosaico, como cuánto de ese registro ya se eligió. */
+  badge?: (row: Row) => string | undefined;
 }
 
 interface TilesProps<Row extends ResourceRow> {
@@ -129,6 +131,7 @@ function Tiles<Row extends ResourceRow>({
         renderTile={(row) => (
           <Tile
             accessibilityLabel={select?.label(row)}
+            badge={select?.badge?.(row)}
             action={
               select && canOpen
                 ? {

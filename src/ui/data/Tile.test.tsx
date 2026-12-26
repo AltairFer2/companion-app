@@ -85,6 +85,51 @@ describe('Tile', () => {
     expect(onView).toHaveBeenCalledTimes(1);
   });
 
+  it('con una cuenta la muestra en su esquina y la anuncia al final', async () => {
+    await render(
+      <Tile
+        badge="3"
+        colorSeed="Cuadernos"
+        icon="notebook"
+        onPress={jest.fn()}
+        subtitle="$45.50"
+        title="Cuaderno"
+      />,
+    );
+
+    expect(screen.getByText('3')).toBeOnTheScreen();
+    expect(screen.getByRole('button', { name: 'Cuaderno, $45.50, 3' })).toBeOnTheScreen();
+  });
+
+  it('sin cuenta no dibuja nada de más ni cambia lo que anuncia', async () => {
+    await render(
+      <Tile colorSeed="x" icon="notebook" onPress={jest.fn()} subtitle="$45.50" title="Cuaderno" />,
+    );
+
+    expect(screen.getByRole('button', { name: 'Cuaderno, $45.50' })).toBeOnTheScreen();
+    expect(screen.queryByText('3')).toBeNull();
+  });
+
+  it('la cuenta es parte del mosaico: tocarla dispara la acción principal, no la segunda', async () => {
+    const onPress = jest.fn();
+    const onView = jest.fn();
+    await render(
+      <Tile
+        action={{ icon: 'information-outline', label: 'Ver Cuaderno', onPress: onView }}
+        badge="1.5"
+        colorSeed="Cuadernos"
+        icon="notebook"
+        onPress={onPress}
+        title="Cuaderno"
+      />,
+    );
+
+    await fireEvent.press(screen.getByText('1.5'));
+
+    expect(onPress).toHaveBeenCalledTimes(1);
+    expect(onView).not.toHaveBeenCalled();
+  });
+
   it('sin segunda acción es un solo botón', async () => {
     await render(<Tile colorSeed="x" icon="notebook" onPress={jest.fn()} title="A" />);
 
