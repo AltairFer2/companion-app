@@ -1,0 +1,6 @@
+{
+  "identifier": "main",
+  "description": "Lo único que la ventana de la app puede pedirle al escritorio.",
+  "windows": ["main"],
+  "permissions": ["allow-shell-version"]
+}

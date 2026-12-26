@@ -30,6 +30,7 @@ const NO_DIRECT_TAURI = [
 module.exports = defineConfig([
   globalIgnores([
     'dist/*',
+    'desktop/dist/*',
     '.expo/*',
     'coverage/*',
     'node_modules/*',
@@ -42,6 +43,11 @@ module.exports = defineConfig([
     'android/*',
   ]),
   expoConfig,
+  {
+    // Los corre Node al compilar el escritorio: no van en la app.
+    files: ['desktop/scripts/*.js'],
+    languageOptions: { globals: { __dirname: 'readonly' } },
+  },
   {
     // Ningún texto visible se escribe a mano en un componente: sale de `t('clave')`.
     files: [`src/**/*.${SOURCE_FILES}`],

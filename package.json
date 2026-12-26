@@ -10,6 +10,7 @@
     "start:test": "node --env-file-if-exists=.env.test node_modules/expo/bin/cli start",
     "android:test": "node --env-file-if-exists=.env.test node_modules/expo/bin/cli start --android",
     "web:test": "npm run sync:assets && node --env-file-if-exists=.env.test node_modules/expo/bin/cli start --web",
+    "desktop:build": "npm run sync:assets && node --env-file-if-exists=.env.dev desktop/scripts/build.js",
     "sync:assets": "powersync-web copy-assets -o public",
     "lint": "eslint . --max-warnings 0 && prettier --check .",
     "typecheck": "tsc --noEmit",
@@ -57,6 +58,7 @@
   },
   "devDependencies": {
     "@react-native/jest-preset": "0.88.2",
+    "@tauri-apps/cli": "2.13.1",
     "@testing-library/react-native": "14.1.1",
     "@types/jest": "30.0.0",
     "@types/node": "24.19.5",
