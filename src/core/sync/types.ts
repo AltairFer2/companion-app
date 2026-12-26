@@ -50,6 +50,16 @@ export type LocalChild =
       valueColumn: string;
     };
 
+/**
+ * Un objeto que la API recibe dentro del registro y no entrega con él, como el
+ * plazo del crédito de una venta. Sus campos se guardan en columnas de la misma
+ * tabla que solo existen en el dispositivo: suben anidados con el cambio que
+ * los capturó y nunca se leen. Cuando el registro baja del servidor quedan vacías.
+ */
+export interface LocalWriteOnly {
+  fields: LocalFields;
+}
+
 /** Un dato de otra tabla que la API entrega con el registro: el nombre de su marca. */
 export interface LocalLookup {
   table: string;
@@ -97,6 +107,11 @@ export interface LocalTable {
    * lo que pone el servidor, como el folio y el estado de una venta.
    */
   readOnly?: LocalFields;
+  /**
+   * Objetos que solo se escriben: campo de la API → sus columnas en esta tabla.
+   * Un objeto sin ningún dato capturado no viaja.
+   */
+  writeOnly?: Readonly<Record<string, LocalWriteOnly>>;
   /** Sin él, la lista sale por id, que no dice nada del tiempo. */
   order?: LocalOrder;
   /**

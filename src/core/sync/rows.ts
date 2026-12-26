@@ -1,4 +1,4 @@
-import type { LocalColumnType, LocalFields } from './types';
+import type { LocalColumnType, LocalFields, LocalWriteOnly } from './types';
 
 /** Valores de `id_estatus_fk`, del catálogo `cat_estatus`. */
 export const STATUS_ACTIVE = 1;
@@ -84,6 +84,48 @@ export function toApiPayload(
     const value = toApiValue(columns[local.column], local.type);
     if (value !== null || !local.omitWhenNull) {
       payload[field] = value;
+    }
+  }
+  return payload;
+}
+
+type WriteOnly = Readonly<Record<string, LocalWriteOnly>>;
+
+function isRecord(value: unknown): value is Readonly<Record<string, unknown>> {
+  return typeof value === 'object' && value !== null;
+}
+
+/**
+ * Las columnas locales de los objetos de solo escritura capturados
+ * (`LocalTable.writeOnly`). Lo que no llegó como objeto no se toca.
+ */
+export function toWriteOnlyColumns(
+  objects: WriteOnly = {},
+  body: Readonly<Record<string, unknown>>,
+): Record<string, unknown> {
+  const columns: Record<string, unknown> = {};
+  for (const [field, object] of Object.entries(objects)) {
+    const captured = body[field];
+    if (isRecord(captured)) {
+      Object.assign(columns, toLocalColumns(object.fields, captured));
+    }
+  }
+  return columns;
+}
+
+/**
+ * Los objetos de solo escritura de un cambio guardado en la cola, anidados como
+ * los recibe la API. Un objeto sin ningún dato no viaja: nadie lo capturó.
+ */
+export function toWriteOnlyPayload(
+  objects: WriteOnly = {},
+  columns: Readonly<Record<string, unknown>>,
+): Record<string, unknown> {
+  const payload: Record<string, unknown> = {};
+  for (const [field, object] of Object.entries(objects)) {
+    const nested = toApiPayload(object.fields, columns);
+    if (Object.values(nested).some((value) => value !== null)) {
+      payload[field] = nested;
     }
   }
   return payload;

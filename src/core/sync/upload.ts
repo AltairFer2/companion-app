@@ -7,7 +7,13 @@ import { ApiError } from '@/core/api';
 import { SessionChangedError } from './authenticator';
 import { childPayload } from './localData';
 import type { LocalRow } from './rows';
-import { STATUS_ACTIVE, STATUS_COLUMN, STATUS_INACTIVE, toApiPayload } from './rows';
+import {
+  STATUS_ACTIVE,
+  STATUS_COLUMN,
+  STATUS_INACTIVE,
+  toApiPayload,
+  toWriteOnlyPayload,
+} from './rows';
 import { ACCEPTED_TABLE, SENT_TABLE } from './schema';
 import type { LocalChild, LocalTable, RejectedChange, RejectedOperation } from './types';
 
@@ -267,7 +273,12 @@ async function toOperation(
   }
   const creates = entry?.op === UpdateType.PUT;
   const deactivates = !creates && entry?.data[STATUS_COLUMN] === STATUS_INACTIVE;
-  const payload: Record<string, unknown> = entry ? toApiPayload(root.fields, entry.data) : {};
+  const payload: Record<string, unknown> = entry
+    ? {
+        ...toApiPayload(root.fields, entry.data),
+        ...toWriteOnlyPayload(root.writeOnly, entry.data),
+      }
+    : {};
   const childFields = creates ? Object.keys(root.children ?? {}) : [...group.children];
   for (const field of childFields) {
     const child = root.children?.[field];

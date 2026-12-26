@@ -10,6 +10,7 @@ import {
   STATUS_INACTIVE,
   toApiPayload,
   toLocalColumns,
+  toWriteOnlyColumns,
   VERSION_COLUMN,
 } from './rows';
 import { KEPT_PENDING, KEPT_TABLE } from './schema';
@@ -70,6 +71,17 @@ function searchCondition(local: LocalTable, field: string, pattern: string): Con
       column,
     )} LIKE ? AND ${quoted(STATUS_COLUMN)} = ?)`,
     params: [pattern, STATUS_ACTIVE],
+  };
+}
+
+/** Las columnas de lo capturado: los campos del registro y sus objetos de solo escritura. */
+function capturedColumns(
+  local: LocalTable,
+  body: Readonly<Record<string, unknown>>,
+): Record<string, unknown> {
+  return {
+    ...toLocalColumns(local.fields, body),
+    ...toWriteOnlyColumns(local.writeOnly, body),
   };
 }
 
@@ -454,7 +466,7 @@ export async function saveRow(
   return db.writeTransaction(async (tx) => {
     const current = id === undefined ? undefined : await readRow<Row>(tx, local, id);
     const prepared = local.prepare ? local.prepare(body, current ?? undefined) : body;
-    const columns = toLocalColumns(local.fields, prepared);
+    const columns = capturedColumns(local, prepared);
     const recordId = id ?? (await newId(tx));
     if (id === undefined) {
       await insert(tx, local.table, { id: recordId, ...columns, [STATUS_COLUMN]: STATUS_ACTIVE });
@@ -503,7 +515,7 @@ export async function createRowIn(
 ): Promise<void> {
   await insert(tx, local.table, {
     id,
-    ...toLocalColumns(local.fields, body),
+    ...capturedColumns(local, body),
     [STATUS_COLUMN]: STATUS_ACTIVE,
   });
   for (const [field, child] of Object.entries(local.children ?? {})) {

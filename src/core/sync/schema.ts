@@ -39,6 +39,9 @@ function collectColumns(tables: readonly LocalTable[]): Map<string, Columns> {
   for (const local of tables) {
     addFields(columnsOf(local.table), local.fields);
     addFields(columnsOf(local.table), local.readOnly ?? {});
+    for (const object of Object.values(local.writeOnly ?? {})) {
+      addFields(columnsOf(local.table), object.fields);
+    }
     for (const child of Object.values(local.children ?? {})) {
       const columns = columnsOf(child.table);
       columns.set(child.parentColumn, 'text');
