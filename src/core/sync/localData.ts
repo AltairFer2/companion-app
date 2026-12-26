@@ -165,7 +165,7 @@ async function addLookups(
       rows.map((row) => row[lookup.key]),
     );
     results.forEach((result, index) => {
-      result[field] = values.get(rows[index][lookup.key]) ?? null;
+      result[field] = values.get(String(rows[index][lookup.key])) ?? null;
     });
   }
 }
@@ -200,13 +200,19 @@ async function childrenOf(
   return byParent;
 }
 
+/**
+ * El valor de cada id. Se comparan como texto: el id de un catálogo es un número
+ * en la columna que apunta a él y un texto en su propia tabla.
+ */
 async function lookupValues(
   db: DBGetUtils,
   table: string,
   column: string,
   ids: readonly unknown[],
-): Promise<Map<unknown, unknown>> {
-  const present = [...new Set(ids.filter((id) => id !== null && id !== undefined))];
+): Promise<Map<string, unknown>> {
+  const present = [
+    ...new Set(ids.filter((id) => id !== null && id !== undefined).map((id) => String(id))),
+  ];
   if (present.length === 0) {
     return new Map();
   }
@@ -216,7 +222,7 @@ async function lookupValues(
     )})`,
     present,
   );
-  return new Map(rows.map((row) => [row.id, row.value]));
+  return new Map(rows.map((row) => [String(row.id), row.value]));
 }
 
 /**

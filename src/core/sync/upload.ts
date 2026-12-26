@@ -74,10 +74,17 @@ interface Group {
   firstClientId: number;
 }
 
+/** Las hijas que la app captura. Las que pone solo el servidor no suben nunca. */
+function capturedChildren(root: LocalTable): [string, LocalChild][] {
+  return Object.entries(root.children ?? {}).filter(
+    ([, child]) => child.kind === 'ids' || !child.serverOnly,
+  );
+}
+
 function childOwners(tables: readonly LocalTable[]): Map<string, ChildOwner> {
   const owners = new Map<string, ChildOwner>();
   for (const root of tables) {
-    for (const [field, child] of Object.entries(root.children ?? {})) {
+    for (const [field, child] of capturedChildren(root)) {
       owners.set(child.table, { root, field, child });
     }
   }
@@ -279,10 +286,8 @@ async function toOperation(
         ...toWriteOnlyPayload(root.writeOnly, entry.data),
       }
     : {};
-  const childFields = creates ? Object.keys(root.children ?? {}) : [...group.children];
-  for (const field of childFields) {
-    const child = root.children?.[field];
-    if (child) {
+  for (const [field, child] of capturedChildren(root)) {
+    if (creates || group.children.has(field)) {
       payload[field] = await childrenPayload(child, group.id, read);
     }
   }

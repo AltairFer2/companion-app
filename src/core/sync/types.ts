@@ -41,6 +41,11 @@ export type LocalChild =
       readOnly?: LocalFields;
       /** Como `LocalTable.lookups`, por cada fila: el nombre de la forma de un pago. */
       lookups?: Readonly<Record<string, LocalLookup>>;
+      /**
+       * Las crea y las cambia solo el servidor, como los envíos del ticket de una
+       * venta: se leen con el registro y nunca suben con él, ni como lista vacía.
+       */
+      serverOnly?: boolean;
     }
   | {
       kind: 'ids';

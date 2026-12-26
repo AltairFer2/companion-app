@@ -63,6 +63,9 @@ const LOCAL_PROPERTIES: LocalTable = {
 
 const SALES_TABLE = 'ope_venta';
 
+/** Los envíos por WhatsApp del ticket de cada venta. */
+export const DELIVERIES_TABLE = 'ope_envio_ticket';
+
 /** Ruta del recurso de ventas: con ella se localiza su tabla en el dispositivo. */
 export const SALES_PATH = '/sales/';
 
@@ -78,8 +81,9 @@ export const SALES_PATH = '/sales/';
  *
  * Lo demás lo pone el servidor y llega al bajar la venta: el folio, el estado,
  * el desglose del total, la cancelación y, en cada partida, su descripción y
- * sus importes. Solo se lee, para el historial; nunca sube. La tabla se declara
- * una sola vez: la usan el cobro y el historial.
+ * sus importes, además de los envíos de su ticket. Solo se lee, para el
+ * historial; nunca sube. La tabla se declara una sola vez: la usan el cobro y el
+ * historial.
  */
 export const LOCAL_SALES: LocalTable = {
   table: SALES_TABLE,
@@ -148,6 +152,27 @@ export const LOCAL_SALES: LocalTable = {
       },
       lookups: {
         method_name: { table: 'ope_metodo_pago', key: 'id_metodo_pago_fk', column: 'nombre' },
+      },
+    },
+    deliveries: {
+      kind: 'rows',
+      table: DELIVERIES_TABLE,
+      parentColumn: 'id_venta_fk',
+      serverOnly: true,
+      fields: {
+        state_id: { column: 'id_estado_envio_fk', type: 'integer' },
+        omission_reason_id: { column: 'id_motivo_omision_fk', type: 'integer' },
+        is_manual: { column: 'es_manual', type: 'boolean' },
+        is_simulated: { column: 'es_simulado', type: 'boolean' },
+        sent_at: { column: 'enviado_en', type: 'text' },
+      },
+      lookups: {
+        state_name: { table: 'cat_estado_envio', key: 'id_estado_envio_fk', column: 'nombre' },
+        omission_reason: {
+          table: 'cat_motivo_omision',
+          key: 'id_motivo_omision_fk',
+          column: 'nombre',
+        },
       },
     },
   },

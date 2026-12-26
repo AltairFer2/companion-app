@@ -813,6 +813,7 @@ describe('permisos del historial', () => {
     expect(saleHistory.permissions).toEqual({ view: VIEW });
     expect(saleHistory.fields).toEqual([]);
     expect(saleHistory.actions?.map((action) => [action.key, action.permission])).toEqual([
+      ['resend-ticket', 'mensajeria.ticket.enviar'],
       ['cancel', CANCEL],
     ]);
   });

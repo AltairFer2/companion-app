@@ -9,11 +9,13 @@ import type { Tone } from '@/ui';
 import { catalogModule, products } from '../catalog';
 import { QUANTITY_DECIMALS } from './cart';
 import { LOCAL_SALES, SALES_PATH } from './saleData';
+import type { SaleDelivery } from './saleDeliveries';
+import { canResend, deliveriesSection, resendTicket } from './saleDeliveries';
 import { SALE_PERMISSION } from './SaleScreen';
 import { shownSubtotal } from './saleTotals';
 
 /**
- * El historial de ventas: lista, detalle y cancelación. Se lee del dispositivo,
+ * El historial de ventas: lista, detalle, envíos del ticket y cancelación. Se lee del dispositivo,
  * así que se consulta sin conexión y muestra también lo que se cobró aquí y
  * todavía no sube. Cancelar no pasa por la cola: es una operación de la API y
  * pide conexión.
@@ -72,6 +74,8 @@ export type SaleRecord = ResourceRow &
     is_rejected?: boolean;
     lines: SaleRecordLine[];
     payments: SaleRecordPayment[];
+    /** Falta si la venta se le pidió a la API: solo el dispositivo las trae juntas. */
+    deliveries?: SaleDelivery[];
   };
 
 /** Cómo está una venta para quien la consulta. */
@@ -310,7 +314,7 @@ export const saleHistory = defineResource<SaleRecord>({
     statusColumn,
   ],
   details,
-  sections: [lines, payments],
+  sections: [deliveriesSection, lines, payments],
   links: [
     {
       // La constancia de lo que la API rechazó se atiende donde se vende.
@@ -323,6 +327,10 @@ export const saleHistory = defineResource<SaleRecord>({
     },
   ],
   actions: [
+    {
+      ...resendTicket,
+      available: (sale) => saleStatus(sale) === 'completed' && canResend(sale),
+    },
     {
       key: 'cancel',
       label: t('sales.history.cancel'),
