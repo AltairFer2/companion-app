@@ -106,6 +106,9 @@ function ScannerBody({ paused, onRead, onResume, notice, caption, testID }: Scan
           facing="back"
           onBarcodeScanned={paused ? undefined : ({ data }) => onRead(data)}
           onMountError={() => setFailed(true)}
+          // Sin proporción, Android amplía la imagen hasta llenar el recuadro y lo
+          // que sobra no se recorta: se dibujaba encima del catálogo.
+          ratio="4:3"
           style={CAMERA_STYLE}
           testID={testID}
         />

@@ -247,6 +247,13 @@ describe('CameraScanner', () => {
     expect(request).not.toHaveBeenCalled();
   });
 
+  it('la imagen cabe completa en su recuadro, sin desbordarse sobre la pantalla', async () => {
+    await renderScanner();
+
+    // Con una proporción fija, `expo-camera` encaja la imagen en lugar de ampliarla.
+    expect(screen.getByTestId('camera').props.ratio).toBe('4:3');
+  });
+
   it('entrega el código leído, sin espacios alrededor', async () => {
     const { onScan } = await renderScanner();
 
