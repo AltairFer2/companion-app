@@ -1559,6 +1559,96 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/ticket-deliveries/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Envíos de tickets. Crear uno es reenviar a mano el ticket de una venta. */
+        get: operations["ticket_deliveries_list"];
+        put?: never;
+        /** @description Envíos de tickets. Crear uno es reenviar a mano el ticket de una venta. */
+        post: operations["ticket_deliveries_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ticket-deliveries/{id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description Envíos de tickets. Crear uno es reenviar a mano el ticket de una venta. */
+        get: operations["ticket_deliveries_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ticket-previews/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * @description Cómo quedaría el ticket con los textos enviados. Lo que no se mande sale
+         *     de la plantilla guardada.
+         */
+        post: operations["ticket_previews_create"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ticket-templates/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description La plantilla del ticket del negocio. Se edita; no se agrega ni se inactiva. */
+        get: operations["ticket_templates_list"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/ticket-templates/{id}/": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** @description La plantilla del ticket del negocio. Se edita; no se agrega ni se inactiva. */
+        get: operations["ticket_templates_retrieve"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /** @description La plantilla del ticket del negocio. Se edita; no se agrega ni se inactiva. */
+        patch: operations["ticket_templates_partial_update"];
+        trace?: never;
+    };
     "/api/v1/variants/": {
         parameters: {
             query?: never;
@@ -2470,6 +2560,36 @@ export interface components {
             previous?: string | null;
             results: components["schemas"]["Tax"][];
         };
+        PaginatedTicketDeliveryList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["TicketDelivery"][];
+        };
+        PaginatedTicketTemplateList: {
+            /** @example 123 */
+            count: number;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=4
+             */
+            next?: string | null;
+            /**
+             * Format: uri
+             * @example http://api.example.org/accounts/?page=2
+             */
+            previous?: string | null;
+            results: components["schemas"]["TicketTemplate"][];
+        };
         PaginatedVariantList: {
             /** @example 123 */
             count: number;
@@ -2689,6 +2809,24 @@ export interface components {
             /** Format: decimal */
             rate?: string;
             is_default?: boolean;
+        };
+        /**
+         * @description Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
+         *
+         *     - `id` se puede enviar al crear (lo genera el dispositivo, incluso sin
+         *       conexión) y no se puede cambiar después.
+         *     - `version` se envía al editar para detectar que otra persona cambió el
+         *       registro antes.
+         */
+        PatchedTicketTemplateRequest: {
+            /** Format: uuid */
+            id?: string;
+            version?: number;
+            name?: string;
+            header?: string | null;
+            /** @description Variables: `{{negocio}}`, `{{sucursal}}`, `{{cliente}}`, `{{folio}}`, `{{fecha}}`, `{{items}}`, `{{total}}` */
+            body?: string;
+            footer?: string | null;
         };
         /** @description Variante con los datos de su producto, para buscar qué vender. */
         PatchedVariantRequest: {
@@ -3225,6 +3363,76 @@ export interface components {
             /** Format: decimal */
             rate: string;
             is_default?: boolean;
+        };
+        /** @description Envío de un ticket. Nunca trae el teléfono ni el texto que se mandó. */
+        TicketDelivery: {
+            /** Format: uuid */
+            id?: string;
+            version?: number;
+            readonly is_active: boolean;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+            /** Format: uuid */
+            sale_id: string;
+            /** Format: uuid */
+            readonly branch_id: string;
+            readonly state_id: number;
+            readonly omission_reason_id: number | null;
+            readonly is_manual: boolean;
+            readonly is_simulated: boolean;
+            readonly attempts: number;
+            /** Format: date-time */
+            readonly next_attempt_at: string | null;
+            /** Format: date-time */
+            readonly sent_at: string | null;
+            readonly template_version: number | null;
+            readonly last_error: string | null;
+        };
+        /** @description Envío de un ticket. Nunca trae el teléfono ni el texto que se mandó. */
+        TicketDeliveryRequest: {
+            /** Format: uuid */
+            id?: string;
+            version?: number;
+            /** Format: uuid */
+            sale_id: string;
+        };
+        TicketPreview: {
+            /** @description El ticket de una venta de ejemplo. */
+            text: string;
+        };
+        /** @description Los textos que se están editando. Lo que no se mande sale de la plantilla guardada. */
+        TicketPreviewRequestRequest: {
+            header?: string | null;
+            /** @description Variables: `{{negocio}}`, `{{sucursal}}`, `{{cliente}}`, `{{folio}}`, `{{fecha}}`, `{{items}}`, `{{total}}` */
+            body: string;
+            footer?: string | null;
+        };
+        /**
+         * @description Valida y presenta un recurso. No guarda: de eso se encarga su servicio.
+         *
+         *     - `id` se puede enviar al crear (lo genera el dispositivo, incluso sin
+         *       conexión) y no se puede cambiar después.
+         *     - `version` se envía al editar para detectar que otra persona cambió el
+         *       registro antes.
+         */
+        TicketTemplate: {
+            /** Format: uuid */
+            id?: string;
+            version?: number;
+            readonly is_active: boolean;
+            /** Format: date-time */
+            readonly created_at: string;
+            /** Format: date-time */
+            readonly updated_at: string;
+            name: string;
+            header?: string | null;
+            /** @description Variables: `{{negocio}}`, `{{sucursal}}`, `{{cliente}}`, `{{folio}}`, `{{fecha}}`, `{{items}}`, `{{total}}` */
+            body: string;
+            footer?: string | null;
+            readonly template_version: number;
+            readonly is_default: boolean;
         };
         /**
          * @description * `create` - create
@@ -6075,6 +6283,182 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Tax"];
+                };
+            };
+        };
+    };
+    ticket_deliveries_list: {
+        parameters: {
+            query?: {
+                branch_id?: string;
+                is_manual?: boolean;
+                /** @description Qué campo usar para ordenar los resultados. */
+                ordering?: string;
+                /** @description Un número de página dentro del conjunto de resultados paginado. */
+                page?: number;
+                /** @description Número de resultados a devolver por página. */
+                page_size?: number;
+                sale_id?: string;
+                /** @description Un término de búsqueda. */
+                search?: string;
+                state_id?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedTicketDeliveryList"];
+                };
+            };
+        };
+    };
+    ticket_deliveries_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TicketDeliveryRequest"];
+            };
+        };
+        responses: {
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TicketDelivery"];
+                };
+            };
+        };
+    };
+    ticket_deliveries_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Un Cadena UUID que identifique este ticket delivery. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TicketDelivery"];
+                };
+            };
+        };
+    };
+    ticket_previews_create: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["TicketPreviewRequestRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TicketPreview"];
+                };
+            };
+        };
+    };
+    ticket_templates_list: {
+        parameters: {
+            query?: {
+                /** @description Qué campo usar para ordenar los resultados. */
+                ordering?: string;
+                /** @description Un número de página dentro del conjunto de resultados paginado. */
+                page?: number;
+                /** @description Número de resultados a devolver por página. */
+                page_size?: number;
+                /** @description Un término de búsqueda. */
+                search?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PaginatedTicketTemplateList"];
+                };
+            };
+        };
+    };
+    ticket_templates_retrieve: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Un Cadena UUID que identifique este ticket template. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TicketTemplate"];
+                };
+            };
+        };
+    };
+    ticket_templates_partial_update: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description Un Cadena UUID que identifique este ticket template. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": components["schemas"]["PatchedTicketTemplateRequest"];
+            };
+        };
+        responses: {
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TicketTemplate"];
                 };
             };
         };
