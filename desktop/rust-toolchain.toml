@@ -1,0 +1,7 @@
+# Versión de Rust del escritorio, la misma en cada equipo y en el CI: rustup la
+# usa sola en esta carpeta. Al cambiarla se vuelven a correr clippy y las pruebas.
+[toolchain]
+channel = "1.101.0"
+profile = "minimal"
+components = ["rustfmt", "clippy"]
+targets = ["x86_64-pc-windows-msvc"]
