@@ -1,8 +1,9 @@
 import type { ReactNode } from 'react';
-import { useContext } from 'react';
+import { useContext, useState } from 'react';
 import { ScrollView, View } from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
+import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
 import { cx } from '../internal/cx';
 import { InsideShellContext } from '../internal/ShellContext';
 import { Entrance } from '../motion/Entrance';
@@ -47,6 +48,11 @@ export function Screen({
 }: ScreenProps) {
   const insets = useSafeAreaInsets();
   const insideShell = useContext(InsideShellContext);
+  const keyboardHeight = useKeyboardHeight();
+  const [footerHeight, setFooterHeight] = useState(0);
+  // La barra del pie se queda en su lugar, bajo el teclado: el contenido solo cede
+  // lo que el teclado le tapa. Subirla dejaría sin espacio a una tableta acostada.
+  const coveredHeight = Math.max(keyboardHeight - (footer ? footerHeight : 0), 0);
   const safeAreaStyle = insideShell
     ? undefined
     : {
@@ -79,7 +85,7 @@ export function Screen({
     <View className="flex-1 bg-background" style={safeAreaStyle} testID={testID}>
       {/* Cada pantalla entra con un desvanecido corto; el fondo no se mueve. */}
       <Entrance grow>
-        <View className="flex-1 flex-row">
+        <View className="flex-1 flex-row" style={{ paddingBottom: coveredHeight }}>
           <View className="min-w-0 flex-1">
             {scroll ? (
               <ScrollView
@@ -103,7 +109,14 @@ export function Screen({
             </View>
           ) : null}
         </View>
-        {footer ? <View className="border-t border-border bg-surface p-3">{footer}</View> : null}
+        {footer ? (
+          <View
+            className="border-t border-border bg-surface p-3"
+            onLayout={(event) => setFooterHeight(event.nativeEvent.layout.height)}
+          >
+            {footer}
+          </View>
+        ) : null}
       </Entrance>
     </View>
   );

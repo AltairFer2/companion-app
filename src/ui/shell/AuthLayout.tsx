@@ -5,6 +5,7 @@ import { useSafeAreaInsets } from 'react-native-safe-area-context';
 import { BrandLogo } from '../brand/BrandLogo';
 import { BrandMark } from '../brand/BrandMark';
 import { useBreakpoint } from '../hooks/useBreakpoint';
+import { useKeyboardHeight } from '../hooks/useKeyboardHeight';
 import type { IconName } from '../icons/Icon';
 import { Icon } from '../icons/Icon';
 import { Entrance } from '../motion/Entrance';
@@ -80,9 +81,11 @@ export function AuthLayout({
 }: AuthLayoutProps) {
   const insets = useSafeAreaInsets();
   const isExpanded = useBreakpoint() === 'expanded';
+  const keyboardHeight = useKeyboardHeight();
   const safeAreaStyle = {
     paddingTop: insets.top,
-    paddingBottom: insets.bottom,
+    // El registro del negocio tiene campos: con el teclado abierto se desplaza sobre él.
+    paddingBottom: insets.bottom + keyboardHeight,
     paddingLeft: insets.left,
     paddingRight: insets.right,
   };

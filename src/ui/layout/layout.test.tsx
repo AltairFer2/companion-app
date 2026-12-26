@@ -1,6 +1,8 @@
 import { fireEvent, render, screen } from '@testing-library/react-native';
+import { StyleSheet } from 'react-native';
 
 import { AppShell } from '../shell/AppShell';
+import { hideKeyboard, KEYBOARD_HEIGHT, showKeyboard } from '../testing/keyboard';
 import { Text } from '../typography/Text';
 import { Card } from './Card';
 import { Columns } from './Columns';
@@ -217,5 +219,52 @@ describe('Screen', () => {
 
     expect(screen.getByTestId('shell')).toHaveStyle({ paddingTop: 24 });
     expect(screen.getByTestId('screen')).not.toHaveStyle({ paddingTop: 24 });
+  });
+
+  describe('con el teclado en pantalla de Android', () => {
+    /** Lo que cede el contenido: el primer contenedor con margen inferior propio. */
+    const contentPadding = () => {
+      let node = screen.getByText('Contenido').parent;
+      while (node && StyleSheet.flatten(node.props.style)?.paddingBottom === undefined) {
+        node = node.parent;
+      }
+      return StyleSheet.flatten(node?.props.style)?.paddingBottom;
+    };
+
+    it.each([true, false])(
+      'el contenido queda sobre el teclado y vuelve al ocultarlo (con desplazamiento: %s)',
+      async (scroll) => {
+        await render(
+          <Screen scroll={scroll}>
+            <Text>Contenido</Text>
+          </Screen>,
+        );
+        expect(contentPadding()).toBe(0);
+
+        await showKeyboard();
+        expect(contentPadding()).toBe(KEYBOARD_HEIGHT);
+
+        await hideKeyboard();
+        expect(contentPadding()).toBe(0);
+      },
+    );
+
+    it.each([
+      ['más baja que el teclado: cede la diferencia', 90, KEYBOARD_HEIGHT - 90],
+      ['más alta que el teclado: no cede nada', KEYBOARD_HEIGHT + 50, 0],
+    ])('con una barra al pie %s', async (_case, footerHeight, expected) => {
+      await render(
+        <Screen footer={<Text>Resumen</Text>}>
+          <Text>Contenido</Text>
+        </Screen>,
+      );
+      await fireEvent(screen.getByText('Resumen').parent!, 'layout', {
+        nativeEvent: { layout: { x: 0, y: 0, width: 601, height: footerHeight } },
+      });
+
+      await showKeyboard();
+
+      expect(contentPadding()).toBe(expected);
+    });
   });
 });

@@ -1,5 +1,11 @@
 import type { ReactNode } from 'react';
-import { Modal as NativeModal, Pressable, ScrollView, View } from 'react-native';
+import {
+  KeyboardAvoidingView,
+  Modal as NativeModal,
+  Pressable,
+  ScrollView,
+  View,
+} from 'react-native';
 import { useSafeAreaInsets } from 'react-native-safe-area-context';
 
 import { t } from '@/core/i18n';
@@ -49,6 +55,9 @@ export function Modal({
   const centered = useBreakpoint() === 'expanded';
 
   return (
+    // Android no encoge esta ventana al abrir el teclado: sin `KeyboardAvoidingView`
+    // tapaba el campo donde se escribe. El teclado ya cubre la barra de navegación,
+    // que el recuadro reserva por su cuenta: se descuenta para no dejar un hueco.
     <NativeModal
       animationType="fade"
       onRequestClose={onClose}
@@ -57,50 +66,56 @@ export function Modal({
       transparent
       visible={visible}
     >
-      <View
-        className="flex-1 justify-end bg-overlay expanded:items-center expanded:justify-center expanded:p-6 web:backdrop-blur-sm"
-        style={{ paddingTop: insets.top }}
+      <KeyboardAvoidingView
+        behavior="padding"
+        className="flex-1 bg-overlay web:backdrop-blur-sm"
+        keyboardVerticalOffset={-insets.bottom}
       >
-        <Pressable
-          accessibilityElementsHidden
-          aria-hidden
-          className="absolute inset-0"
-          disabled={!onClose}
-          importantForAccessibility="no"
-          onPress={onClose}
-          tabIndex={-1}
-        />
         <View
-          accessibilityViewIsModal
-          className={cx(
-            'max-h-panel w-full rounded-t-2xl border border-border bg-surface shadow-lg expanded:rounded-2xl',
-            // En teléfono sube desde abajo; en escritorio crece desde el centro.
-            'web:motion-safe:animate-sheet-up expanded:web:motion-safe:animate-pop',
-            SIZE_CLASS[size],
-          )}
-          // Pegada abajo llega al borde de la pantalla y reserva por dentro la barra
-          // de navegación del sistema. Centrada no la toca: la esquiva por fuera,
-          // porque reservarla por dentro dejaba una franja vacía bajo el pie.
-          style={centered ? { marginBottom: insets.bottom } : { paddingBottom: insets.bottom }}
+          className="flex-1 justify-end expanded:items-center expanded:justify-center expanded:p-6"
+          style={{ paddingTop: insets.top }}
         >
-          <View className="min-h-touch-lg flex-row items-center justify-between gap-2 border-b border-border py-1 pl-4 pr-2">
-            <View className="shrink">
-              <Heading level={2}>{title}</Heading>
+          <Pressable
+            accessibilityElementsHidden
+            aria-hidden
+            className="absolute inset-0"
+            disabled={!onClose}
+            importantForAccessibility="no"
+            onPress={onClose}
+            tabIndex={-1}
+          />
+          <View
+            accessibilityViewIsModal
+            className={cx(
+              'max-h-panel w-full rounded-t-2xl border border-border bg-surface shadow-lg expanded:rounded-2xl',
+              // En teléfono sube desde abajo; en escritorio crece desde el centro.
+              'web:motion-safe:animate-sheet-up expanded:web:motion-safe:animate-pop',
+              SIZE_CLASS[size],
+            )}
+            // Pegada abajo llega al borde de la pantalla y reserva por dentro la barra
+            // de navegación del sistema. Centrada no la toca: la esquiva por fuera,
+            // porque reservarla por dentro dejaba una franja vacía bajo el pie.
+            style={centered ? { marginBottom: insets.bottom } : { paddingBottom: insets.bottom }}
+          >
+            <View className="min-h-touch-lg flex-row items-center justify-between gap-2 border-b border-border py-1 pl-4 pr-2">
+              <View className="shrink">
+                <Heading level={2}>{title}</Heading>
+              </View>
+              {onClose ? (
+                <IconButton accessibilityLabel={t('common.close')} icon="close" onPress={onClose} />
+              ) : null}
             </View>
-            {onClose ? (
-              <IconButton accessibilityLabel={t('common.close')} icon="close" onPress={onClose} />
+            <ScrollView contentContainerClassName="gap-4 p-4" keyboardShouldPersistTaps="handled">
+              {children}
+            </ScrollView>
+            {footer ? (
+              <View className="flex-row flex-wrap items-center justify-end gap-2 border-t border-border p-4">
+                {footer}
+              </View>
             ) : null}
           </View>
-          <ScrollView contentContainerClassName="gap-4 p-4" keyboardShouldPersistTaps="handled">
-            {children}
-          </ScrollView>
-          {footer ? (
-            <View className="flex-row flex-wrap items-center justify-end gap-2 border-t border-border p-4">
-              {footer}
-            </View>
-          ) : null}
         </View>
-      </View>
+      </KeyboardAvoidingView>
     </NativeModal>
   );
 }

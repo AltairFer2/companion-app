@@ -1,6 +1,12 @@
 import { act, fireEvent, render, screen } from '@testing-library/react-native';
 
 import { Button } from '../actions/Button';
+import {
+  hideKeyboard,
+  KEYBOARD_TOP,
+  KEYBOARD_WINDOW_HEIGHT,
+  showKeyboard,
+} from '../testing/keyboard';
 import { COMPACT_TEST_WIDTH, EXPANDED_TEST_WIDTH, setWindowWidth } from '../testing/window';
 import { Text } from '../typography/Text';
 import { Banner } from './Banner';
@@ -48,6 +54,43 @@ describe('Modal', () => {
 
     expect(panel()).toHaveStyle({ marginBottom: mockInsets.bottom });
     expect(panel()).not.toHaveStyle({ paddingBottom: mockInsets.bottom });
+  });
+
+  describe('con el teclado en pantalla de Android', () => {
+    /** Lo que envuelve a toda la ventana y se encoge con el teclado. */
+    function frame() {
+      let node = panel();
+      while (node && typeof node.props.onLayout !== 'function') {
+        node = node.parent;
+      }
+      return node!;
+    }
+
+    beforeEach(async () => {
+      await setWindowWidth(COMPACT_TEST_WIDTH);
+      await renderModal();
+      await fireEvent(frame(), 'layout', {
+        persist: jest.fn(),
+        nativeEvent: { layout: { x: 0, y: 0, width: 601, height: KEYBOARD_WINDOW_HEIGHT } },
+      });
+    });
+
+    it('el recuadro sube y su borde útil queda justo sobre el teclado', async () => {
+      await showKeyboard();
+
+      // Lo que sube la ventana, más la barra que el recuadro ya reservaba por dentro.
+      expect(frame()).toHaveStyle({
+        paddingBottom: KEYBOARD_WINDOW_HEIGHT - KEYBOARD_TOP - mockInsets.bottom,
+      });
+      expect(panel()).toHaveStyle({ paddingBottom: mockInsets.bottom });
+    });
+
+    it('al ocultarlo, vuelve a su lugar', async () => {
+      await showKeyboard();
+      await hideKeyboard();
+
+      expect(frame()).toHaveStyle({ paddingBottom: 0 });
+    });
   });
 
   it('no dibuja nada mientras está oculta', async () => {
