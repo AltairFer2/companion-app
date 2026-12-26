@@ -190,7 +190,7 @@ describe('la pregunta antes de dejar una base con pendientes', () => {
     await db.queued[0]?.complete();
 
     await waitFor(() => expect(proceed).toHaveBeenCalledTimes(1), { timeout: 3000 });
-    expect(screen.queryByTestId(DIALOG)).toBeNull();
+    await waitFor(() => expect(screen.queryByTestId(DIALOG)).toBeNull());
   });
 
   it('si después de sincronizar queda un rechazo sin atender, lo dice y no sale', async () => {
