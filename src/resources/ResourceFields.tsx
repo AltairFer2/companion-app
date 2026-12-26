@@ -346,6 +346,7 @@ function PlainInput({
                   onBlur={input.onBlur}
                   onChangeText={input.onChange}
                   required={field.required}
+                  tall={field.tall}
                   type={TEXT_TYPE[field.type]}
                   value={text}
                 />

@@ -257,7 +257,9 @@ function DetailSection<Row>({
   return (
     <Card gap="md" padding="lg" title={section.title}>
       {items.length === 0 ? (
-        <Text tone="muted">{section.emptyText}</Text>
+        <Text tone="muted">
+          {typeof section.emptyText === 'string' ? section.emptyText : section.emptyText(row)}
+        </Text>
       ) : (
         <DataTable
           accessibilityLabel={section.title}
@@ -367,6 +369,9 @@ export function ResourceDetailScreen<Row extends ResourceRow>({
     (link) => can(link.permission) && (link.available?.(data) ?? true),
   );
   const documents = complete ? (config.documents ?? []) : [];
+  const sections = (complete ? (config.sections ?? []) : []).filter(
+    (section) => section.permission === undefined || can(section.permission),
+  );
 
   function confirmDeactivation() {
     deactivate.mutate(id, {
@@ -458,7 +463,7 @@ export function ResourceDetailScreen<Row extends ResourceRow>({
       {(complete ? (config.related ?? []) : []).map((related) => (
         <RelatedList icon={config.icon} key={related.key} related={related} row={data} />
       ))}
-      {(complete ? (config.sections ?? []) : []).map((section) => (
+      {sections.map((section) => (
         <DetailSection icon={config.icon} key={section.key} row={data} section={section} />
       ))}
       <Row>

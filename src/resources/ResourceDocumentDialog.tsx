@@ -27,6 +27,17 @@ function DocumentLine({ line }: { line: string }) {
   );
 }
 
+/** El texto de un documento, renglón por renglón y con sus negritas, como lo recibe el cliente. */
+export function DocumentText({ text }: { text: string }) {
+  return (
+    <Stack gap="xs" testID="resource-document">
+      {text.split('\n').map((line, index) => (
+        <DocumentLine key={index} line={line} />
+      ))}
+    </Stack>
+  );
+}
+
 export interface ResourceDocumentDialogProps {
   config: ResourceConfig<any>;
   document: ResourceDocumentConfig;
@@ -58,13 +69,7 @@ export function ResourceDocumentDialog({
       {content.isError ? (
         <ErrorState message={errorMessage(content.error)} onRetry={() => void content.refetch()} />
       ) : null}
-      {content.data ? (
-        <Stack gap="xs" testID="resource-document">
-          {content.data.text.split('\n').map((line, index) => (
-            <DocumentLine key={index} line={line} />
-          ))}
-        </Stack>
-      ) : null}
+      {content.data ? <DocumentText text={content.data.text} /> : null}
     </Modal>
   );
 }

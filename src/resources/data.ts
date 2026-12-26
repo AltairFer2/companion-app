@@ -1,6 +1,6 @@
 import type { NetworkMode } from '@tanstack/react-query';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { useMemo } from 'react';
+import { useMemo, useRef } from 'react';
 
 import type { ImportReport, Page } from '@/core/api';
 import { useApi } from '@/core/auth';
@@ -10,6 +10,7 @@ import { fileForm } from '@/core/media';
 import type { LocalTable } from '@/core/sync';
 import {
   deactivateRow,
+  newId,
   readPage,
   readRow,
   readVersion,
@@ -23,6 +24,7 @@ import type { ImportOverrides } from './importCorrections';
 import { useDebounced } from './useDebounced';
 import type {
   FieldOption,
+  FormPreviewConfig,
   FormSuggestConfig,
   OptionsSource,
   RelatedListConfig,
@@ -285,9 +287,19 @@ export function useActionsOffline(config: ResourceConfig<any>): boolean {
 }
 
 /**
- * Ejecuta una operación sobre un registro (`POST {path}{id}/{key}/`) y refresca
- * el recurso. Si el registro se lee del dispositivo, espera a que baje ya
- * cambiado: devuelve `false` si la API lo hizo pero todavía no se ve aquí.
+ * Un recurso de registro único (`ResourceConfig.single`) no se guarda en el
+ * dispositivo: sin conexión no se puede ver, guardar ni previsualizar.
+ */
+export function useSingleOffline(config: ResourceConfig<any>): boolean {
+  const status = useSyncStatus();
+  return config.single === true && status?.connected === false;
+}
+
+/**
+ * Ejecuta una operación sobre un registro (`POST {path}{id}/{key}/`, o el alta que
+ * declare en `creates`) y refresca el recurso. Si el registro se lee del
+ * dispositivo, espera a que baje ya cambiado, o a que baje lo creado: devuelve
+ * `false` si la API lo hizo pero todavía no se ve aquí.
  */
 export function useResourceAction<Row extends ResourceRow>(
   config: ResourceConfig<Row>,
@@ -296,8 +308,31 @@ export function useResourceAction<Row extends ResourceRow>(
   const api = useApi();
   const { source } = useResourceSource(config.path);
   const queryClient = useQueryClient();
+  // Nace con la ventana y no cambia al reintentar: si la respuesta se perdió, la
+  // API reconoce la misma operación y no la hace dos veces.
+  const createdId = useRef<string | null>(null);
   return useMutation({
     mutationFn: async ({ id, body }: ActionInput): Promise<boolean> => {
+      if (action.creates) {
+        if (!source) {
+          throw new Error(`«${action.key}» necesita el recurso en el dispositivo.`);
+        }
+        const { path, table, body: creationBody } = action.creates;
+        createdId.current ??= await newId(source.database);
+        const newRecordId = createdId.current;
+        await api.post<unknown>(
+          path,
+          { ...creationBody(id), ...body, id: newRecordId },
+          { idempotencyKey: newRecordId },
+        );
+        return waitForNewerVersion(
+          source.database,
+          { table },
+          newRecordId,
+          null,
+          ACTION_REFLECT_WAIT,
+        );
+      }
       const known = source ? await readVersion(source.database, source.local, id) : null;
       await api.post<unknown>(`${config.path}${id}/${action.key}/`, body);
       return source
@@ -327,6 +362,14 @@ export function useResourceDocument(
     enabled: documentKey !== null,
     // El ticket cambia con cada abono: siempre se pide el vigente.
     staleTime: 0,
+  });
+}
+
+/** Pide cómo queda lo capturado en un formulario. No guarda nada. */
+export function useFormPreview(preview: FormPreviewConfig) {
+  const api = useApi();
+  return useMutation({
+    mutationFn: (body: Record<string, unknown>) => api.post<DocumentBody>(preview.path, body),
   });
 }
 

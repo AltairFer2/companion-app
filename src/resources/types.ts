@@ -47,6 +47,8 @@ interface BaseField {
 export interface TextFieldConfig extends BaseField {
   type: 'text' | 'multiline' | 'email' | 'phone';
   maxLength?: number;
+  /** En un `multiline`, un recuadro alto para textos largos. */
+  tall?: boolean;
 }
 
 export interface NumberFieldConfig extends BaseField {
@@ -167,6 +169,19 @@ export interface ResourcePermissions {
 }
 
 /**
+ * Lo que da de alta una operación en otra ruta, en vez de cambiar el registro:
+ * reenviar un ticket crea un envío. Va a `POST {path}` con un identificador que
+ * nace con la ventana, así que repetirla no lo crea dos veces.
+ */
+export interface ActionCreation {
+  path: string;
+  /** El cuerpo, a partir del id del registro del detalle. */
+  body: (id: string) => Readonly<Record<string, unknown>>;
+  /** Tabla del dispositivo a la que baja lo creado. */
+  table: string;
+}
+
+/**
  * Una operación sobre un registro, con su propio formulario: «Registrar abono».
  * Se envía a `POST {path}{id}/{key}/`, siempre a la API. En un recurso que vive
  * en el dispositivo el detalle se ve sin conexión: ahí la operación sale
@@ -182,6 +197,10 @@ export interface ResourceActionConfig<Row> {
   available?: (row: Row) => boolean;
   /** Lo que se pide antes de ejecutarla. */
   fields: FieldConfig[];
+  /** Lo que se lee antes de confirmarla. */
+  message?: string;
+  /** Si se declara, la operación da de alta esto en lugar de ir a `{path}{id}/{key}/`. */
+  creates?: ActionCreation;
   /** Aviso al terminar. */
   doneMessage: string;
   /** `danger` para lo que no tiene vuelta atrás, como cancelar. */
@@ -195,8 +214,10 @@ export interface DetailSectionConfig<Row, Item = any> {
   items: (row: Row) => readonly Item[];
   itemKey: (item: Item) => string;
   columns: ColumnConfig<Item>[];
-  /** Lo que se lee cuando la lista está vacía. */
-  emptyText: string;
+  /** Lo que se lee cuando la lista está vacía. Puede depender del registro. */
+  emptyText: string | ((row: Row) => string);
+  /** Permiso para ver la sección, si no basta con el de ver el registro. */
+  permission?: string;
 }
 
 /**
@@ -283,6 +304,18 @@ export interface ResourceDocumentConfig {
   icon: IconName;
 }
 
+/**
+ * Vista previa de lo que se está capturando, sin guardarlo: `POST {path}` con los
+ * campos indicados → `{text}`.
+ */
+export interface FormPreviewConfig {
+  path: string;
+  label: string;
+  icon: IconName;
+  /** Nombres de los campos del formulario que se mandan. */
+  fields: readonly string[];
+}
+
 /** Fila mínima de cualquier recurso de la API. */
 export interface ResourceRow {
   id?: string;
@@ -314,6 +347,13 @@ export interface ResourceConfig<Row extends ResourceRow = ResourceRow> {
   tiles?: TileConfig<Row>;
   /** Filtro de la lista, como la categoría de los productos. */
   filter?: ListFilterConfig;
+  /**
+   * El negocio tiene un solo registro y lo crea la API, como la plantilla del
+   * ticket: el menú abre directo su formulario. Se ve y se edita con conexión.
+   */
+  single?: boolean;
+  /** El formulario ofrece ver cómo queda lo capturado antes de guardarlo. */
+  preview?: FormPreviewConfig;
   /** Sugerencias de la API mientras se captura el formulario. */
   suggest?: FormSuggestConfig;
   /**

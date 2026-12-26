@@ -20,6 +20,8 @@ export interface TextFieldProps extends FieldProps {
   type?: TextFieldType;
   /** Campo de varias líneas, para notas y descripciones. */
   multiline?: boolean;
+  /** Con `multiline`, un recuadro alto para textos largos, como una plantilla. */
+  tall?: boolean;
   maxLength?: number;
   autoFocus?: boolean;
   leadingIcon?: IconName;
@@ -59,6 +61,7 @@ export function TextField({
   placeholder,
   type = 'text',
   multiline = false,
+  tall = false,
   maxLength,
   autoFocus,
   leadingIcon,
@@ -80,7 +83,7 @@ export function TextField({
           {...KEYBOARD_PROPS[type]}
           {...fieldAccessibilityProps({ label, helpText, error, required })}
           autoFocus={autoFocus}
-          className={cx(INPUT_TEXT_CLASS, multiline && 'min-h-16')}
+          className={cx(INPUT_TEXT_CLASS, multiline && (tall ? 'min-h-long-text' : 'min-h-16'))}
           editable={!disabled}
           maxLength={maxLength}
           multiline={multiline}

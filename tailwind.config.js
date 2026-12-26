@@ -165,6 +165,8 @@ module.exports = {
       // Alto del recuadro de la cámara del lector de códigos. Cabe también en
       // una tableta acostada, que es ancha pero baja.
       camera: '240px',
+      // Recuadro para escribir textos largos, de unos nueve renglones.
+      'long-text': '224px',
     },
     maxWidth: {
       none: 'none',

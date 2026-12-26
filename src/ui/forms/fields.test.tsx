@@ -1,6 +1,7 @@
 import { fireEvent, render, screen } from '@testing-library/react-native';
 import { useState } from 'react';
 
+import { tailwindTheme } from '../testing/tailwindTheme';
 import { Text } from '../typography/Text';
 import { Checkbox } from './Checkbox';
 import { FormField } from './FormField';
@@ -37,6 +38,27 @@ describe('FormField', () => {
 });
 
 describe('TextField', () => {
+  it('de varias líneas tiene un recuadro bajo, o alto para textos largos', async () => {
+    // Estas pruebas no convierten las clases en estilos: la medida se busca en el
+    // tema, donde una clase que no exista no haría nada.
+    const minHeight = (label: string) => {
+      const [, step] =
+        /(?:^| )min-h-(\S+)/.exec(String(screen.getByLabelText(label).props.className)) ?? [];
+      return step && tailwindTheme.spacing[step];
+    };
+    await render(
+      <>
+        <TextField label="Notas" multiline onChangeText={jest.fn()} value="" />
+        <TextField label="Plantilla" multiline onChangeText={jest.fn()} tall value="" />
+        <TextField label="Nombre" onChangeText={jest.fn()} tall value="" />
+      </>,
+    );
+
+    expect(minHeight('Notas')).toBe('64px');
+    expect(minHeight('Plantilla')).toBe('224px');
+    expect(minHeight('Nombre')).toBeUndefined();
+  });
+
   it('se nombra con su etiqueta y entrega lo que se escribe', async () => {
     const onChangeText = jest.fn();
     await render(<TextField label="Nombre" onChangeText={onChangeText} value="" />);

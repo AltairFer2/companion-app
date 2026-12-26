@@ -4,7 +4,7 @@ import { FormProvider, useForm } from 'react-hook-form';
 
 import { ApiError, errorMessage } from '@/core/api';
 import { t } from '@/core/i18n';
-import { Banner, Button, Modal, Row, useToast } from '@/ui';
+import { Banner, Button, Modal, Row, Text, useToast } from '@/ui';
 
 import { useActionsOffline, useResourceAction } from './data';
 import type { FormValues } from './formModel';
@@ -93,6 +93,7 @@ export function ResourceActionDialog<Row extends ResourceRow>({
         <Banner message={t('resource.actionsOffline', { actions: action.label })} tone="warning" />
       ) : null}
       {run.isError ? <Banner message={errorMessage(run.error)} tone="danger" /> : null}
+      {action.message ? <Text>{action.message}</Text> : null}
       <FormProvider {...form}>
         <ResourceFields
           control={form.control}

@@ -23,6 +23,8 @@ export { ResourceInlineEdit } from './ResourceInlineEdit';
 export type { ResourceInlineEditProps } from './ResourceInlineEdit';
 export { INITIAL_LIST_VIEW, ResourceListScreen } from './ResourceListScreen';
 export type { ListSelection, ListView, ResourceListScreenProps } from './ResourceListScreen';
+export { ResourceSingleScreen } from './ResourceSingleScreen';
+export type { ResourceSingleScreenProps } from './ResourceSingleScreen';
 export { defineRelated, defineResource, defineSection, defineSummary } from './types';
 export { useDebounced } from './useDebounced';
 export type {
@@ -38,6 +40,7 @@ export type {
   TileConfig,
   FieldConfig,
   FieldOption,
+  FormPreviewConfig,
   ImageFieldConfig,
   ModuleConfig,
   OptionsSource,

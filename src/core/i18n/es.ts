@@ -454,6 +454,8 @@ export const es = {
   'resource.quickCreate.save': 'Crear',
   'resource.save': 'Guardar',
   'resource.saved': 'Se guardó {name}.',
+  'resource.singleOffline':
+    '«{title}» se consulta y se guarda con conexión. Se podrá cuando vuelva.',
   'resource.viewRow': 'Ver {name}',
 
   'sales.charge.add': 'Agregar otro pago',

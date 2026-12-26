@@ -18,6 +18,7 @@ import {
   ResourceFormScreen,
   ResourceImportScreen,
   ResourceListScreen,
+  ResourceSingleScreen,
 } from '@/resources';
 import { EmptyState, LoadingState, Screen } from '@/ui';
 
@@ -102,7 +103,8 @@ function useRouteResource(permission: 'view' | 'create' | 'update'): {
 
 /**
  * `/[module]/[resource]`: la lista del recurso. La de productos es, para quien
- * puede vender, el espacio donde prepara la venta.
+ * puede vender, el espacio donde prepara la venta. La de un recurso con un solo
+ * registro es su formulario.
  */
 export function ResourceListRoute() {
   const params = useLocalSearchParams<ResourceParams>();
@@ -123,6 +125,9 @@ export function ResourceListRoute() {
     return <NotAvailable />;
   }
   const { resource, basePath } = route.resolved;
+  if (resource.single) {
+    return <ResourceSingleScreen backPath={HOME_PATH} config={resource} key={basePath} />;
+  }
   return <ResourceListScreen basePath={basePath} config={resource} key={basePath} />;
 }
 

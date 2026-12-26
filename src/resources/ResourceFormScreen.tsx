@@ -21,7 +21,7 @@ import {
   useToast,
 } from '@/ui';
 
-import { useDeviceFields, useResourceRow, useSaveResource } from './data';
+import { useDeviceFields, useResourceRow, useSaveResource, useSingleOffline } from './data';
 import { DeviceOnlyNotice } from './DeviceOnlyNotice';
 import type { FormValues } from './formModel';
 import {
@@ -31,6 +31,7 @@ import {
   toFormValues,
   toRequestBody,
 } from './formModel';
+import { FormPreview } from './FormPreview';
 import { ResourceFields } from './ResourceFields';
 import type { FieldConfig, ResourceConfig, ResourceRow } from './types';
 
@@ -108,6 +109,8 @@ function Form<Row extends ResourceRow>({
   const [owner] = useState(useQueryClient());
   const { showToast } = useToast();
   const save = useSaveResource(config);
+  // La conexión puede irse con el formulario abierto: lo escrito se queda a la vista.
+  const offline = useSingleOffline(config);
   const can = usePermissions();
   const permitted = useMemo(
     () => config.fields.filter((field) => field.permission === undefined || can(field.permission)),
@@ -208,6 +211,13 @@ function Form<Row extends ResourceRow>({
   return (
     <Card gap="lg" padding="lg">
       {deviceFields ? <DeviceOnlyNotice config={config} fields={deviceFields} /> : null}
+      {offline ? (
+        <Banner
+          message={t('resource.singleOffline', { title: config.title })}
+          title={t('sync.offlineTitle')}
+          tone="warning"
+        />
+      ) : null}
       {save.isError ? <Banner message={errorMessage(save.error)} tone="danger" /> : null}
       <FormProvider {...form}>
         <ResourceFields
@@ -218,7 +228,15 @@ function Form<Row extends ResourceRow>({
           suggest={config.suggest}
         />
       </FormProvider>
-      <Row gap="sm" justify="end">
+      <Row gap="sm" justify="end" wrap>
+        {config.preview ? (
+          <FormPreview
+            disabled={offline || save.isPending}
+            fields={fields}
+            form={form}
+            preview={config.preview}
+          />
+        ) : null}
         <Button
           disabled={save.isPending}
           label={t('common.cancel')}
@@ -226,6 +244,7 @@ function Form<Row extends ResourceRow>({
           variant="secondary"
         />
         <Button
+          disabled={offline}
           label={t('resource.save')}
           loading={save.isPending}
           onPress={() => {

@@ -309,7 +309,7 @@ export async function readRow<Result>(
 /** La versión con que el dispositivo tiene un registro, o `null` si no ha bajado. */
 export async function readVersion(
   db: DBGetUtils,
-  local: LocalTable,
+  local: Pick<LocalTable, 'table'>,
   id: string,
 ): Promise<number | null> {
   const row = await db.getOptional<{ version: number | null }>(
@@ -333,7 +333,7 @@ export interface VersionWait {
  */
 export async function waitForNewerVersion(
   db: DBGetUtils,
-  local: LocalTable,
+  local: Pick<LocalTable, 'table'>,
   id: string,
   known: number | null,
   { timeoutMs, intervalMs }: VersionWait,
