@@ -21,15 +21,16 @@ jest.mock('@/core/sync/database', () => ({
   },
 }));
 
-// El marco dibuja la ruta activa: aquí siempre es Inicio.
+// El marco dibuja la ruta activa: aquí siempre es la raíz, con la entrada real
+// de la app, que necesita lo que el marco le pone alrededor.
 jest.mock('expo-router', () => ({
   useRouter: () => ({ push: jest.fn(), replace: jest.fn() }),
   usePathname: () => '/',
   Redirect: () => null,
   Slot: () => {
     const { createElement } = jest.requireActual<typeof import('react')>('react');
-    const { HomeScreen } = jest.requireActual<typeof import('./HomeScreen')>('./HomeScreen');
-    return createElement(HomeScreen);
+    const { HomeRoute } = jest.requireActual<typeof import('./routes')>('./routes');
+    return createElement(HomeRoute);
   },
 }));
 

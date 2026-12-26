@@ -1,4 +1,5 @@
 import { Redirect, useLocalSearchParams, useRouter } from 'expo-router';
+import { useEffect, useState } from 'react';
 
 import { useSession } from '@/core/auth';
 import { t } from '@/core/i18n';
@@ -6,16 +7,23 @@ import { usePermissions } from '@/core/permissions';
 import type { ResolvedResource } from '@/modules';
 import { findResource } from '@/modules';
 import { SALE_PERMISSION, saleHistory, SaleScreen } from '@/modules/sales';
-import { BUSINESS_EDIT_PERMISSION, BusinessScreen, ProfileScreen } from '@/core/settings';
+import {
+  BUSINESS_EDIT_PERMISSION,
+  BusinessScreen,
+  ProfileScreen,
+  useSaleMode,
+} from '@/core/settings';
 import {
   ResourceDetailScreen,
   ResourceFormScreen,
   ResourceImportScreen,
   ResourceListScreen,
 } from '@/resources';
-import { EmptyState, Screen } from '@/ui';
+import { EmptyState, LoadingState, Screen } from '@/ui';
 
 import { AccessScreen } from './AccessScreen';
+import { useEntry } from './entry';
+import { HomeScreen } from './HomeScreen';
 import { HOME_PATH, SALE_HISTORY_PATH, SALE_PATH } from './menu';
 
 type ResourceParams = { module?: string; resource?: string; id?: string };
@@ -30,6 +38,45 @@ function NotAvailable() {
       />
     </Screen>
   );
+}
+
+/** A dónde entra la persona al abrir la app: todavía no se sabe, a vender o a Inicio. */
+type Opening = 'pending' | 'sale' | 'home';
+
+/**
+ * `/`: Inicio. Al abrir la app o iniciar sesión, quien vende de la forma rápida
+ * entra directo a Productos, que es donde vende. Se decide una sola vez: el
+ * menú no cambia e Inicio sigue a un toque. La forma de vender es una
+ * preferencia del equipo y no concede nada: sin el permiso de vender, se entra
+ * a Inicio.
+ */
+export function HomeRoute() {
+  const can = usePermissions();
+  const { mode, ready } = useSaleMode();
+  const { entered, markEntered } = useEntry();
+  // Lo decidido vale mientras esta pantalla siga montada: marcar la entrada no la cambia.
+  const [decided, setDecided] = useState<Opening>(entered ? 'home' : 'pending');
+  let opening = decided;
+  if (decided === 'pending' && ready) {
+    opening = mode === 'quick' && can(SALE_PERMISSION) ? 'sale' : 'home';
+    setDecided(opening);
+  }
+  const settled = opening !== 'pending';
+
+  useEffect(() => {
+    if (settled) {
+      markEntered();
+    }
+  }, [settled, markEntered]);
+
+  if (opening === 'pending') {
+    return (
+      <Screen>
+        <LoadingState />
+      </Screen>
+    );
+  }
+  return opening === 'sale' ? <Redirect href={SALE_PATH} /> : <HomeScreen />;
 }
 
 /**

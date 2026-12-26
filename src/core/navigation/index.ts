@@ -1,5 +1,5 @@
 export { AccessScreen } from './AccessScreen';
-export { HomeScreen } from './HomeScreen';
+export { EntryProvider } from './entry';
 export {
   activeEntryKey,
   buildMenu,
@@ -15,6 +15,7 @@ export type { AppProvidersProps } from './RootLayout';
 export {
   AccessRoute,
   BusinessRoute,
+  HomeRoute,
   ProfileRoute,
   ResourceCreateRoute,
   ResourceImportRoute,

@@ -16,6 +16,7 @@ import { LeaveGuardProvider, SyncProvider, useLeaveGuard } from '@/core/sync';
 import { resourceKeys } from '@/resources';
 import { AppShell, Button, LoadingState, Screen, ThemeToggle } from '@/ui';
 
+import { EntryProvider } from './entry';
 import { activeEntryKey, buildMenu, PROFILE_PATH } from './menu';
 
 export const ACCESS_PATH = '/login';
@@ -113,7 +114,9 @@ export function ProtectedLayout() {
             resources={LOCAL_RESOURCES}
           >
             <PreloadCatalogs />
-            <Slot />
+            <EntryProvider>
+              <Slot />
+            </EntryProvider>
           </SyncProvider>
         </AppShell>
       </LeaveGuardProvider>

@@ -1,1 +1,1 @@
-export { HomeScreen as default } from '@/core/navigation';
+export { HomeRoute as default } from '@/core/navigation';
