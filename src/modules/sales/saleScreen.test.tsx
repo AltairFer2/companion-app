@@ -33,6 +33,7 @@ import { modules } from '@/modules';
 import { SaleProvider } from '@/modules/sales';
 import { resourceKeys } from '@/resources';
 import { Button } from '@/ui';
+import { expectToastOnTop } from '@/ui/testing/toast';
 import {
   COMPACT_TEST_WIDTH,
   EXPANDED_TEST_WIDTH,
@@ -612,6 +613,8 @@ describe('búsqueda y presentaciones', () => {
     expect(
       await screen.findByText(`${SUGAR} no tiene presentaciones a la venta.`),
     ).toBeOnTheScreen();
+    // Arriba: abajo taparía la barra del carrito.
+    expectToastOnTop();
     expect(screen.getByText(EMPTY_CART)).toBeOnTheScreen();
   });
 
@@ -1314,6 +1317,8 @@ describe('identificar un código leído', () => {
     ).toBeOnTheScreen();
     expect(screen.queryByRole('button', { name: `Retirar ${LINED} del carrito` })).toBeNull();
     expect(screen.getByText(`Se agregó ${SQUARED}.`)).toBeOnTheScreen();
+    // Arriba: abajo taparía la barra del carrito, donde sigue la venta.
+    expectToastOnTop();
     await expectTotals({ subtotal: '$51.72', tax: '$8.28', total: '$60.00' });
   });
 
@@ -1330,6 +1335,7 @@ describe('identificar un código leído', () => {
     await typeCode(code);
 
     expect(await screen.findByText(NOT_FOUND(code))).toBeOnTheScreen();
+    expectToastOnTop();
     expect(screen.getByText(EMPTY_CART)).toBeOnTheScreen();
     await expectTotals({ subtotal: '$0.00', tax: '$0.00', total: '$0.00' });
   });

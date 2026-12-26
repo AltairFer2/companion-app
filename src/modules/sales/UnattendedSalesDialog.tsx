@@ -5,10 +5,11 @@ import { t } from '@/core/i18n';
 import { usePermissions } from '@/core/permissions';
 import type { KeptRejection } from '@/core/sync';
 import { StillSyncingError } from '@/core/sync';
-import { Banner, Button, ConfirmDialog, Divider, Modal, Row, Stack, Text, useToast } from '@/ui';
+import { Banner, Button, ConfirmDialog, Divider, Modal, Row, Stack, Text } from '@/ui';
 
 import type { PaymentMethod } from './payments';
 import { usePaymentMethods, useUnattendedActions, useUnattendedSales } from './saleData';
+import { useSaleNotice } from './saleNotice';
 
 /**
  * Quien puede cancelar una venta es también quien decide que una venta cobrada
@@ -107,7 +108,7 @@ export interface UnattendedSalesDialogProps {
  */
 export function UnattendedSalesDialog({ onClose }: UnattendedSalesDialogProps) {
   const can = usePermissions();
-  const { showToast } = useToast();
+  const notify = useSaleNotice();
   const rejections = useUnattendedSales();
   const actions = useUnattendedActions();
   const methods = usePaymentMethods() ?? [];
@@ -125,13 +126,13 @@ export function UnattendedSalesDialog({ onClose }: UnattendedSalesDialogProps) {
     setWorking(true);
     try {
       await work();
-      showToast({ message: done, tone: 'success' });
+      notify({ message: done, tone: 'success' });
     } catch (error) {
       const message =
         error instanceof StillSyncingError
           ? t('sales.unattended.stillSyncing')
           : t('sales.unattended.failed');
-      showToast({ message, tone: 'danger' });
+      notify({ message, tone: 'danger' });
     } finally {
       busy.current = false;
       setWorking(false);

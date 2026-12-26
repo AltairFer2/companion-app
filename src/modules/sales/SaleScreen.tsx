@@ -30,7 +30,6 @@ import {
   Text,
   useFitsAside,
   useKeyboardScanner,
-  useToast,
 } from '@/ui';
 
 import { products } from '../catalog';
@@ -57,6 +56,7 @@ import {
   useSalesToUpload,
   useUnattendedSales,
 } from './saleData';
+import { useSaleNotice } from './saleNotice';
 import { useCurrentSale } from './SaleProvider';
 import { amountCents } from './saleTotals';
 import { UnattendedSalesDialog } from './UnattendedSalesDialog';
@@ -702,7 +702,7 @@ export interface SaleScreenProps {
  */
 export function SaleScreen({ basePath, onOpenHistory }: SaleScreenProps) {
   const fitsAside = useFitsAside();
-  const { showToast } = useToast();
+  const notify = useSaleNotice();
   const quick = useSaleMode().mode === 'quick';
   const { lines, dispatch, customerId, view, setView, charging, setCharging } = useCurrentSale();
   const summary = useCartSummary(lines, customerId);
@@ -728,7 +728,7 @@ export function SaleScreen({ basePath, onOpenHistory }: SaleScreenProps) {
   const select = (product: Product) => {
     const [first, ...others] = sellableRows(product);
     if (!first) {
-      showToast({
+      notify({
         message: t('sales.pos.noPresentations', { name: product.name }),
         tone: 'warning',
       });
@@ -805,7 +805,7 @@ export function SaleScreen({ basePath, onOpenHistory }: SaleScreenProps) {
     (code) => {
       void scan(code).then((notice) => {
         if (notice) {
-          showToast(notice);
+          notify(notice);
         }
       });
     },

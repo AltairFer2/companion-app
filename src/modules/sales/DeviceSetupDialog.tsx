@@ -3,7 +3,9 @@ import { useState } from 'react';
 import { errorMessage, fieldMessages } from '@/core/api';
 import { useSessionStore, useSessionSummary } from '@/core/auth';
 import { t } from '@/core/i18n';
-import { Banner, Button, Modal, Select, Stack, TextField, useToast } from '@/ui';
+import { Banner, Button, Modal, Select, Stack, TextField } from '@/ui';
+
+import { useSaleNotice } from './saleNotice';
 
 /** Límites del contrato de la API para un dispositivo. */
 const NAME_MAX = 100;
@@ -27,7 +29,7 @@ export interface DeviceSetupDialogProps {
 export function DeviceSetupDialog({ onClose }: DeviceSetupDialogProps) {
   const store = useSessionStore();
   const branches = useSessionSummary()?.branches ?? [];
-  const { showToast } = useToast();
+  const notify = useSaleNotice();
   const [name, setName] = useState('');
   const [series, setSeries] = useState('');
   // Con una sola sucursal no hay nada que elegir.
@@ -41,7 +43,7 @@ export function DeviceSetupDialog({ onClose }: DeviceSetupDialogProps) {
       setPhase({ kind: 'linkPending' });
       return;
     }
-    showToast({ message: t('sales.device.ready'), tone: 'success' });
+    notify({ message: t('sales.device.ready'), tone: 'success' });
     onClose();
   };
 

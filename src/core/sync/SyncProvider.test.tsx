@@ -16,6 +16,7 @@ import {
   TEST_API_URL,
 } from '@/core/testing';
 import { Text } from '@/ui';
+import { expectToastOnTop } from '@/ui/testing/toast';
 
 import type { OpenDatabase } from './database.types';
 import { SyncProvider, useLocalSource, useSyncStatus } from './SyncProvider';
@@ -1019,6 +1020,8 @@ describe('SyncProvider', () => {
       ]);
       expect(complete).toHaveBeenCalledTimes(1);
       expect(await screen.findByText(t('sync.keptRejection'))).toBeTruthy();
+      // Arriba: quien vende está en Productos, y abajo taparía la barra del carrito.
+      expectToastOnTop();
       // No es un cambio descartado más: no sale el aviso pasajero de los demás recursos.
       expect(screen.queryByText(t('sync.rejected', { message: 'El total cambió.' }))).toBeNull();
       expect(onLocalChange).toHaveBeenCalled();

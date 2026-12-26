@@ -21,7 +21,6 @@ import {
   Stack,
   Text,
   TextField,
-  useToast,
 } from '@/ui';
 
 import { CONFIGURE_CREDIT, CUSTOMER_CREDIT_FIELDS, customers } from '../customers';
@@ -47,6 +46,7 @@ import {
   useSaleFolio,
   useUnattendedSales,
 } from './saleData';
+import { useSaleNotice } from './saleNotice';
 import { buildSaleBody } from './saleRequest';
 import { amountCents } from './saleTotals';
 
@@ -268,7 +268,7 @@ export function ChargeDialog({
   onClose,
 }: ChargeDialogProps) {
   const { dispatch, setCustomerId } = useCurrentSale();
-  const { showToast } = useToast();
+  const notify = useSaleNotice();
   const api = useApi();
   const can = usePermissions();
   const saleId = useNewSaleId();
@@ -431,11 +431,9 @@ export function ChargeDialog({
     if (quick && !creditEntry && amountCents(check.change) === 0n) {
       // Sin cambio que entregar ni crédito que esperar, el resultado no dice nada
       // que pida otro toque: un aviso basta y ya se puede vender otra vez.
-      showToast({
+      notify({
         message: t('sales.charge.savedNotice', { total: formatMoney(total) }),
         tone: 'success',
-        // Arriba: abajo taparía «Cobrar», que es lo que se toca en la venta siguiente.
-        placement: 'top',
       });
       onClose();
       return;

@@ -28,6 +28,7 @@ import {
 import { SaleProvider } from '@/modules/sales';
 import { resourceKeys } from '@/resources';
 import { Button, Text } from '@/ui';
+import { expectToastOnTop } from '@/ui/testing/toast';
 import {
   COMPACT_TEST_WIDTH,
   EXPANDED_TEST_WIDTH,
@@ -1099,6 +1100,8 @@ describe('ventas sin conexión', () => {
     expect(screen.getByText('Venta sin registrar')).toBeOnTheScreen();
     expect(screen.queryByTestId('charge-folio')).toBeNull();
     expect(screen.getByText(t('sync.keptRejection'))).toBeOnTheScreen();
+    // Arriba: abajo taparía la barra del carrito, que es donde se atiende.
+    expectToastOnTop();
     expect(server.sales.size).toBe(0);
 
     await fireEvent.press(button(NEW_SALE));
@@ -1133,6 +1136,7 @@ describe('ventas sin conexión', () => {
     // Mientras su copia local no termina de sincronizar no se puede volver a guardar.
     await fireEvent.press(button(RETRY));
     expect(await screen.findByText(t('sales.unattended.stillSyncing'))).toBeOnTheScreen();
+    expectToastOnTop();
     expect(db.queued).toHaveLength(0);
 
     await server.download(db);
@@ -1140,6 +1144,7 @@ describe('ventas sin conexión', () => {
     await fireEvent.press(button(RETRY));
 
     expect(await screen.findByText(t('sales.unattended.retried'))).toBeOnTheScreen();
+    expectToastOnTop();
     await waitFor(() => expect(screen.queryByTestId('sales-unattended')).toBeNull());
     expect(await screen.findByText('No quedan ventas por atender.')).toBeOnTheScreen();
     await fireEvent.press(button('Cerrar'));
@@ -1210,6 +1215,7 @@ describe('ventas sin conexión', () => {
     );
 
     expect(await screen.findByText(t('sales.unattended.attended'))).toBeOnTheScreen();
+    expectToastOnTop();
     await waitFor(() => expect(screen.queryByTestId('sales-unattended')).toBeNull());
     expect((await constancias(db)).map((kept) => kept.estado)).toEqual(['atendido']);
     expect(db.queued).toHaveLength(0);
@@ -1655,6 +1661,8 @@ describe('preparar este dispositivo', () => {
     await fireEvent.press(button(SUBMIT));
 
     expect(await screen.findByText('Este dispositivo quedó listo para vender.')).toBeOnTheScreen();
+    // Arriba: abajo taparía «Cobrar», que acaba de quedar disponible en la barra.
+    expectToastOnTop();
     expect(api.requestsTo(ENROLL)[0]?.body).toEqual({
       name: 'Caja 1',
       branch_id: 'branch-2',
@@ -2848,6 +2856,7 @@ describe('cobro a crédito', () => {
       await fireEvent.press(button(ATTEND));
       await fireEvent.press(await findButton(RETRY));
       expect(await screen.findByText(t('sales.unattended.retried'))).toBeOnTheScreen();
+      expectToastOnTop();
       await fireEvent.press(button('Cerrar'));
       await upload(db);
 
@@ -2890,8 +2899,7 @@ async function quickCharge(): Promise<void> {
 async function expectQuickDone(): Promise<void> {
   expect(await screen.findByText(QUICK_NOTICE)).toBeOnTheScreen();
   // Arriba: abajo taparía «Cobrar», que es lo que se toca en la venta siguiente.
-  expect(screen.getByTestId('toast-area')).toHaveStyle({ paddingTop: 0 });
-  expect(screen.getByTestId('toast-area')).not.toHaveStyle({ paddingBottom: 0 });
+  expectToastOnTop();
   await waitFor(() => expect(screen.queryByRole('button', { name: CONFIRM })).toBeNull());
   expect(screen.queryByRole('button', { name: NEW_SALE })).toBeNull();
   expect(screen.queryByTestId('charge-folio')).toBeNull();
@@ -3134,6 +3142,97 @@ describe('venta rápida: tres toques', () => {
     await waitFor(() => expect(screen.queryByTestId('sales-to-upload')).toBeNull());
     expect(screen.queryByTestId('sales-unattended')).toBeNull();
   });
+});
+
+describe('venta rápida con lector', () => {
+  const TWO_NOTEBOOKS = 'Carrito (1) · $116.00';
+  const CONFIRM_TWO = 'Cobrar $116.00';
+  const ADDED = 'Se agregó Cuaderno.';
+
+  const expectCounted = (count: string) =>
+    waitFor(async () =>
+      expect((await tile(NOTEBOOK)).props.accessibilityLabel).toMatch(
+        new RegExp(`, ${count} en el carrito$`),
+      ),
+    );
+
+  /** Cobra desde la barra lo que el lector agregó: el carrito nunca se abrió. */
+  async function chargeTwoFromBar(db: TestDatabase, server: SaleServer): Promise<void> {
+    expect(button(TWO_NOTEBOOKS)).toBeOnTheScreen();
+    expect(screen.queryByTestId('sale-total')).toBeNull();
+    await waitFor(() => expect(button(OPEN)).toBeEnabled());
+    await fireEvent.press(button(OPEN));
+    await waitFor(() => expect(button(CONFIRM_TWO)).toBeEnabled());
+    await fireEvent.press(button(CONFIRM_TWO));
+
+    expect(await screen.findByText('Venta cobrada: $116.00')).toBeOnTheScreen();
+    await waitFor(() => expect(screen.queryByRole('button', { name: CONFIRM_TWO })).toBeNull());
+    expect(screen.queryByRole('button', { name: NEW_SALE })).toBeNull();
+    // Una sola venta, con las dos piezas que contó el lector.
+    const [sale, ...others] = await queuedOperations(db);
+    expect(others).toEqual([]);
+    expect(sale?.payload).toMatchObject({
+      expected_total: '116.00',
+      lines: [{ variant_id: 'lined', quantity: '2.000', unit_price: '58.00' }],
+      payments: [{ payment_method: 'method-efectivo', amount: '116.00' }],
+    });
+    await upload(db);
+    expect(server.sales.size).toBe(1);
+    expect(server.requests).toHaveLength(1);
+    // Lista para la venta siguiente: el mosaico ya no cuenta nada.
+    expect((await tile(NOTEBOOK)).props.accessibilityLabel).not.toMatch(/en el carrito$/);
+    expect(button('Carrito')).toBeOnTheScreen();
+  }
+
+  it.each(NARROW)(
+    'en %s, el lector de teclado suma en el mosaico y se cobra desde la barra, en dos toques',
+    async (_name, width) => {
+      await setWindowWidth(width);
+      const server = new SaleServer();
+      const db = shop();
+      await renderQuick(db, { [UPLOAD]: server.route });
+      await tile(NOTEBOOK);
+
+      await readCode('CUA-R');
+      expect(await screen.findByText(ADDED)).toBeOnTheScreen();
+      // Arriba: abajo taparía «Cobrar», que es lo que sigue.
+      expectToastOnTop();
+      await expectCounted('1');
+      await readCode('CUA-R');
+      await expectCounted('2');
+
+      await chargeTwoFromBar(db, server);
+    },
+  );
+
+  it.each(NARROW)(
+    'en %s, la cámara suma en el mosaico y, al cerrarla, se cobra desde la barra',
+    async (_name, width) => {
+      await setWindowWidth(width);
+      const server = new SaleServer();
+      const db = shop();
+      await renderQuick(db, { [UPLOAD]: server.route });
+      await tile(NOTEBOOK);
+
+      await fireEvent.press(button('Escanear código'));
+      const show = async () =>
+        fireEvent(await screen.findByTestId('sale-camera'), 'barcodeScanned', {
+          data: 'CUA-R',
+          type: 'code128',
+        });
+      await show();
+      expect(await screen.findByText(ADDED)).toBeOnTheScreen();
+      // Un código a la vez: el siguiente se pide.
+      await fireEvent.press(await findButton('Escanear siguiente'));
+      await show();
+      await waitFor(() => expect(screen.getAllByText(TWO_NOTEBOOKS).length).toBeGreaterThan(0));
+      await fireEvent.press(button('Listo'));
+      await waitFor(() => expect(screen.queryByTestId('sale-camera')).toBeNull());
+      await expectCounted('2');
+
+      await chargeTwoFromBar(db, server);
+    },
+  );
 });
 
 describe('venta rápida: cuándo el resultado se queda abierto', () => {

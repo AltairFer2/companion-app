@@ -329,6 +329,8 @@ function useConnection(
           tone: 'warning',
           durationMs: REJECTION_TOAST_MS,
           message: t('sync.keptRejection'),
+          // Arriba: quien vende está en Productos, y abajo taparía la barra del carrito.
+          placement: 'top',
         });
       }
       onKept();
