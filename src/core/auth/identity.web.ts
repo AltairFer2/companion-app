@@ -13,9 +13,11 @@ import {
 } from 'firebase/auth';
 
 import { getFirebaseConfig } from '@/core/config';
+import { getDesktop } from '@/core/desktop';
+import { t } from '@/core/i18n';
 
 import type { IdentityProvider } from './identity.types';
-import { SignInCancelledError } from './identity.types';
+import { SignInCancelledError, SignInUnavailableError } from './identity.types';
 
 const CANCELLED_CODES = new Set(['auth/popup-closed-by-user', 'auth/cancelled-popup-request']);
 const ALREADY_INITIALIZED = 'auth/already-initialized';
@@ -56,8 +58,21 @@ function firebaseAuth(): Auth {
   return auth;
 }
 
-/** Inicio de sesión con Google en web y escritorio: ventana emergente de Firebase. */
+/**
+ * El escritorio no usa la ventana emergente: Google rechaza un navegador embebido
+ * (ADR 0002 de companion-api), y Firebase cargaría código remoto en la app. Su
+ * inicio de sesión, con el navegador del sistema, llega en la subfase 8.7.
+ */
+const desktopIdentity: IdentityProvider = {
+  signIn: () => Promise.reject(new SignInUnavailableError(t('auth.desktopUnavailable'))),
+  signOut: () => Promise.resolve(),
+};
+
+/** Inicio de sesión con Google en el navegador: ventana emergente de Firebase. */
 export function createIdentityProvider(): IdentityProvider {
+  if (getDesktop()) {
+    return desktopIdentity;
+  }
   return {
     async signIn() {
       try {
