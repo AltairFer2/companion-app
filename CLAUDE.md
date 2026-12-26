@@ -27,7 +27,7 @@ Además:
 
 - No se agrega una dependencia sin decir por qué se necesita, y las versiones se fijan. Cada una lleva su fila en [docs/dependencias.md](docs/dependencias.md). El gestor de paquetes es npm.
 - **Estilos con Tailwind CSS**, a través de NativeWind. Hay dos temas, oscuro (el de fábrica) y claro; sus colores se definen una sola vez en `src/ui/theme/palette.json` y Tailwind los toma de ahí. No se usan variantes `dark:`: la misma clase sirve en los dos temas. Las clases de Tailwind se escriben solo dentro de `src/ui`.
-- **Ningún token se guarda en `localStorage` ni en `sessionStorage`.** En el navegador la sesión viaja en una cookie `HttpOnly` que pone la API; en Android, el token de renovación va en `expo-secure-store`. Lo único que la web recuerda es la preferencia de tema.
+- **Ningún token se guarda en `localStorage` ni en `sessionStorage`.** En el navegador la sesión viaja en una cookie `HttpOnly` que pone la API; en Android, el token de renovación va en `expo-secure-store`. Lo único que la web recuerda en `localStorage` son preferencias de interfaz (el tema y la forma de vender), nunca credenciales ni tokens.
 - La app solo muestra imágenes que entrega la API: se arman con `useMediaUrl()` de `src/core/media`, nunca con una dirección de otro sitio.
 - `src/modules` no importa primitivas de `react-native` ni escribe clases de Tailwind: todo sale de `src/ui`.
 - Los teléfonos y correos de personas no se guardan en el dispositivo: se piden a la API, con conexión y con permiso.
