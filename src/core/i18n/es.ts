@@ -366,6 +366,38 @@ export const es = {
 
   'notice.dismiss': 'Descartar aviso',
 
+  'printing.autoPrint': 'Imprimir el ticket al cobrar',
+  'printing.autoPrintHelp':
+    'Tu elección queda guardada. El cobro todavía no imprime: lo hará en una próxima versión.',
+  'printing.error.invalid': 'El ticket no se pudo preparar para esta impresora.',
+  'printing.error.notFound':
+    'Windows ya no encuentra esa impresora. Revisa que esté instalada o elige otra.',
+  'printing.error.notReady':
+    'La impresora no está lista. Revisa que esté encendida, conectada, con papel y sin pausa.',
+  'printing.error.queue': 'Windows no aceptó el trabajo de impresión. Intenta de nuevo.',
+  'printing.error.required': 'Elige primero la impresora de tickets.',
+  'printing.error.unknown': 'No se pudo usar la impresora.',
+  'printing.listFailed': 'No se pudo consultar qué impresoras hay en este equipo.',
+  'printing.missing': 'Windows ya no encuentra «{printer}». Revisa la impresora o elige otra.',
+  'printing.noPrinter': 'Sin impresora',
+  'printing.notSaved': 'No se pudo guardar la impresora en este equipo. Intenta de nuevo.',
+  'printing.printer': 'Impresora de tickets',
+  'printing.printerHelp':
+    'Elige una impresora térmica: en una de tinta o láser el ticket no sale bien. La predeterminada de Windows no cambia.',
+  'printing.test.body': 'Prueba de impresión en papel de {width} mm.',
+  'printing.test.letters': 'áéíóú ÁÉÍÓÚ ñÑ üÜ ¿? ¡! º ª °',
+  'printing.test.sample': 'Importe de ejemplo',
+  'printing.test.title': 'Companion Mitsu',
+  'printing.testDrawer': 'Probar cajón',
+  'printing.testDrawerSent': 'Se mandó abrir el cajón.',
+  'printing.testPrint': 'Imprimir prueba',
+  'printing.testPrintSent': 'La prueba se mandó a la impresora.',
+  'printing.title': 'Impresora y cajón',
+  'printing.width': 'Ancho del papel',
+  'printing.width58': '58 mm',
+  'printing.width80': '80 mm',
+  'printing.widthHelp': 'Se recuerda en este equipo, no en tu cuenta.',
+
   'profile.addBusiness': 'Agregar negocio',
   'profile.addBusinessHelp':
     'Cada negocio lleva su propio catálogo, clientes y ventas. Quedarás como su propietario y entrarás a él.',
@@ -652,6 +684,11 @@ export const es = {
     'El catálogo todavía no está en el dispositivo: no se puede buscar el código «{code}».',
   'sales.scan.open': 'Escanear',
   'sales.scan.title': 'Escanear código',
+  'sales.print.customer': 'Cliente: {customer}',
+  'sales.print.folio': 'Folio {folio}',
+  'sales.print.folioPending': 'Folio pendiente',
+  'sales.print.reference': 'Referencia: {reference}',
+  'sales.print.thanks': 'Gracias por su compra.',
   'sales.ticket.automatic': 'Automático',
   'sales.ticket.date': 'Fecha',
   'sales.ticket.empty': 'Sin envíos registrados.',
