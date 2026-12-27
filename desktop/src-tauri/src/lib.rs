@@ -24,8 +24,7 @@ fn is_app_url(url: &Url) -> bool {
 /// Deja cargar la app una sola vez, sin ir a otro sitio ni recargarse.
 ///
 /// Cambiar de pantalla no pasa por aquí: la app lo hace sin navegar. Recargar (F5 o
-/// el menú del botón derecho) perdería lo que se está capturando y, en WebView2,
-/// deja sin responder al worker de la base local: la app se queda en blanco.
+/// el menú del botón derecho) perdería lo que se está capturando.
 fn single_load() -> impl Fn(&Url) -> bool + Send {
     let loaded = AtomicBool::new(false);
     move |url| is_app_url(url) && !loaded.swap(true, Ordering::Relaxed)
