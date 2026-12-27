@@ -8,6 +8,9 @@ fn main() {
         "secret_read",
         "secret_write",
         "secret_delete",
+        "list_printers",
+        "print_ticket",
+        "open_cash_drawer",
     ]);
     let attributes = tauri_build::Attributes::new().app_manifest(commands);
     tauri_build::try_build(attributes).expect("no se pudo preparar la compilación de Tauri");

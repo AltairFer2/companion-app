@@ -109,6 +109,9 @@ describe('política de contenido del escritorio', () => {
       'allow-secret-read',
       'allow-secret-write',
       'allow-secret-delete',
+      'allow-list-printers',
+      'allow-print-ticket',
+      'allow-open-cash-drawer',
     ]);
     expect(capability).not.toHaveProperty('remote');
   });

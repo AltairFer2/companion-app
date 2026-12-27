@@ -9,6 +9,9 @@
     "allow-auth-callback-cancel",
     "allow-secret-read",
     "allow-secret-write",
-    "allow-secret-delete"
+    "allow-secret-delete",
+    "allow-list-printers",
+    "allow-print-ticket",
+    "allow-open-cash-drawer"
   ]
 }

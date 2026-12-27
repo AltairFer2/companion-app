@@ -2,7 +2,7 @@
 
 Cada dependencia directa de `package.json`, con su versión exacta, para qué está y qué se haría sin ella. Las versiones están fijadas sin `^` ni `~` (`.npmrc` trae `save-exact=true`). Quien agregue una dependencia agrega aquí su fila.
 
-Última revisión: 2026-12-26 (Tauri y `windows` para el escritorio), con Node 24 en el CI y npm 11.6.
+Última revisión: 2026-12-26 (Tauri, `windows` y `serde` para el escritorio), con Node 24 en el CI y npm 11.6.
 
 ## Cómo se eligieron las versiones
 
@@ -81,7 +81,8 @@ Los crates directos de `desktop/src-tauri/Cargo.toml`, con su versión exacta. `
 |-------|---------|----------|----------|-----------------------------|
 | `tauri` | 2.13.1 | Apache-2.0 o MIT | La ventana de Windows que abre la build web con WebView2 y el paso de comandos con sus permisos. Decisión fija del repositorio. La 3 está en alfa. | Programar a mano la ventana, WebView2 y su seguridad. |
 | `tauri-build` | 2.8.1 | Apache-2.0 o MIT | Prepara la compilación: permisos, icono y datos del programa. Es la que corresponde a `tauri` 2.13.1. | Ninguna mientras se use `tauri`. |
-| `windows` | 0.62.2 | Apache-2.0 o MIT | Las llamadas a Windows, de Microsoft: DPAPI para cifrar la sesión y la credencial del dispositivo, y abrir el navegador del sistema al iniciar sesión. Es la versión que `tauri` ya trae: no descarga nada nuevo. | Declarar a mano esas funciones de Windows, o un crate de terceros para cada cosa. |
+| `serde` | 1.0.230 | Apache-2.0 o MIT | Lee el ticket que manda la app y entrega los errores de la impresora con su código. Es la versión que `tauri` ya trae: no descarga nada nuevo. | Leer y escribir ese JSON a mano. |
+| `windows` | 0.62.2 | Apache-2.0 o MIT | Las llamadas a Windows, de Microsoft: DPAPI para cifrar la sesión y la credencial del dispositivo, abrir el navegador del sistema al iniciar sesión, y la cola de impresión para los tickets y el cajón. Es la versión que `tauri` ya trae: no descarga nada nuevo. | Declarar a mano esas funciones de Windows, o un crate de terceros para cada cosa. |
 
 ## NativeWind y Tailwind
 

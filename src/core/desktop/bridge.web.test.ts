@@ -1,6 +1,9 @@
-import type { DesktopBridge } from './bridge.types';
+import type { DesktopBridge, Ticket } from './bridge.types';
 import { getDesktop } from './bridge.web';
+import { PrintError } from './printError';
 import { loadTauriCore } from './tauriCore';
+
+const TICKET: Ticket = { width: 80, lines: [{ text: 'Total', bold: true }] };
 
 const mockInvoke = jest.fn();
 jest.mock('./tauriCore', () => ({
@@ -63,6 +66,13 @@ describe('puente con el escritorio', () => {
     ['secret_read', { name: 'n' }, (d) => d.secrets.getItemAsync('n')],
     ['secret_write', { name: 'n', value: 'v' }, (d) => d.secrets.setItemAsync('n', 'v')],
     ['secret_delete', { name: 'n' }, (d) => d.secrets.deleteItemAsync('n')],
+    ['list_printers', undefined, (d) => d.ticketPrinter.list()],
+    [
+      'print_ticket',
+      { printer: 'Tickets', ticket: TICKET },
+      (d) => d.ticketPrinter.print('Tickets', TICKET),
+    ],
+    ['open_cash_drawer', { printer: 'Tickets' }, (d) => d.ticketPrinter.openDrawer('Tickets')],
   ] as [string, object | undefined, (desktop: DesktopBridge) => Promise<unknown>][])(
     'pide %s con sus datos',
     async (command, args, act) => {
@@ -78,5 +88,27 @@ describe('puente con el escritorio', () => {
     mockInvoke.mockRejectedValue(new Error('no permitido'));
 
     await expect(getDesktop()?.shellVersion()).rejects.toThrow('no permitido');
+  });
+
+  it.each([
+    [{ code: 'printer_not_found' }, 'printer_not_found', ''],
+    [{ code: 'queue_failed', detail: 'Acceso denegado.' }, 'queue_failed', 'Acceso denegado.'],
+    [{ code: 'otro' }, 'unknown', '[object Object]'],
+    ['Command print_ticket not allowed', 'unknown', 'Command print_ticket not allowed'],
+    [undefined, 'unknown', 'undefined'],
+  ])('una falla de la impresora (%j) llega con su código', async (failure, code, detail) => {
+    setTauriMark(true);
+    mockInvoke.mockRejectedValue(failure);
+    const { ticketPrinter } = getDesktop() as DesktopBridge;
+
+    for (const attempt of [
+      ticketPrinter.list(),
+      ticketPrinter.print('Tickets', TICKET),
+      ticketPrinter.openDrawer('Tickets'),
+    ]) {
+      const error: unknown = await attempt.catch((caught: unknown) => caught);
+      expect(error).toBeInstanceOf(PrintError);
+      expect(error).toMatchObject({ code, detail });
+    }
   });
 });

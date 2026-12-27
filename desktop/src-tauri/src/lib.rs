@@ -2,6 +2,8 @@
 //! navegador no puede hacer. La lógica de negocio vive en la app, no aquí.
 
 mod auth_callback;
+mod escpos;
+mod printing;
 mod secrets;
 
 use std::sync::Arc;
@@ -58,6 +60,9 @@ pub fn run() {
             secrets::secret_read,
             secrets::secret_write,
             secrets::secret_delete,
+            printing::list_printers,
+            printing::print_ticket,
+            printing::open_cash_drawer,
         ])
         .setup(|app| Ok(open_windows(app)?))
         .run(tauri::generate_context!())

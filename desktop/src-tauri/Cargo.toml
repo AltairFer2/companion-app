@@ -13,8 +13,11 @@ all = "deny"
 tauri-build = { version = "=2.8.1", features = [] }
 
 [dependencies]
+serde = { version = "=1.0.230", features = ["derive"] }
 tauri = { version = "=2.13.1", features = [] }
 windows = { version = "=0.62.2", features = [
+    "Win32_Graphics_Gdi",
+    "Win32_Graphics_Printing",
     "Win32_Security_Cryptography",
     "Win32_UI_Shell",
     "Win32_UI_WindowsAndMessaging",
