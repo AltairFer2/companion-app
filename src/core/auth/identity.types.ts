@@ -7,6 +7,11 @@ export interface IdentityProvider {
   signIn(): Promise<string>;
   /** Cierra la sesión de Google en este equipo. */
   signOut(): Promise<void>;
+  /**
+   * Deja de esperar a la persona; `signIn` termina como cancelado. Solo donde la app no
+   * puede saber que se fue: en el escritorio, Google se abre en otro programa.
+   */
+  cancel?(): Promise<void>;
 }
 
 /** La persona cerró la ventana de Google sin elegir cuenta. No es un error que mostrar. */

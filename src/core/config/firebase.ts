@@ -11,8 +11,8 @@ export interface FirebaseConfig {
   /** URL del emulador de Firebase Auth. Solo existe en `dev`. */
   emulatorUrl?: string;
   /**
-   * Correo de la cuenta de prueba con la que Android entra al emulador. En
-   * Android no hay selector de cuentas contra el emulador (en web lo pone la
+   * Correo de la cuenta de prueba con la que Android y el escritorio entran al
+   * emulador: ahí la app no recibe qué cuenta se eligió (en web se la da la
    * ventana del emulador), así que se elige aquí. Solo existe con el emulador.
    */
   emulatorAccount?: string;
@@ -22,6 +22,13 @@ export interface FirebaseConfig {
    * para que Google entregue un token que Firebase acepte. Es un dato público.
    */
   googleWebClientId?: string;
+  /**
+   * Cliente de OAuth de tipo «app de escritorio» del mismo proyecto. Google pide también
+   * su clave, pero no la considera secreta: va dentro del programa instalado, y lo que
+   * protege el acceso es PKCE.
+   */
+  googleDesktopClientId?: string;
+  googleDesktopClientSecret?: string;
 }
 
 export interface RawFirebaseEnv {
@@ -31,6 +38,8 @@ export interface RawFirebaseEnv {
   EXPO_PUBLIC_FIREBASE_AUTH_EMULATOR_URL?: string;
   EXPO_PUBLIC_FIREBASE_EMULATOR_ACCOUNT?: string;
   EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID?: string;
+  EXPO_PUBLIC_GOOGLE_DESKTOP_CLIENT_ID?: string;
+  EXPO_PUBLIC_GOOGLE_DESKTOP_CLIENT_SECRET?: string;
 }
 
 function requireValue(name: keyof RawFirebaseEnv, value: string | undefined): string {
@@ -64,6 +73,8 @@ export function parseFirebaseConfig(raw: RawFirebaseEnv, env: CompanionEnv): Fir
     emulatorUrl,
     emulatorAccount,
     googleWebClientId: raw.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID?.trim() || undefined,
+    googleDesktopClientId: raw.EXPO_PUBLIC_GOOGLE_DESKTOP_CLIENT_ID?.trim() || undefined,
+    googleDesktopClientSecret: raw.EXPO_PUBLIC_GOOGLE_DESKTOP_CLIENT_SECRET?.trim() || undefined,
   };
 }
 
@@ -80,6 +91,9 @@ export function getFirebaseConfig(): FirebaseConfig {
       EXPO_PUBLIC_FIREBASE_AUTH_EMULATOR_URL: process.env.EXPO_PUBLIC_FIREBASE_AUTH_EMULATOR_URL,
       EXPO_PUBLIC_FIREBASE_EMULATOR_ACCOUNT: process.env.EXPO_PUBLIC_FIREBASE_EMULATOR_ACCOUNT,
       EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID: process.env.EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID,
+      EXPO_PUBLIC_GOOGLE_DESKTOP_CLIENT_ID: process.env.EXPO_PUBLIC_GOOGLE_DESKTOP_CLIENT_ID,
+      EXPO_PUBLIC_GOOGLE_DESKTOP_CLIENT_SECRET:
+        process.env.EXPO_PUBLIC_GOOGLE_DESKTOP_CLIENT_SECRET,
     },
     getConfig().env,
   );

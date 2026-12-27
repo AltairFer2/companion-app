@@ -16,6 +16,8 @@ describe('parseFirebaseConfig', () => {
       emulatorUrl: undefined,
       emulatorAccount: undefined,
       googleWebClientId: undefined,
+      googleDesktopClientId: undefined,
+      googleDesktopClientSecret: undefined,
     });
   });
 
@@ -26,6 +28,20 @@ describe('parseFirebaseConfig', () => {
     );
 
     expect(config.googleWebClientId).toBe('123-abc.apps.googleusercontent.com');
+  });
+
+  it('lee el cliente de escritorio de Google', () => {
+    const config = parseFirebaseConfig(
+      {
+        ...VALID_ENV,
+        EXPO_PUBLIC_GOOGLE_DESKTOP_CLIENT_ID: ' 123-pc.apps.googleusercontent.com ',
+        EXPO_PUBLIC_GOOGLE_DESKTOP_CLIENT_SECRET: ' clave ',
+      },
+      'test',
+    );
+
+    expect(config.googleDesktopClientId).toBe('123-pc.apps.googleusercontent.com');
+    expect(config.googleDesktopClientSecret).toBe('clave');
   });
 
   it('acepta el emulador en dev', () => {

@@ -155,6 +155,7 @@ export function createMemoryStorage(
   const saved = () => parseSession(MEMORY_ENV, session);
   return {
     transport,
+    platform: keepsToken ? 'android' : 'web',
     current: () => saved()?.refreshToken ?? legacyToken,
     savedSession: () => session,
     signOutPending: () => pending,

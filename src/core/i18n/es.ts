@@ -52,10 +52,12 @@ export const es = {
 
   'app.name': 'Companion Mitsu',
 
-  'auth.desktopUnavailable':
-    'Iniciar sesión todavía no está disponible en la app de escritorio. Entra desde el navegador.',
+  'auth.desktopTokenMissing':
+    'Google no entregó la identidad de la cuenta. Vuelve a intentarlo; si sigue igual, revisa el cliente de escritorio de Google en la configuración.',
+  'auth.desktopWaiting':
+    'Abrimos Google en tu navegador. Entra ahí con tu cuenta y después vuelve a esta ventana.',
   'auth.emulatorAccountMissing':
-    'Con el emulador de Firebase, Android entra con la cuenta de prueba de EXPO_PUBLIC_FIREBASE_EMULATOR_ACCOUNT. Defínela en tu archivo .env.',
+    'Con el emulador de Firebase, Android y el escritorio entran con la cuenta de prueba de EXPO_PUBLIC_FIREBASE_EMULATOR_ACCOUNT. Defínela en tu archivo .env.',
   'auth.googleTokenMissing':
     'Google no entregó la identidad de la cuenta. Revisa que EXPO_PUBLIC_GOOGLE_WEB_CLIENT_ID sea el cliente web del proyecto de Firebase.',
   'auth.highlight.devices': 'En tu teléfono y en tu computadora',

@@ -1,15 +1,15 @@
-import type { SessionSummary } from '@/core/api';
+import type { Schemas, SessionSummary } from '@/core/api';
 import { t } from '@/core/i18n';
 
 /**
  * Cómo viaja el token de renovación entre la app y la API.
  *
- * - `body`: va en el cuerpo de la petición y la app lo guarda (Android).
+ * - `body`: va en el cuerpo de la petición y la app lo guarda (Android y escritorio).
  * - `cookie`: va en una cookie `HttpOnly` que el código de la app nunca ve (navegador).
  */
 export type SessionTransport = 'body' | 'cookie';
 
-/** La sesión guardada en Android: el token de renovación y, si lo hay, el resumen de esa misma sesión. */
+/** La sesión guardada en el equipo: el token de renovación y, si lo hay, el resumen de esa misma sesión. */
 export interface SavedSession {
   refreshToken: string;
   /**
@@ -43,6 +43,8 @@ export class StorageError extends Error {
  */
 export interface TokenStorage {
   readonly transport: SessionTransport;
+  /** Con qué plataforma se enrola este equipo como dispositivo. */
+  readonly platform: Schemas['PlatformEnum'];
   /** La sesión guardada. Con `cookie` siempre es `null`: el token lo tiene el navegador. */
   read(): Promise<SavedSession | null>;
   /**
@@ -89,7 +91,7 @@ export function sessionKey(env: string): string {
 }
 
 /**
- * Llave de la marca de sesión cerrada en Android: se pone antes de borrar la
+ * Llave de la marca de sesión cerrada, fuera del navegador: se pone antes de borrar la
  * sesión y se quita al terminar. Si el borrado falla, la marca impide volver a
  * abrir esa sesión, con o sin red. No guarda ningún dato de la sesión.
  */

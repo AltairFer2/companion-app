@@ -86,6 +86,16 @@ function SignInCard({ notice, keptChanges = 0 }: SignInCardProps) {
         loading={busy}
         onPress={() => void run(() => store.signInWithGoogle())}
       />
+      {busy && store.canCancelSignIn ? (
+        <Stack gap="sm">
+          <Text tone="muted">{t('auth.desktopWaiting')}</Text>
+          <Button
+            label={t('common.cancel')}
+            onPress={() => void store.cancelSignIn()}
+            variant="ghost"
+          />
+        </Stack>
+      ) : null}
     </Stack>
   );
 }

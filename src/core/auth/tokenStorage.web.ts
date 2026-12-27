@@ -1,3 +1,6 @@
+import { getDesktop } from '@/core/desktop';
+
+import { createSecureTokenStorage } from './secureTokenStorage';
 import type { TokenStorage } from './tokenStorage.types';
 import { signOutPendingKey } from './tokenStorage.types';
 
@@ -13,11 +16,18 @@ const PENDING = '1';
  *
  * La credencial del dispositivo enrolado tampoco se guarda aquí: también va en
  * una cookie `HttpOnly`, y con ella la API liga la sesión por su cuenta.
+ *
+ * El escritorio no usa cookies: guarda la sesión como Android, cifrada con DPAPI.
  */
 export function createTokenStorage(env: string): TokenStorage {
+  const desktop = getDesktop();
+  if (desktop) {
+    return createSecureTokenStorage(env, 'windows', desktop.secrets);
+  }
   const key = signOutPendingKey(env);
   return {
     transport: 'cookie',
+    platform: 'web',
     read: () => Promise.resolve(null),
     // Ni el token ni el resumen: la web no abre sin conexión al recargar.
     write: () => Promise.resolve(),

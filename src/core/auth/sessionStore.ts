@@ -76,15 +76,15 @@ function businessesOf(error: ApiError): NamedReference[] {
  * poder probarla sola; `SessionProvider` la conecta con las pantallas.
  *
  * El token de acceso vive solo en memoria. El de renovación lo guarda el
- * almacén seguro en Android; en el navegador viaja en una cookie que este
+ * almacén seguro en Android y en el escritorio; en el navegador viaja en una cookie que este
  * código nunca ve.
  *
- * En Android el resumen de la sesión se guarda junto al token, como una sola
+ * Fuera del navegador el resumen de la sesión se guarda junto al token, como una sola
  * unidad: si al abrir la app la API no contesta por falta de comunicación, se
  * entra con él, sin token de acceso, y la sesión se renueva con la API en
  * cuanto vuelve la red. Un fallo del almacén seguro nunca abre la sesión.
  *
- * La credencial del dispositivo enrolado sigue la misma regla: en Android va al
+ * La credencial del dispositivo enrolado sigue la misma regla: fuera del navegador va al
  * almacén seguro y con ella se liga cada sesión que llega sin dispositivo; en el
  * navegador va en otra cookie y la sesión la liga la API.
  */
@@ -102,7 +102,7 @@ export class SessionStore implements TokenSource {
   private pendingIdToken: string | null = null;
   /** Renovación en curso: varias peticiones con el token vencido comparten una sola. */
   private renewal: Promise<boolean> | null = null;
-  /** Resumen guardado con el token, para abrir sin conexión. Solo en Android. */
+  /** Resumen guardado con el token, para abrir sin conexión. Nunca en el navegador. */
   private savedSummary: SessionSummary | null = null;
   /**
    * Turno de la sesión vigente: sube cada vez que se abre una sesión nueva o se
@@ -186,6 +186,15 @@ export class SessionStore implements TokenSource {
     await this.exchange({});
   }
 
+  /** Si se puede dejar de esperar a Google: solo donde se abre en otro programa. */
+  get canCancelSignIn(): boolean {
+    return this.identity.cancel !== undefined;
+  }
+
+  async cancelSignIn(): Promise<void> {
+    await this.identity.cancel?.();
+  }
+
   /** Primer acceso de un dueño: registra su negocio y entra a él. */
   async registerBusiness(business: BusinessRegistration): Promise<void> {
     await this.exchange({ business });
@@ -256,7 +265,7 @@ export class SessionStore implements TokenSource {
       name,
       branch_id: branchId,
       series,
-      platform: this.usesCookie ? 'web' : 'android',
+      platform: this.storage.platform,
     };
     const device = await this.api.post<Schemas['Device']>('/devices/', body, {
       sessionCookie: this.usesCookie,
@@ -383,7 +392,7 @@ export class SessionStore implements TokenSource {
     if (this.state.status !== 'restoring') {
       return;
     }
-    // Solo un fallo de comunicación abre con el resumen guardado (Android); con
+    // Solo un fallo de comunicación abre con el resumen guardado (nunca en el navegador); con
     // cualquier otro error, o sin resumen, la app espera a iniciar sesión.
     const summary = error instanceof NetworkError ? this.savedSummary : null;
     this.setState(
@@ -435,7 +444,7 @@ export class SessionStore implements TokenSource {
   }
 
   /**
-   * Android: si la sesión llegó sin dispositivo y este equipo está enrolado en
+   * Fuera del navegador: si la sesión llegó sin dispositivo y este equipo está enrolado en
    * ese negocio, la liga a él antes de abrirla. Si la API ya no acepta la
    * credencial (el dispositivo se revocó) o no contesta, la sesión sigue sin
    * dispositivo: eso no impide entrar. En el navegador lo hace la API.

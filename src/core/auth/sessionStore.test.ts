@@ -868,6 +868,27 @@ describe('el dispositivo de este equipo (6.5)', () => {
     body: { ...DEVICE, platform: 'android', credential },
   });
 
+  it('el escritorio se enrola como Windows, sin cookies', async () => {
+    const api = createFakeApi({
+      [REFRESH]: () => ({ body: createGrant([], 2) }),
+      [ENROLL]: () => enrolled('secreta-1'),
+      [ATTACH]: () => ({ body: linked(3) }),
+    });
+    const store = new SessionStore({
+      baseUrl: TEST_API_URL,
+      identity: createFakeIdentity(),
+      storage: { ...createMemoryStorage('refresh-1'), platform: 'windows' },
+      fetch: api.fetch,
+    });
+    await store.restore();
+
+    await expect(store.enrollDevice(ENROLLMENT)).resolves.toBe(true);
+
+    const [enroll] = api.requestsTo(ENROLL);
+    expect(enroll?.body).toMatchObject({ platform: 'windows' });
+    expect(enroll?.headers['X-Session-Transport']).toBeUndefined();
+  });
+
   describe('en Android', () => {
     it('al enrolar guarda la credencial en el almacén seguro y liga la sesión', async () => {
       let sequence = 1;

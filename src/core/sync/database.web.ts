@@ -19,8 +19,8 @@ const DESKTOP_CONNECTION = { enableMultiTabs: false };
 
 /**
  * Pide que la base no se borre cuando falte espacio en disco: ahí están las ventas sin
- * subir. Puede negarse, sobre todo la primera vez, así que se pide en cada apertura; sin
- * el permiso se trabaja igual.
+ * subir. WebView2 lo puede negar, así que se pide en cada apertura; sin el permiso se
+ * trabaja igual.
  */
 async function requestPersistence(): Promise<void> {
   try {
