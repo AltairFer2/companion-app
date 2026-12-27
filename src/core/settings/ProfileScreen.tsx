@@ -26,6 +26,7 @@ import {
 } from '@/ui';
 
 import { BusinessesCard } from './BusinessesCard';
+import { PrinterCard } from './PrinterCard';
 import { profileIcon } from './profileIcon';
 import { useSaleMode } from './SaleMode';
 import type { SaleMode } from './saleModeStorage.types';
@@ -172,6 +173,8 @@ export function ProfileScreen() {
               />
             </FormField>
           </Card>
+
+          <PrinterCard />
 
           <BusinessesCard />
         </Stack>
