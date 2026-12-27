@@ -30,16 +30,23 @@ function requiredOrigin(name, value) {
   return origin;
 }
 
+/** A dónde va la app por la identidad: a Firebase y al canje de Google, o solo al emulador. */
+function identityOrigins(emulatorUrl) {
+  return emulatorUrl
+    ? [requiredOrigin('EXPO_PUBLIC_FIREBASE_AUTH_EMULATOR_URL', emulatorUrl)]
+    : ['https://identitytoolkit.googleapis.com', 'https://oauth2.googleapis.com'];
+}
+
 /**
- * Con la política de contenido, la ventana llega a la API (datos e imágenes) y al
- * PowerSync (solo datos) de su entorno, y a ningún otro sitio.
+ * Con la política de contenido, la ventana llega a la API (datos e imágenes), al
+ * PowerSync y a la identidad (solo datos) de su entorno, y a ningún otro sitio.
  */
-function contentPolicy(apiUrl, powerSyncUrl) {
+function contentPolicy(apiUrl, powerSyncUrl, emulatorUrl) {
   const api = requiredOrigin('EXPO_PUBLIC_API_URL', apiUrl);
   const powerSync = requiredOrigin('COMPANION_POWERSYNC_URL', powerSyncUrl);
   const { csp } = app.security;
   return {
-    'connect-src': [...csp['connect-src'], api, powerSync],
+    'connect-src': [...csp['connect-src'], api, powerSync, ...identityOrigins(emulatorUrl)],
     'img-src': [...csp['img-src'], api],
   };
 }
@@ -53,6 +60,7 @@ function buildConfig({
   EXPO_PUBLIC_COMPANION_ENV: env,
   EXPO_PUBLIC_API_URL: apiUrl,
   COMPANION_POWERSYNC_URL: powerSyncUrl,
+  EXPO_PUBLIC_FIREBASE_AUTH_EMULATOR_URL: emulatorUrl,
 }) {
   if (!Object.hasOwn(DESKTOP_ENVS, env)) {
     throw new Error(`EXPO_PUBLIC_COMPANION_ENV debe ser dev o test, y es «${env ?? ''}».`);
@@ -63,7 +71,7 @@ function buildConfig({
     app: {
       // Tauri no combina las listas: la ventana va completa.
       windows: app.windows.map((window) => ({ ...window, title: identity.productName })),
-      security: { csp: contentPolicy(apiUrl, powerSyncUrl) },
+      security: { csp: contentPolicy(apiUrl, powerSyncUrl, emulatorUrl) },
     },
   };
 }

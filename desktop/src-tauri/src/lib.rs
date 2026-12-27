@@ -1,6 +1,10 @@
 //! Ventana de escritorio de Companion Mitsu: abre la build web y ofrece lo que el
 //! navegador no puede hacer. La lógica de negocio vive en la app, no aquí.
 
+mod auth_callback;
+mod secrets;
+
+use std::sync::Arc;
 use std::sync::atomic::{AtomicBool, Ordering};
 
 use tauri::webview::NewWindowResponse;
@@ -45,7 +49,16 @@ fn open_windows(app: &App) -> tauri::Result<()> {
 /// Arranca la app de escritorio y regresa cuando la persona la cierra.
 pub fn run() {
     tauri::Builder::default()
-        .invoke_handler(tauri::generate_handler![shell_version])
+        .manage(Arc::new(auth_callback::AuthCallback::default()))
+        .invoke_handler(tauri::generate_handler![
+            shell_version,
+            auth_callback::auth_callback_start,
+            auth_callback::auth_callback_wait,
+            auth_callback::auth_callback_cancel,
+            secrets::secret_read,
+            secrets::secret_write,
+            secrets::secret_delete,
+        ])
         .setup(|app| Ok(open_windows(app)?))
         .run(tauri::generate_context!())
         .expect("no se pudo abrir la ventana de Companion Mitsu");

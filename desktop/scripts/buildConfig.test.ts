@@ -11,11 +11,13 @@ const DEV = {
   EXPO_PUBLIC_COMPANION_ENV: 'dev',
   EXPO_PUBLIC_API_URL: 'http://localhost:8010',
   COMPANION_POWERSYNC_URL: 'http://localhost:8080',
+  EXPO_PUBLIC_FIREBASE_AUTH_EMULATOR_URL: 'http://127.0.0.1:9099',
 };
 const TEST = {
   EXPO_PUBLIC_COMPANION_ENV: 'test',
   EXPO_PUBLIC_API_URL: 'https://api.example.com/v1',
   COMPANION_POWERSYNC_URL: 'https://sync.example.com/ruta',
+  EXPO_PUBLIC_FIREBASE_AUTH_EMULATOR_URL: '',
 };
 
 describe('entornos del escritorio', () => {
@@ -55,14 +57,23 @@ describe('entornos del escritorio', () => {
 
 describe('política de contenido del escritorio', () => {
   it.each([
-    ['dev', DEV, 'http://localhost:8010', 'http://localhost:8080'],
-    ['test', TEST, 'https://api.example.com', 'https://sync.example.com'],
+    ['dev', DEV, 'http://localhost:8010', ['http://localhost:8080', 'http://127.0.0.1:9099']],
+    [
+      'test',
+      TEST,
+      'https://api.example.com',
+      [
+        'https://sync.example.com',
+        'https://identitytoolkit.googleapis.com',
+        'https://oauth2.googleapis.com',
+      ],
+    ],
   ] as const)(
-    'en %s agrega su API a los datos y a las imágenes, su PowerSync solo a los datos, y nada más',
-    (_env, variables, api, powerSync) => {
+    'en %s agrega su API a los datos y a las imágenes, su PowerSync y su identidad solo a los datos, y nada más',
+    (_env, variables, api, dataOnly) => {
       expect(buildConfig(variables).app.security).toEqual({
         csp: {
-          'connect-src': [...csp['connect-src'], api, powerSync],
+          'connect-src': [...csp['connect-src'], api, ...dataOnly],
           'img-src': [...csp['img-src'], api],
         },
       });
@@ -89,8 +100,16 @@ describe('política de contenido del escritorio', () => {
     expect(csp['style-src']).toEqual(["'self'", "'unsafe-inline'"]);
   });
 
-  it('la ventana solo puede pedir la versión', () => {
-    expect(capability.permissions).toEqual(['allow-shell-version']);
+  it('la ventana solo puede pedir los comandos propios del escritorio', () => {
+    expect(capability.permissions).toEqual([
+      'allow-shell-version',
+      'allow-auth-callback-start',
+      'allow-auth-callback-wait',
+      'allow-auth-callback-cancel',
+      'allow-secret-read',
+      'allow-secret-write',
+      'allow-secret-delete',
+    ]);
     expect(capability).not.toHaveProperty('remote');
   });
 });

@@ -1,2 +1,2 @@
 export { getDesktop } from './bridge';
-export type { DesktopBridge } from './bridge.types';
+export type { DesktopBridge, SecretStore } from './bridge.types';

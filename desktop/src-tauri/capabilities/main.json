@@ -2,5 +2,13 @@
   "identifier": "main",
   "description": "Lo único que la ventana de la app puede pedirle al escritorio.",
   "windows": ["main"],
-  "permissions": ["allow-shell-version"]
+  "permissions": [
+    "allow-shell-version",
+    "allow-auth-callback-start",
+    "allow-auth-callback-wait",
+    "allow-auth-callback-cancel",
+    "allow-secret-read",
+    "allow-secret-write",
+    "allow-secret-delete"
+  ]
 }

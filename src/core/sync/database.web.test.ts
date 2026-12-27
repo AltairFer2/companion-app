@@ -2,6 +2,7 @@ import { Schema } from '@powersync/common';
 import { PowerSyncDatabase } from '@powersync/web';
 
 import { getDesktop } from '@/core/desktop';
+import { createFakeDesktop } from '@/core/testing/desktop';
 
 import { openDatabase } from './database.web';
 
@@ -25,7 +26,7 @@ function setStorage(value: unknown) {
 }
 
 function setDesktop(isDesktop: boolean) {
-  jest.mocked(getDesktop).mockReturnValue(isDesktop ? { shellVersion: jest.fn() } : null);
+  jest.mocked(getDesktop).mockReturnValue(isDesktop ? createFakeDesktop() : null);
 }
 
 beforeEach(() => {
