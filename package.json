@@ -11,6 +11,7 @@
     "android:test": "node --env-file-if-exists=.env.test node_modules/expo/bin/cli start --android",
     "web:test": "npm run sync:assets && node --env-file-if-exists=.env.test node_modules/expo/bin/cli start --web",
     "desktop:build": "npm run sync:assets && node --env-file-if-exists=.env.dev desktop/scripts/build.js",
+    "desktop:build:test": "npm run sync:assets && node --env-file-if-exists=.env.test desktop/scripts/build.js",
     "sync:assets": "powersync-web copy-assets -o public",
     "lint": "eslint . --max-warnings 0 && prettier --check .",
     "typecheck": "tsc --noEmit",
