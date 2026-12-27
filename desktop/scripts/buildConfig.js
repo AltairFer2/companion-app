@@ -1,8 +1,5 @@
 const { app } = require('../src-tauri/tauri.conf.json');
 
-/** Lo que la app le pide a la API: sus datos y sus imágenes. */
-const API_DIRECTIVES = ['connect-src', 'img-src'];
-
 /**
  * Cada entorno es otro programa para Windows. De `identifier` salen las carpetas de
  * datos (`%LOCALAPPDATA%\<identifier>`, con lo que guarda la ventana, y
@@ -21,14 +18,30 @@ const DESKTOP_ENVS = {
   },
 };
 
-/** Con la política de contenido, la ventana llega a la API del entorno y a ningún otro sitio. */
-function contentPolicy(apiUrl) {
-  if (!apiUrl) {
-    throw new Error('Falta EXPO_PUBLIC_API_URL: copia el .env.*.example de tu entorno.');
+/** El origen de una dirección del entorno, sin su ruta. */
+function requiredOrigin(name, value) {
+  if (!value) {
+    throw new Error(`Falta ${name}: copia el .env.*.example de tu entorno.`);
   }
-  const { origin } = new URL(apiUrl);
+  const { origin, protocol } = new URL(value);
+  if (!['http:', 'https:'].includes(protocol)) {
+    throw new Error(`${name} debe empezar con http:// o https://, y es «${value}».`);
+  }
+  return origin;
+}
+
+/**
+ * Con la política de contenido, la ventana llega a la API (datos e imágenes) y al
+ * PowerSync (solo datos) de su entorno, y a ningún otro sitio.
+ */
+function contentPolicy(apiUrl, powerSyncUrl) {
+  const api = requiredOrigin('EXPO_PUBLIC_API_URL', apiUrl);
+  const powerSync = requiredOrigin('COMPANION_POWERSYNC_URL', powerSyncUrl);
   const { csp } = app.security;
-  return Object.fromEntries(API_DIRECTIVES.map((name) => [name, [...csp[name], origin]]));
+  return {
+    'connect-src': [...csp['connect-src'], api, powerSync],
+    'img-src': [...csp['img-src'], api],
+  };
 }
 
 /**
@@ -36,7 +49,11 @@ function contentPolicy(apiUrl) {
  * que quedan dentro de la web, para que el programa y la app no puedan ser de
  * entornos distintos.
  */
-function buildConfig({ EXPO_PUBLIC_COMPANION_ENV: env, EXPO_PUBLIC_API_URL: apiUrl }) {
+function buildConfig({
+  EXPO_PUBLIC_COMPANION_ENV: env,
+  EXPO_PUBLIC_API_URL: apiUrl,
+  COMPANION_POWERSYNC_URL: powerSyncUrl,
+}) {
   if (!Object.hasOwn(DESKTOP_ENVS, env)) {
     throw new Error(`EXPO_PUBLIC_COMPANION_ENV debe ser dev o test, y es «${env ?? ''}».`);
   }
@@ -46,7 +63,7 @@ function buildConfig({ EXPO_PUBLIC_COMPANION_ENV: env, EXPO_PUBLIC_API_URL: apiU
     app: {
       // Tauri no combina las listas: la ventana va completa.
       windows: app.windows.map((window) => ({ ...window, title: identity.productName })),
-      security: { csp: contentPolicy(apiUrl) },
+      security: { csp: contentPolicy(apiUrl, powerSyncUrl) },
     },
   };
 }

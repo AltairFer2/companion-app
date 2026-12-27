@@ -10,10 +10,12 @@ const { csp } = base.app.security;
 const DEV = {
   EXPO_PUBLIC_COMPANION_ENV: 'dev',
   EXPO_PUBLIC_API_URL: 'http://localhost:8010',
+  COMPANION_POWERSYNC_URL: 'http://localhost:8080',
 };
 const TEST = {
   EXPO_PUBLIC_COMPANION_ENV: 'test',
   EXPO_PUBLIC_API_URL: 'https://api.example.com/v1',
+  COMPANION_POWERSYNC_URL: 'https://sync.example.com/ruta',
 };
 
 describe('entornos del escritorio', () => {
@@ -52,18 +54,29 @@ describe('entornos del escritorio', () => {
 });
 
 describe('política de contenido del escritorio', () => {
-  it('agrega el origen de la API a los datos y a las imágenes, y a nada más', () => {
-    expect(buildConfig(TEST).app.security.csp).toEqual({
-      'connect-src': [...csp['connect-src'], 'https://api.example.com'],
-      'img-src': [...csp['img-src'], 'https://api.example.com'],
-    });
-  });
+  it.each([
+    ['dev', DEV, 'http://localhost:8010', 'http://localhost:8080'],
+    ['test', TEST, 'https://api.example.com', 'https://sync.example.com'],
+  ] as const)(
+    'en %s agrega su API a los datos y a las imágenes, su PowerSync solo a los datos, y nada más',
+    (_env, variables, api, powerSync) => {
+      expect(buildConfig(variables).app.security).toEqual({
+        csp: {
+          'connect-src': [...csp['connect-src'], api, powerSync],
+          'img-src': [...csp['img-src'], api],
+        },
+      });
+    },
+  );
 
-  it('sin la dirección de la API no se compila', () => {
-    expect(() => buildConfig({ ...DEV, EXPO_PUBLIC_API_URL: undefined })).toThrow(
-      'EXPO_PUBLIC_API_URL',
-    );
-  });
+  it.each(['EXPO_PUBLIC_API_URL', 'COMPANION_POWERSYNC_URL'])(
+    'sin %s, o con una dirección que no es web, no se compila',
+    (name) => {
+      expect(() => buildConfig({ ...DEV, [name]: undefined })).toThrow(`Falta ${name}`);
+      expect(() => buildConfig({ ...DEV, [name]: '' })).toThrow(`Falta ${name}`);
+      expect(() => buildConfig({ ...DEV, [name]: 'localhost:8080' })).toThrow(`${name} debe`);
+    },
+  );
 
   it('parte de no permitir nada y solo ejecuta código que viene con la app', () => {
     expect(csp['default-src']).toEqual(["'none'"]);
