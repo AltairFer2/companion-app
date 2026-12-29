@@ -573,13 +573,20 @@ Confirmados por el propietario el 2026-12-22 y **sin implementar**. Cada uno tie
 - [ ] «Nuevo categoría», «Nuevo marca» y «Nuevo forma de pago»; mensajes en inglés, como «No Product matches the given query»; un producto por kilo dice «c/u»; avisar al vender bajo costo; comprobar que `/showcase` no quede en la versión final.
 - [ ] La opción «Imprimir el ticket al cobrar» existe y todavía no hace nada (subfase 8.9).
 
+**Decisiones del propietario del 2026-12-29** *(cada una espera su parte de la Fase 22 de companion-api)*
+
+- [ ] **Formas de pago del SAT.** Sin alta ni edición: el negocio solo activa o desactiva. El crédito se elige como condición de la venta, y el abono usa la misma lista.
+- [ ] **Tope de descuento por rol** al vender: Cajero 0 %, Gerente 20 %, Administrador y Propietario sin tope. El descuento VIP del cliente no cuenta para el tope.
+- [ ] **Ventas por revisar.** Una venta ya cobrada siempre se acepta; mostrar las que quedaron marcadas y por qué.
+- [ ] **Costos** visibles solo para Propietario, Administrador y Gerente, también en la base local.
+- [ ] **90 días de ventas** en el equipo. Lo anterior se consulta con conexión, y la app lo dice cuando no la hay.
+
 **Uso diario** *(recomendaciones; se aplican cuando el propietario las apruebe)*
 
 - [ ] Entrada «Vender» en el menú, y un Inicio que diga cuánto se vendió hoy, quién debe y qué falta por subir.
 - [ ] Una sola lista de Clientes con filtro «deben», en lugar de Clientes, Clientes con crédito y Créditos.
 - [ ] Lista de precios como edición rápida dentro de Productos, y las categorías en una sola fila al vender.
 - [ ] Ventas con filtro por fecha.
-- [ ] Formas de pago sin alta ni edición: el negocio solo activa o desactiva (Fase 22 de companion-api).
 
 **Documentación**
 
@@ -612,7 +619,8 @@ Confirmados por el propietario el 2026-12-22 y **sin implementar**. Cada uno tie
 
 1. **Registro de la app de Android en Firebase (Fase 3).** El propietario la registra en el proyecto de Firebase de companero-rol con el paquete `com.mitsu.companion`. La huella SHA-1 se agrega después, cuando exista la build (subfase 3.6). `dev` usa el emulador y no depende de esto. *(2026-12-20: registrada, con la huella de la firma de depuración propia, según el `google-services.json` que entregó el propietario.)*
 2. **Políticas de los requisitos del 2026-12-22.** Siguen sin decidir y están en la sección «Decisiones pendientes del propietario» de [DEV-01](https://github.com/AltairFer2/companion-api/blob/main/docs/requisitos/dev-01-devoluciones-y-cambios.md), [SUE-01](https://github.com/AltairFer2/companion-api/blob/main/docs/requisitos/sue-01-sueldos.md), [GAS-01](https://github.com/AltairFer2/companion-api/blob/main/docs/requisitos/gas-01-gastos-personales-y-negocio.md) y [UX-01](docs/requisitos/ux-01-experiencia-por-giro.md). Condicionan solo la parte que las necesita.
-3. **Decisiones de la auditoría (Fase 21).** Formas de pago del SAT, topes de descuento, costos visibles, ventas ya cobradas e historial por equipo: están con su recomendación en la pregunta 9 del [README de companion-api](https://github.com/AltairFer2/companion-api/blob/main/README.md#preguntas-abiertas).
+
+Resueltas el 2026-12-29: las cinco de la auditoría. Están en las [decisiones fijas de companion-api](https://github.com/AltairFer2/companion-api/blob/main/README.md#decisiones-fijas-de-este-repositorio) y se aplican en la Fase 21.
 
 Resueltas el 2026-12-13: solo Android por ahora; Firebase compartido con companero-rol; repositorio público y sin licencia; **la app se construye completa**, con punto de venta y todos los módulos; estilos con Tailwind; un solo paquete de Android para todos los entornos, `com.mitsu.companion`; **compatibilidad de Tailwind (subfase 2.1):** NativeWind 4.2.7 con Tailwind CSS 3.4.19 sobre Expo SDK 58, comprobado en web y en un teléfono Android (detalle y plan alterno en [docs/dependencias.md](docs/dependencias.md)).
 
@@ -743,3 +751,4 @@ Una línea por sesión de trabajo: fecha, fase y qué cambió.
 - 2026-12-26 · Fase 8 · Subfases 8.4, Impresión, y 8.5, Cajón; solo companion-app. Tres comandos nuevos en Rust (listar impresoras, imprimir y abrir el cajón), el armado del ticket en `src/core/printing` y la tarjeta «Impresora y cajón» en «Mi perfil». Un crate directo nuevo, `serde`, que `tauri` ya traía. Prueba por la cola de Windows contra una impresora temporal con puerto a archivo, ya borrada: los bytes del ticket y del pulso fueron los esperados. La prueba halló que Windows cambiaba la impresora predeterminada por la de tickets; ahora queda como estaba. Sin probar: una impresora térmica y un cajón reales. Falta conectar todo con el cobro (8.9).
 - 2026-12-28 · Tablero · Estatus al día: los criterios de aceptación 1 a 4 pasan a cumplidos, con su evidencia, y se quita la nota que decía que la aplicación todavía no arrancaba. El estado de las fases no cambia. Recorrido de la app web en otro equipo de desarrollo, contra la API, PowerSync y el emulador locales: registro de un negocio, alta de un producto, preparación del dispositivo y una venta cobrada, visible en el historial con su folio. 1814 pruebas, lint, formato y tipos en verde. Solo cambia este archivo.
 - 2026-12-29 · Tablero · Auditoría de las fases construidas. Se agregan la Fase 19 (acceso con contraseña y por el servidor), la 20 (conexión a los servidores propios, sin VPN) y la 21 (correcciones), con el orden de trabajo vigente. También, cómo dirigirse a cada persona. Se compiló un APK de prueba en una copia, fuera del repositorio: en una ruta con espacios falla el enlazador de C++ de Android, y se resuelve con un acceso al SDK en una ruta sin espacios y con CMake 3.31.6. Solo cambia este archivo: ninguna falla está corregida todavía.
+- 2026-12-29 · Tablero · El propietario aprobó las cinco decisiones de la auditoría; se agregan como tareas de la Fase 21. Solo cambia este archivo.
