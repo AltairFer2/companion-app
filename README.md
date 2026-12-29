@@ -60,12 +60,21 @@ En el navegador **la sesión viaja en una cookie `HttpOnly`** que pone la API: l
 - Compilación nativa de Android en esta PC (2026-12-18): con el CMake 3.22.1 que instala el SDK, su ninja 1.10.2 no admite rutas de más de 260 caracteres y la compilación falló en `react-native-worklets` (ruta de 270). Lo resolvió **CMake 3.31.6**, que trae ninja 1.12.1, descargado del repositorio del SDK de Android y comprobado por su SHA-1. Está en `%LOCALAPPDATA%\COMPANION\cmake-3.31.6` y se indica con `cmake.dir` en `android/local.properties`, que no se sube.
 - Firma de depuración propia de Companion (2026-12-20): `%LOCALAPPDATA%\COMPANION\firmas\companion-debug.keystore`, alias `companion-debug`, con su contraseña en `companion-debug.properties` en la misma carpeta, fuera de Git. Huella SHA-1 `46:A5:2B:53:FF:07:13:0B:C7:A8:A4:B7:E1:B8:56:61:BB:CC:A6:23`, registrada en Firebase para `com.mitsu.companion`. Se usa sin tocar `android/` con las propiedades de Gradle `android.injected.signing.store.file`, `.store.password`, `.key.alias` y `.key.password` en `gradlew assembleDebug`, con `ANDROID_HOME` apuntando al SDK. Sin ella Gradle firma con la llave de la plantilla de React Native, cuya huella no está registrada y con la que Google rechaza el selector. Si se pierde, hay que crear otra y registrar su huella.
 - La base de desarrollo de la API usa temporalmente PostgreSQL 19.0 portátil en Windows, sin Docker, por decisión expresa del propietario. La app no recibe sus credenciales.
-- **La aplicación todavía no arranca:** sigue pendiente 1.3, no existen `package.json` ni proyecto Expo. No se creó una plantilla ni se adelantaron las pantallas. Rust y C++ para el escritorio Tauri siguen pendientes de su fase.
+- La aplicación ya arranca en web, Android y escritorio: ver [Cómo levantarlo](#cómo-levantarlo). Las herramientas de Rust y C++ para el escritorio se describen en la subfase 8.1.
 
 ## Para cualquier IA que trabaje aquí: leer primero
 
+### Cómo dirigirte a quien te habla
+
+Antes de tu primera respuesta mira quién trabaja, con `git config user.name`, solo para leerlo:
+
+- Si es **`AltairFer2`**, es el propietario: dirígete siempre como **«maestro Altair»**.
+- Si es **cualquier otra persona**, salúdala siempre con **«Hola Manco Mitsu»** y dirígete a ella como «Manco Mitsu».
+
+El trato va solo en la conversación: nunca en el código, los commits ni los textos de la app.
+
 1. Lee este archivo completo y [CLAUDE.md](CLAUDE.md) antes de tocar nada. Este tablero es la fuente de verdad sobre qué sigue en este repositorio.
-2. Trabaja en la **primera subfase sin marcar** de la primera fase no completada. No adelantes fases.
+2. Sigue el [Orden de trabajo vigente](#orden-de-trabajo-vigente). Dentro de cada fase, toma la **primera subfase sin marcar**. No adelantes fases.
 3. Una fase solo empieza cuando su dependencia en companion-api está completada.
 4. Al empezar una fase ponla en 🟡 En curso. Al terminar una subfase, marca su casilla.
 5. Una fase pasa a ✅ Completada solo si se cumplió su criterio de cierre y **ejecutaste** lint, tipos y pruebas. Reporta el resultado real aunque algo falle.
@@ -120,7 +129,21 @@ Estados: ⬜ Pendiente · 🟡 En curso · ✅ Completada · ⛔ Bloqueada
 | 15 | Empleados, comisiones y finanzas | 12 y companion-api Fase 15 | ⬜ Pendiente |
 | 16 | Suscripción y consumo | 9 y companion-api Fase 16 | ⬜ Pendiente |
 | 17 | Reportes y bitácora | 15 y companion-api Fase 17 | ⬜ Pendiente |
-| 18 | Cierre y verificación | 1 a 17 | ⬜ Pendiente |
+| 18 | Cierre y verificación | 1 a 17 y 19 a 21 | ⬜ Pendiente |
+| 19 | Acceso con contraseña y registro de usuarios | 3 y companion-api Fase 20 | ⬜ Pendiente |
+| 20 | Conexión a los servidores propios | 19 y companion-api Fase 21 | ⬜ Pendiente |
+| 21 | Correcciones de la auditoría | — | ⬜ Pendiente. **Es lo primero** |
+
+### Orden de trabajo vigente
+
+Fijado el 2026-12-29. Manda sobre el número de las fases. La tabla completa, con los dos repositorios, está en el [README de companion-api](https://github.com/AltairFer2/companion-api/blob/main/README.md#orden-de-trabajo-vigente).
+
+1. **Fase 21**, correcciones críticas y altas.
+2. **Fase 19**, acceso por el servidor.
+3. **Fase 20**, conexión en red local y APK de prueba.
+4. **Fase 21**, el resto.
+5. **Fases 11 y 12**, inventario y caja, con lo que necesiten de la 10.
+6. Las demás por número, y la 18 al final.
 
 ## Decisiones fijas de este repositorio
 
@@ -182,7 +205,7 @@ Confirmados por el propietario el 2026-12-22 y **sin implementar**. Cada uno tie
 
 | Recurso | dev | test |
 |---------|-----|------|
-| API | companion-api en `dev`, local | companion-api en `test`, cuando exista su base en la nube |
+| API | companion-api en `dev`, local | companion-api en `test`, en una PC propia (Fase 21 de companion-api) |
 | Firebase Auth | Emulador local | El proyecto de Firebase que el propietario ya usa en otro de sus proyectos (companero-rol) |
 | SQLite local | `companion_dev.db` | `companion_test.db` |
 
@@ -475,14 +498,105 @@ Confirmados por el propietario el 2026-12-22 y **sin implementar**. Cada uno tie
 
 **Criterio de cierre:** todos los criterios marcados con evidencia, o reportados como no cumplidos con su error real.
 
+### Fase 19: Acceso con contraseña y registro de usuarios
+
+**Estado:** ⬜ Pendiente. *(Pedida por el propietario el 2026-12-29. Lleva el número siguiente para no renumerar, pero va antes del cierre.)*
+
+**Objetivo:** que una persona nueva se registre, y después entre, con usuario y contraseña o con Google, en Android, web y Windows.
+
+- [ ] **19.1 Pantalla de acceso.** Correo y contraseña junto al botón de Google, con mostrar u ocultar la contraseña y compatible con los gestores de contraseñas.
+- [ ] **19.2 Acceso por el servidor.** La app solo habla con companion-api, que se entiende con Firebase y con Google. Con Google en red local muestra un código, abre la página donde se aprueba y entra sola al confirmarse.
+- [ ] **19.3 Quitar Firebase y Google del dispositivo.** Salen del APK la configuración de Firebase, `google-services.json` y sus dos librerías, y deja de hacer falta registrar la firma de cada compilación.
+- [ ] **19.4 Registro.** Nombre, correo y contraseña, o Google. Al terminar sigue el alta del negocio que ya existe, o la entrada al que la invitó.
+- [ ] **19.5 Verificación del correo.** Aviso, reenvío y continuación al verificarlo.
+- [ ] **19.6 Olvidé mi contraseña** y cambio de contraseña desde «Mi perfil».
+- [ ] **19.7 Vincular Google y contraseña** en una misma cuenta.
+- [ ] **19.8 Mensajes claros** para cada error, sin revelar si un correo está registrado.
+- [ ] **19.9 Pruebas** en las tres plataformas. La contraseña nunca se guarda en el equipo ni en un registro, y la sesión sigue en cookies en web.
+
+**Criterio de cierre:** una persona se registra con contraseña, verifica su correo, crea su negocio, cierra sesión y vuelve a entrar con contraseña y con Google a la misma cuenta, contra companion-api en `dev`.
+
+### Fase 20: Conexión a los servidores propios
+
+**Estado:** ⬜ Pendiente. *(Pedida por el propietario el 2026-12-29. Lleva el número siguiente para no renumerar, pero va antes del cierre.)*
+
+**Objetivo:** que la app instalada funcione contra las PC propias, sin VPN y sin configurar nada en el teléfono. Primero en la misma red; con el dominio, en cualquiera.
+
+- [ ] **20.1 Dirección del servidor.** En red local, la PC principal por su dirección fija, siempre con HTTPS y confiando solo en el certificado propio (Fase 21 de companion-api).
+- [ ] **20.2 Cambio de servidor, para el arranque.** Con dominio, una lista de hasta dos direcciones; hoy `EXPO_PUBLIC_API_URL` admite una sola. Si el principal no responde, la app prueba el segundo, y solo lo usa si está activo como principal. Lo pendiente por subir se conserva y no se duplica.
+- [ ] **20.3 Tiempo límite y mensajes.** Cada petición tiene un máximo de espera. Sin servidor, la app dice «No hay conexión con el servidor» y no «Ocurrió un error inesperado», también en el acceso.
+- [ ] **20.4 APK de prueba** contra el servidor en red local, sin permiso para conexiones sin cifrar.
+- [ ] **20.5 Pruebas** en el mismo Wi-Fi, sin red y con el servidor apagado. Para el arranque, también con datos móviles y con el servidor de respaldo.
+
+**Criterio de cierre:** el APK instalado en un teléfono, sin VPN, inicia sesión con contraseña y con Google, vende y sincroniza: primero en el mismo Wi-Fi y, al arrancar, con datos móviles. Con el servidor apagado sigue vendiendo y sube todo una sola vez al volver.
+
+### Fase 21: Correcciones de la auditoría del 2026-12-29
+
+**Estado:** ⬜ Pendiente. *(Pedida por el propietario el 2026-12-29. Lleva el número siguiente para no renumerar, pero **es lo primero que se trabaja**.)*
+
+**Objetivo:** corregir lo que encontró la auditoría de las fases construidas. Cada corrección lleva una prueba que falla antes del cambio y pasa después. Las claves son las mismas de la [Fase 22 de companion-api](https://github.com/AltairFer2/companion-api/blob/main/README.md), donde está la otra mitad de algunas.
+
+**Críticas**
+
+- [ ] **C2 La coma de miles.** Escribir `1,250.00` guarda $1.25 sin avisar, en precio, límite de crédito, cantidad, abono y «Recibido». También pierde el signo (`-5` queda en 5) y convierte `1e5` en 15. Tomar la coma como separador de miles y rechazar lo que no sea un número claro. En `src/ui/forms/numberText.ts`. El importador de la API ya lo entiende bien.
+- [ ] **C3 Abono con campos opcionales vacíos.** Falla porque se mandan en nulo (`toRequestBody`, en `src/resources/formModel.ts`). Se corrige en la API; aquí va la prueba con el cuerpo real.
+
+**Altas**
+
+- [ ] **A3 Abono repetido.** Mandar una llave por intento y conservarla al reintentar.
+- [ ] **A7 Sesión que se cierra sola.** Un 429, un 500 o un 503 al renovar borra la sesión (`src/core/auth/sessionStore.ts`). Cerrar solo con 401, y una sola renovación a la vez entre pestañas.
+- [ ] **A8 Cola atorada.** Una operación que siempre da 500 detiene todas las demás. Apartarla tras varios intentos y avisar. Además, que el largo máximo de un campo no corte un emoji.
+- [ ] **A9 Venta rechazada sin arreglo.** «Ventas por atender» dice «corrige el motivo», pero no deja corregir. Permitir corregir el pago, poner tope a «Recibido» e ignorar ahí el lector de códigos, que hoy se toma como dinero.
+- [ ] **A10 Reactivar.** Agregar la acción a las pantallas genéricas: la API ya la tiene. Avisar al inactivar algo que deja sin cobrar.
+- [ ] **A13 Captura perdida.** Si el servidor rechaza un alta, el formulario ya se cerró. Validar el SKU antes, decir qué dato falló y reabrir con lo capturado.
+- [ ] **A14 Más de 200 clientes.** Los demás no se pueden elegir al vender (`OPTIONS_PAGE_SIZE`). Buscar en la base local mientras se escribe.
+- [ ] **A15 Tiempo límite.** Las peticiones de `src/core/api/client.ts` no lo tienen.
+- [ ] **Mensaje al entrar sin servidor.** Decir «No hay conexión con el servidor» y no «Ocurrió un error inesperado».
+
+**Medias**
+
+- [ ] **M2 Mensaje falso.** Un error 500 al importar dice que no se pudo conectar.
+- [ ] **M4 Carrito.** Se pierde al recargar la página.
+- [ ] **M5 Web sin servidor.** Al recargar saca al acceso, aunque la pantalla promete vender sin internet. Corregir la promesa o el comportamiento.
+- [ ] **M6 «Cargando…» sin fin** sin conexión en Lista de precios, Créditos, Clientes con crédito y Mi negocio.
+- [ ] **M7 Lector con el cursor en el buscador.** Encuentra el producto, pero no lo agrega.
+- [ ] **M8 Búsqueda.** Ofrece buscar por marca y no lo hace, distingue acentos y `%` devuelve todo. Falta buscar clientes por teléfono.
+- [ ] **M9 Orden de los productos.** Salen por identificador. Ordenar por nombre o por más vendidos.
+- [ ] **M10 Ventas desmedidas.** Pedir confirmación: se registró una de $8,500 millones.
+- [ ] **M11 Descuento VIP.** 100 % se guardó como 50 % sin avisar.
+- [ ] **M13 Venta a crédito.** Dice «Pagado» el total aunque no se haya pagado nada.
+- [ ] **M18 Cifrado local.** Solo trabaja en `dev`. Encenderlo en `test` o quitarlo.
+- [ ] **M19 Acceso sin conexión.** Nunca vence y la hora del equipo no se verifica. Lo decide el propietario.
+
+**Bajas**
+
+- [ ] «Nuevo categoría», «Nuevo marca» y «Nuevo forma de pago»; mensajes en inglés, como «No Product matches the given query»; un producto por kilo dice «c/u»; avisar al vender bajo costo; comprobar que `/showcase` no quede en la versión final.
+- [ ] La opción «Imprimir el ticket al cobrar» existe y todavía no hace nada (subfase 8.9).
+
+**Uso diario** *(recomendaciones; se aplican cuando el propietario las apruebe)*
+
+- [ ] Entrada «Vender» en el menú, y un Inicio que diga cuánto se vendió hoy, quién debe y qué falta por subir.
+- [ ] Una sola lista de Clientes con filtro «deben», en lugar de Clientes, Clientes con crédito y Créditos.
+- [ ] Lista de precios como edición rápida dentro de Productos, y las categorías en una sola fila al vender.
+- [ ] Ventas con filtro por fecha.
+- [ ] Formas de pago sin alta ni edición: el negocio solo activa o desactiva (Fase 22 de companion-api).
+
+**Documentación**
+
+- [ ] Mover la bitácora de los dos README a `docs/bitacora.md`: este archivo pesa más de 300 KB. Corregir `src/modules/README.md`, `docs/dependencias.md`, la nota de zona horaria y la mención de `cash_drawer.rs` y `backup.rs`, que no existen.
+
+**Falta probar:** pantallas chicas, tema claro, teclado, venta rápida, confirmar una importación, perfil y plantilla del ticket, varios roles dentro de la app, impresora, cajón y cámara.
+
+**Criterio de cierre:** cada punto tiene su prueba en verde, la suite completa pasa y una persona vende, abona y cancela en la app contra companion-api en `dev`.
+
 ## Criterios de aceptación
 
 | # | Criterio | Fase | Cumplido |
 |---|----------|------|----------|
-| 1 | Los tipos TypeScript se generan del esquema OpenAPI de companion-api | 3 | ⬜ |
-| 2 | Login con Google contra el emulador y navegación por permisos | 3 | ⬜ |
-| 3 | Lista y formulario de productos hechos solo con `src/ui` y `src/resources` | 4 | ⬜ |
-| 4 | Reglas de ESLint impiden que `src/modules` importe primitivas de `react-native` o escriba clases de Tailwind | 2 | ⬜ |
+| 1 | Los tipos TypeScript se generan del esquema OpenAPI de companion-api | 3 | ✅ `npm run api:types` da el mismo `schema.ts` que está en el repositorio (2026-12-28) |
+| 2 | Login con Google contra el emulador y navegación por permisos | 3 | ✅ Subfases 3.3 a 3.5. El login se repitió en un navegador el 2026-12-28 |
+| 3 | Lista y formulario de productos hechos solo con `src/ui` y `src/resources` | 4 | ✅ `src/modules/catalog` es un solo archivo de configuración, sin componentes propios |
+| 4 | Reglas de ESLint impiden que `src/modules` importe primitivas de `react-native` o escriba clases de Tailwind | 2 | ✅ `tests/lint-rules`, con la suite en verde el 2026-12-28 |
 | 5 | Al perder la conexión la app muestra un aviso que el usuario confirma y, al reconectar, sincroniza sin duplicar operaciones | 5 | ✅ Subfase 5.8: en Chrome el 2026-12-18 y en el HONOR el 2026-12-20, con el aviso confirmado y la operación aplicada una sola vez en el servidor. Detalle y alcance de cada prueba en [qué funcionó](https://github.com/AltairFer2/companion-api/blob/main/docs/sincronizacion-en-dispositivos.md) |
 | 6 | Una venta se cobra sin conexión y llega una sola vez al servidor | 6 | ✅ Subfase 6.6: en Chrome y en una tableta Android el 2026-12-24, con cada venta una sola vez en el servidor |
 | 7 | La cuenta de WhatsApp del negocio se vincula desde la app | 7 | ⬜ |
@@ -498,6 +612,7 @@ Confirmados por el propietario el 2026-12-22 y **sin implementar**. Cada uno tie
 
 1. **Registro de la app de Android en Firebase (Fase 3).** El propietario la registra en el proyecto de Firebase de companero-rol con el paquete `com.mitsu.companion`. La huella SHA-1 se agrega después, cuando exista la build (subfase 3.6). `dev` usa el emulador y no depende de esto. *(2026-12-20: registrada, con la huella de la firma de depuración propia, según el `google-services.json` que entregó el propietario.)*
 2. **Políticas de los requisitos del 2026-12-22.** Siguen sin decidir y están en la sección «Decisiones pendientes del propietario» de [DEV-01](https://github.com/AltairFer2/companion-api/blob/main/docs/requisitos/dev-01-devoluciones-y-cambios.md), [SUE-01](https://github.com/AltairFer2/companion-api/blob/main/docs/requisitos/sue-01-sueldos.md), [GAS-01](https://github.com/AltairFer2/companion-api/blob/main/docs/requisitos/gas-01-gastos-personales-y-negocio.md) y [UX-01](docs/requisitos/ux-01-experiencia-por-giro.md). Condicionan solo la parte que las necesita.
+3. **Decisiones de la auditoría (Fase 21).** Formas de pago del SAT, topes de descuento, costos visibles, ventas ya cobradas e historial por equipo: están con su recomendación en la pregunta 9 del [README de companion-api](https://github.com/AltairFer2/companion-api/blob/main/README.md#preguntas-abiertas).
 
 Resueltas el 2026-12-13: solo Android por ahora; Firebase compartido con companero-rol; repositorio público y sin licencia; **la app se construye completa**, con punto de venta y todos los módulos; estilos con Tailwind; un solo paquete de Android para todos los entornos, `com.mitsu.companion`; **compatibilidad de Tailwind (subfase 2.1):** NativeWind 4.2.7 con Tailwind CSS 3.4.19 sobre Expo SDK 58, comprobado en web y en un teléfono Android (detalle y plan alterno en [docs/dependencias.md](docs/dependencias.md)).
 
@@ -513,7 +628,8 @@ Resueltas el 2026-12-13: solo Android por ahora; Firebase compartido con compane
 - No agregar una dependencia sin decir por qué se necesita.
 - No reportar éxito sin haber corrido las pruebas. Si algo falla, se reporta con el error real.
 - No agregar facturación electrónica ni CFDI.
-- No crear scripts ni infraestructura de despliegue.
+- No crear scripts ni infraestructura de despliegue en este repositorio: los servidores son la Fase 21 de companion-api.
+- No depender de una VPN, como Tailscale, para que la app llegue a la API: ni en pruebas ni en uso real.
 - No poner a ninguna IA como autora o coautora de un commit.
 
 ## Bitácora
@@ -625,3 +741,5 @@ Una línea por sesión de trabajo: fecha, fase y qué cambió.
 - 2026-12-26 · Fase 8 · Motor de PowerSync elegido en la 8.10, aplicado en el escritorio: una sola conexión por ventana, el PowerSync del entorno en la política de contenido y la petición de conservar la base. El navegador y Android no cambian. La compilación del escritorio pide ahora `COMPANION_POWERSYNC_URL`, porque la app recibe esa dirección de la API y la política se fija al compilar. Pruebas automáticas y 19 mutaciones, todas detectadas; los programas de `dev` y `test` compilan. Sin dependencias nuevas. Falta comprobarlo en la ventana real, junto con el inicio de sesión de la 8.7.
 - 2026-12-26 · Fase 8 · Subfase 8.7, Inicio de sesión en el escritorio, con retorno local en lugar del enlace profundo que decía el plan. La lógica del almacén de sesión de Android pasó a `secureTokenStorage.ts` y la de Firebase a `firebaseIdentity.ts`, para que el escritorio las reutilice. Un crate directo nuevo, `windows`, que `tauri` ya traía. Prueba en la ventana real contra `dev`, con dos aperturas: se entró por el navegador, bajó el catálogo, la segunda vez abrió sin pedir acceso y con el dispositivo ligado, se canceló un intento y al salir se borró la sesión cifrada. En `dev` quedó el dispositivo «WINDOWS-87-PRUEBA» (serie D), sin ventas. Android usa el código reorganizado y no se probó en un equipo. Falta registrar el cliente de Google y probar con una cuenta real.
 - 2026-12-26 · Fase 8 · Subfases 8.4, Impresión, y 8.5, Cajón; solo companion-app. Tres comandos nuevos en Rust (listar impresoras, imprimir y abrir el cajón), el armado del ticket en `src/core/printing` y la tarjeta «Impresora y cajón» en «Mi perfil». Un crate directo nuevo, `serde`, que `tauri` ya traía. Prueba por la cola de Windows contra una impresora temporal con puerto a archivo, ya borrada: los bytes del ticket y del pulso fueron los esperados. La prueba halló que Windows cambiaba la impresora predeterminada por la de tickets; ahora queda como estaba. Sin probar: una impresora térmica y un cajón reales. Falta conectar todo con el cobro (8.9).
+- 2026-12-28 · Tablero · Estatus al día: los criterios de aceptación 1 a 4 pasan a cumplidos, con su evidencia, y se quita la nota que decía que la aplicación todavía no arrancaba. El estado de las fases no cambia. Recorrido de la app web en otro equipo de desarrollo, contra la API, PowerSync y el emulador locales: registro de un negocio, alta de un producto, preparación del dispositivo y una venta cobrada, visible en el historial con su folio. 1814 pruebas, lint, formato y tipos en verde. Solo cambia este archivo.
+- 2026-12-29 · Tablero · Auditoría de las fases construidas. Se agregan la Fase 19 (acceso con contraseña y por el servidor), la 20 (conexión a los servidores propios, sin VPN) y la 21 (correcciones), con el orden de trabajo vigente. También, cómo dirigirse a cada persona. Se compiló un APK de prueba en una copia, fuera del repositorio: en una ruta con espacios falla el enlazador de C++ de Android, y se resuelve con un acceso al SDK en una ruta sin espacios y con CMake 3.31.6. Solo cambia este archivo: ninguna falla está corregida todavía.
